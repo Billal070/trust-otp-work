@@ -1,0 +1,208 @@
+"""Commands, persistent-menu buttons and shared navigation callbacks."""
+
+from __future__ import annotations
+
+from aiogram import F, Router
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import User
+from app.db.repositories import user_repo
+from app.services.settings_service import BotSettings
+from app.user_bot.constants import (
+    BTN_BALANCE,
+    BTN_GET_NUMBER,
+    BTN_LEADERBOARD,
+    BTN_LIVE_TRAFFIC,
+    BTN_SUPPORT,
+    CB_HOME,
+    CB_NAV_BALANCE,
+    CB_SERVICES,
+)
+from app.user_bot.keyboards.inline import (
+    balance_keyboard,
+    home_keyboard,
+    leaderboard_keyboard,
+    services_keyboard,
+    support_prompt_keyboard,
+    traffic_keyboard,
+)
+from app.user_bot.keyboards.reply import main_menu_keyboard
+from app.user_bot.states import SupportStates
+from app.user_bot.utils import answer_callback, safe_edit, telegram_full_name
+from app.user_bot.views import (
+    HOME_TEXT,
+    SUPPORT_PROMPT_TEXT,
+    build_balance_text,
+    build_leaderboard_text,
+    build_services_text,
+    build_traffic_text,
+    build_welcome_text,
+)
+
+router = Router(name="menu")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Commands
+# ─────────────────────────────────────────────────────────────────────────────
+@router.message(CommandStart())
+async def cmd_start(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    user: User,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    if message.from_user is not None:
+        refreshed = await user_repo.update_profile(
+            session,
+            telegram_id=user.telegram_id,
+            username=message.from_user.username,
+            full_name=telegram_full_name(message.from_user),
+        )
+        if refreshed is not None:
+            user = refreshed
+
+    # Message 1 carries the persistent reply keyboard; Telegram allows only
+    # one reply_markup per message, so the inline quick-start menu follows.
+    await message.answer(
+        build_welcome_text(user, settings),
+        reply_markup=main_menu_keyboard(),
+        parse_mode="HTML",
+    )
+    await message.answer(
+        "👇 <b>Quick start</b>\nTap the button below to choose a service.",
+        reply_markup=home_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer(
+        "✅ <b>Action cancelled.</b>\n\nUse the menu below to continue.",
+        reply_markup=main_menu_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Persistent reply-keyboard buttons
+# ─────────────────────────────────────────────────────────────────────────────
+@router.message(F.text == BTN_GET_NUMBER)
+async def menu_get_number(
+    message: Message,
+    state: FSMContext,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    await message.answer(
+        build_services_text(settings),
+        reply_markup=services_keyboard(settings.enabled_services),
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == BTN_LIVE_TRAFFIC)
+async def menu_live_traffic(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    await message.answer(
+        await build_traffic_text(session),
+        reply_markup=traffic_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == BTN_BALANCE)
+async def menu_balance(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    user: User,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    await message.answer(
+        await build_balance_text(session, user.telegram_id, settings),
+        reply_markup=balance_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == BTN_LEADERBOARD)
+async def menu_leaderboard(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    user: User,
+) -> None:
+    await state.clear()
+    await message.answer(
+        await build_leaderboard_text(session, user.telegram_id),
+        reply_markup=leaderboard_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == BTN_SUPPORT)
+async def menu_support(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(SupportStates.waiting_message)
+    await message.answer(
+        SUPPORT_PROMPT_TEXT,
+        reply_markup=support_prompt_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Shared inline navigation (also clears any active FSM flow)
+# ─────────────────────────────────────────────────────────────────────────────
+@router.callback_query(F.data == CB_HOME)
+async def cb_home(
+    call: CallbackQuery,
+    state: FSMContext,
+) -> None:
+    await state.clear()
+    await safe_edit(call, HOME_TEXT, home_keyboard())
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_SERVICES)
+async def cb_services_list(
+    call: CallbackQuery,
+    state: FSMContext,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    await safe_edit(
+        call,
+        build_services_text(settings),
+        services_keyboard(settings.enabled_services),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_NAV_BALANCE)
+async def cb_nav_balance(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    await safe_edit(
+        call,
+        await build_balance_text(session, call.from_user.id, settings),
+        balance_keyboard(),
+    )
+    await answer_callback(call)

@@ -1,0 +1,38 @@
+# ── Environment & local secrets (never commit) ──────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+.secrets/
+credentials*.json
+service-account*.json
+
+# ── Python virtual environments & caches ────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ── Logs & local databases ──────────────────────────────────────────────────
+*.log
+logs/
+*.sqlite3
+*.db-journal
+
+# ── Editors / OS ────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

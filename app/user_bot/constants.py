@@ -1,0 +1,56 @@
+"""Button labels, callback data and small UI constants."""
+
+from __future__ import annotations
+
+# Persistent reply keyboard buttons
+BTN_GET_NUMBER = "➡️ Get Number"
+BTN_LIVE_TRAFFIC = "📊 Live Traffic"
+BTN_BALANCE = "💰 Balance"
+BTN_LEADERBOARD = "🏆 Leaderboard"
+BTN_SUPPORT = "🔴 Support"
+
+MENU_BUTTONS: tuple[str, ...] = (
+    BTN_GET_NUMBER,
+    BTN_LIVE_TRAFFIC,
+    BTN_BALANCE,
+    BTN_LEADERBOARD,
+    BTN_SUPPORT,
+)
+
+# Shared inline buttons
+BTN_BACK = "🔙 Back"
+BTN_SELECT_SERVICE = "✅ Select Service"
+BTN_REFRESH = "🔄 Refresh"
+BTN_CHANGE_NUMBER = "🔄 Change Number"
+BTN_RELEASE_NUMBER = "🔓 Release Number"
+BTN_WITHDRAW = "💸 Withdraw"
+BTN_WITHDRAW_HISTORY = "📜 Withdraw History"
+BTN_CANCEL = "❌ Cancel"
+BTN_REPLY = "💬 Reply"
+
+# Callback data
+CB_HOME = "nav:home"
+CB_SERVICES = "svc:list"
+CB_SERVICE_PREFIX = "svc:"  # svc:{service_index}
+CB_RANGE_PREFIX = "rng:"  # rng:{service_index}:{range_key}
+CB_CHANGE_PREFIX = "chg:"  # chg:{service_index}:{range_key}
+CB_RELEASE = "rel:num"
+
+CB_REFRESH_TRAFFIC = "refresh:traffic"
+CB_REFRESH_LEADERBOARD = "refresh:leaderboard"
+
+CB_NAV_BALANCE = "nav:balance"
+CB_WITHDRAW_START = "wd:start"
+CB_WITHDRAW_METHOD_PREFIX = "wd:method:"  # wd:method:{bkash|nagad|binance}
+CB_WITHDRAW_BACK_METHOD = "wd:back:method"
+CB_WITHDRAW_BACK_ACCOUNT = "wd:back:account"
+CB_WITHDRAW_CANCEL = "wd:cancel"
+CB_WITHDRAW_HISTORY = "wd:history"
+CB_WITHDRAW_HISTORY_REFRESH = "wd:history:refresh"
+
+CB_SUPPORT_CANCEL = "support:cancel"
+CB_SUPPORT_REPLY_PREFIX = "support_reply:"  # support_reply:{ticket_id}:{user_id}
+CB_SUPPORT_REPLY_CANCEL = "support_reply:cancel"
+
+# Max length for user-facing inline button labels.
+MAX_BUTTON_TEXT = 48

@@ -1,0 +1,235 @@
+"""Inline keyboards — every sub-menu carries a 🔙 Back button."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from app.db.repositories.number_repo import RangeOption
+from app.user_bot.constants import (
+    BTN_BACK,
+    BTN_CANCEL,
+    BTN_CHANGE_NUMBER,
+    BTN_REFRESH,
+    BTN_RELEASE_NUMBER,
+    BTN_REPLY,
+    BTN_SELECT_SERVICE,
+    BTN_WITHDRAW,
+    BTN_WITHDRAW_HISTORY,
+    CB_CHANGE_PREFIX,
+    CB_HOME,
+    CB_NAV_BALANCE,
+    CB_RANGE_PREFIX,
+    CB_REFRESH_LEADERBOARD,
+    CB_REFRESH_TRAFFIC,
+    CB_RELEASE,
+    CB_SERVICES,
+    CB_SERVICE_PREFIX,
+    CB_SUPPORT_CANCEL,
+    CB_SUPPORT_REPLY_CANCEL,
+    CB_SUPPORT_REPLY_PREFIX,
+    CB_WITHDRAW_BACK_ACCOUNT,
+    CB_WITHDRAW_BACK_METHOD,
+    CB_WITHDRAW_CANCEL,
+    CB_WITHDRAW_HISTORY,
+    CB_WITHDRAW_HISTORY_REFRESH,
+    CB_WITHDRAW_METHOD_PREFIX,
+    CB_WITHDRAW_START,
+    MAX_BUTTON_TEXT,
+)
+from app.utils import service_label, truncate
+
+
+def _button(text: str, callback_data: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=callback_data)
+
+
+def back_button(callback_data: str = CB_HOME) -> InlineKeyboardButton:
+    return _button(BTN_BACK, callback_data)
+
+
+def home_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button(BTN_SELECT_SERVICE, CB_SERVICES)]]
+    )
+
+
+def services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for index, service_name in enumerate(services):
+        rows.append(
+            [
+                _button(
+                    truncate(service_label(service_name), MAX_BUTTON_TEXT),
+                    f"{CB_SERVICE_PREFIX}{index}",
+                )
+            ]
+        )
+    rows.append([back_button(CB_HOME)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def ranges_keyboard(
+    service_index: int, ranges: Sequence[RangeOption]
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for option in ranges:
+        label = f"🌍 {option.range_name} · {option.available_count} available"
+        rows.append(
+            [
+                _button(
+                    truncate(label, MAX_BUTTON_TEXT),
+                    f"{CB_RANGE_PREFIX}{service_index}:{option.key}",
+                )
+            ]
+        )
+    rows.append([back_button(CB_SERVICES)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def number_keyboard(service_index: int, range_key: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    BTN_CHANGE_NUMBER,
+                    f"{CB_CHANGE_PREFIX}{service_index}:{range_key}",
+                )
+            ],
+            [_button(BTN_RELEASE_NUMBER, CB_RELEASE)],
+            [back_button(CB_SERVICES)],
+        ]
+    )
+
+
+def released_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button(BTN_SELECT_SERVICE, CB_SERVICES)],
+            [back_button(CB_HOME)],
+        ]
+    )
+
+
+def traffic_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button(BTN_REFRESH, CB_REFRESH_TRAFFIC)],
+            [back_button(CB_HOME)],
+        ]
+    )
+
+
+def balance_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button(BTN_WITHDRAW, CB_WITHDRAW_START)],
+            [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY)],
+            [back_button(CB_HOME)],
+        ]
+    )
+
+
+def withdraw_methods_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button("🩷 bKash", f"{CB_WITHDRAW_METHOD_PREFIX}bkash"),
+                _button("🧡 Nagad", f"{CB_WITHDRAW_METHOD_PREFIX}nagad"),
+            ],
+            [_button("💛 Binance", f"{CB_WITHDRAW_METHOD_PREFIX}binance")],
+            [back_button(CB_NAV_BALANCE)],
+        ]
+    )
+
+
+def withdraw_input_keyboard(back_callback: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(BTN_BACK, back_callback),
+                _button(BTN_CANCEL, CB_WITHDRAW_CANCEL),
+            ]
+        ]
+    )
+
+
+def withdraw_history_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button(BTN_REFRESH, CB_WITHDRAW_HISTORY_REFRESH)],
+            [back_button(CB_NAV_BALANCE)],
+        ]
+    )
+
+
+def withdraw_submitted_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY)],
+            [back_button(CB_NAV_BALANCE)],
+        ]
+    )
+
+
+def leaderboard_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button(BTN_REFRESH, CB_REFRESH_LEADERBOARD)],
+            [back_button(CB_HOME)],
+        ]
+    )
+
+
+def support_prompt_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(BTN_BACK, CB_HOME),
+                _button(BTN_CANCEL, CB_SUPPORT_CANCEL),
+            ]
+        ]
+    )
+
+
+def admin_reply_prompt_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button(BTN_CANCEL, CB_SUPPORT_REPLY_CANCEL)]]
+    )
+
+
+def admin_ticket_keyboard(ticket_id: int, user_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    BTN_REPLY,
+                    f"{CB_SUPPORT_REPLY_PREFIX}{ticket_id}:{user_id}",
+                )
+            ]
+        ]
+    )
+
+
+# Constants referenced by inline flows (kept here so handlers import one place).
+__all__ = [
+    "CB_WITHDRAW_BACK_ACCOUNT",
+    "CB_WITHDRAW_BACK_METHOD",
+    "admin_reply_prompt_keyboard",
+    "admin_ticket_keyboard",
+    "back_button",
+    "balance_keyboard",
+    "home_keyboard",
+    "leaderboard_keyboard",
+    "number_keyboard",
+    "ranges_keyboard",
+    "released_keyboard",
+    "services_keyboard",
+    "support_prompt_keyboard",
+    "traffic_keyboard",
+    "withdraw_history_keyboard",
+    "withdraw_input_keyboard",
+    "withdraw_methods_keyboard",
+    "withdraw_submitted_keyboard",
+]

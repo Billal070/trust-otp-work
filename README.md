@@ -1,0 +1,406 @@
+# Trust OTP — Virtual Number & OTP Earning Bot (Phase 1)
+
+A production-ready Telegram bot that gives users virtual numbers from the
+**Lamix SMS API**, forwards incoming OTPs to a Telegram group and to the user
+holding the number, credits a BDT reward for every earning OTP, and lets users
+withdraw via bKash, Nagad or Binance.
+
+Phase 1 delivers the **core architecture + user bot**. The database schema and
+service layer are shared and ready for a Phase 2 admin bot.
+
+---
+
+## Features
+
+- **Persistent reply keyboard** (no 2FA / Bulk buttons):
+  - Row 1: `➡️ Get Number`
+  - Row 2: `📊 Live Traffic` | `💰 Balance`
+  - Row 3: `🏆 Leaderboard` | `🔴 Support`
+- **Get Number flow**: service → range (with available counts) → atomic lock,
+  previous lock auto-released, number shown in `<code>` with
+  `🔄 Change Number`, `🔓 Release Number`, `🔙 Back`.
+- **Live Traffic**: last 10 OTPs (numbers masked, OTP codes hidden) + active
+  ranges with availability, `🔄 Refresh` / `🔙 Back`.
+- **Balance & Withdraw**: totals, withdraw FSM (bKash / Nagad / Binance →
+  account → amount), validation against minimum and balance, atomic balance
+  deduction, pending request, admin notification card, withdrawal history.
+- **Leaderboard**: top 10 with medals, own rank, `🔄 Refresh` / `🔙 Back`.
+- **Support**: user message → ticket + admin card with `💬 Reply` button
+  (`support_reply:{ticket_id}:{user_id}`) → admin reply FSM → delivered to the
+  user, ticket marked `replied` only after a successful send.
+- **OTP poller**: polls `GET /api/v1/messages` every ~4 s with an overlapping
+  UTC window, ignores non-earning statuses, regex-extracts OTP codes, forwards
+  HTML cards to `OTP_GROUP_ID` and the locking user, and credits rewards
+  atomically with PostgreSQL-level deduplication.
+- **Number sync**: periodic `GET /api/v1/ranges` + cursor-paginated
+  `GET /api/v1/numbers`; graceful Extended API 403 fallback to local numbers.
+- **Lamix client**: Bearer header auth, per-endpoint 1 req/s and 40 req/min
+  rate limiting, 429 retry with `Retry-After` / `retryAfterSeconds`, typed
+  error taxonomy.
+- **Production plumbing**: auto-run Alembic migrations on startup, default
+  settings seeding, `/health` HTTP server for Railway, graceful shutdown.
+
+---
+
+## Architecture
+
+```
+.
+├── app/
+│   ├── config.py                  # Pydantic Settings (.env)
+│   ├── logging_config.py
+│   ├── utils.py                   # time / HTML / money helpers
+│   ├── db/
+│   │   ├── models.py              # users, bot_settings, numbers, otp_logs,
+│   │   │                          # withdraw_requests, support_tickets
+│   │   ├── session.py             # async engine + AsyncSessionLocal
+│   │   ├── migrate.py             # programmatic Alembic upgrade on boot
+│   │   └── repositories/          # SQLAlchemy 2 async queries
+│   ├── services/
+│   │   ├── lamix_client.py        # httpx client + EndpointRateLimiter
+│   │   ├── number_sync.py         # ranges/numbers sync + local fallback
+│   │   ├── otp_formatting.py      # OTP extraction + Telegram HTML cards
+│   │   ├── otp_poller.py          # background polling / forwarding / crediting
+│   │   └── settings_service.py    # typed bot_settings access
+│   └── user_bot/
+│       ├── main.py                # entrypoint (migrations, bot, workers, health)
+│       ├── handlers/              # menu, numbers, traffic, balance,
+│       │                          # leaderboard, support, fallback
+│       ├── keyboards/             # persistent reply + inline keyboards
+│       ├── middlewares/access.py  # user upsert, ban/maintenance guard
+│       ├── views.py               # all screen/card HTML builders
+│       ├── notifications.py       # admin fan-out helper
+│       ├── health.py              # tiny /health server on $PORT
+│       └── ...
+├── alembic/                       # env.py + versions/0001_initial_schema.py
+├── tests/                         # offline unit tests (no external services)
+├── Procfile                       # web: python -m app.user_bot.main
+├── requirements.txt
+├── requirements-dev.txt
+├── .env.example
+└── README.md
+```
+
+Stack: Python 3.11+, aiogram 3 (async), PostgreSQL, SQLAlchemy 2 async +
+asyncpg, Alembic, httpx, Pydantic Settings. Deployed as a single Railway web
+process; the OTP poller and number sync run as background `asyncio` tasks in
+the same process.
+
+---
+
+## Environment variables
+
+Copy `.env.example` to `.env` for local development.
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `USER_BOT_TOKEN` | yes | — | Token from @BotFather for the user bot. |
+| `ADMIN_BOT_TOKEN` | no | — | Reserved for Phase 2 admin bot. |
+| `ADMIN_IDS` | recommended | — | Comma/space separated numeric Telegram IDs that receive withdraw + support alerts. |
+| `OTP_GROUP_ID` | recommended | — | Group/channel ID (negative, e.g. `-100...`) for OTP cards. Add the bot to the group (admin recommended). |
+| `DATABASE_URL` | yes | — | PostgreSQL URL. `postgres://` and `postgresql://` are converted to `postgresql+asyncpg://` automatically. |
+| `LAMIX_API_BASE_URL` | no | `https://panel.lamix.org` | Lamix panel base URL. |
+| `LAMIX_API_TOKEN` | yes | — | Lamix REST API token (sent as `Authorization: Bearer ...`). |
+| `OTP_POLL_INTERVAL_SECONDS` | no | `4` | Poll interval (1–300 s). |
+| `OTP_POLL_INITIAL_LOOKBACK_SECONDS` | no | `60` | First poll window size. |
+| `OTP_POLL_OVERLAP_SECONDS` | no | `15` | Overlap between consecutive poll windows. |
+| `NUMBER_SYNC_INTERVAL_SECONDS` | no | `900` | Number/range sync interval (min 60 s). |
+| `LOG_LEVEL` | no | `INFO` | Python log level. |
+| `PORT` | Railway sets it | unset | When set, starts the `/health` HTTP listener on `0.0.0.0:$PORT`. |
+
+---
+
+## Local setup
+
+Requirements: Python 3.11+ and a PostgreSQL database.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env   # fill in real values
+python -m app.user_bot.main
+```
+
+On startup the process:
+
+1. Runs `alembic upgrade head` (with connection retries) and seeds the default
+   `bot_settings` rows (never overwriting existing values).
+2. Starts the number sync and OTP poller background tasks.
+3. Starts the `/health` server if `PORT` is set.
+4. Long-polls Telegram until stopped.
+
+Useful commands:
+
+```powershell
+# Apply / inspect migrations manually
+alembic upgrade head
+alembic current
+alembic history
+
+# Preview SQL without a database
+alembic upgrade head --sql
+```
+
+---
+
+## Deploying to Railway (from GitHub)
+
+1. **Push this project to a GitHub repository** (make sure `.env` is not
+   committed; only `.env.example` is tracked).
+2. In **Railway → New Project → Deploy from GitHub repo**, pick the repository.
+   Railway detects Python via `requirements.txt` and uses the `Procfile`:
+   `web: python -m app.user_bot.main`.
+3. Add a **PostgreSQL** database to the project (Railway → Add Service →
+   Database). In the bot service variables add:
+   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (or copy the Postgres
+     service's internal `DATABASE_URL`). Both `postgres://` and
+     `postgresql://` are accepted.
+4. Add the remaining variables from the table above: `USER_BOT_TOKEN`,
+   `LAMIX_API_TOKEN`, `OTP_GROUP_ID`, `ADMIN_IDS` (and optionally
+   `LAMIX_API_BASE_URL`, `LOG_LEVEL`, poll tuning).
+5. **Networking → Generate Domain** (or set health check path `/health`).
+   Railway injects `PORT`; the bot answers `GET /` and `GET /health` with
+   `200 {"status":"ok"}`, so the web service passes Railway's health check
+   while Telegram long polling runs in the background.
+6. Deploy. The first boot runs the Alembic migration automatically and seeds
+   the default settings. Watch the deploy logs for:
+   `Applying database migrations...` and `Starting user bot @...`.
+7. **Telegram setup**:
+   - Add the user bot to your `OTP_GROUP_ID` group (as an admin or with
+     permission to send messages) so OTP cards can be posted.
+   - Press `/start` in the bot to create your user row.
+   - Have each admin start the bot once; Telegram only lets bots message users
+     who have started them, so withdraw/support alerts reach admins after they
+     press `/start`.
+
+No separate release command is needed: migrations run programmatically before
+the bot starts, and are safe to re-run (Alembic revision tracking).
+
+> If the Railway web health check expects a specific port/domain, keep the
+> generated domain and `/health` path. Do not set `PORT` manually on Railway.
+
+---
+
+## Bot usage
+
+- `/start` — welcome message + persistent reply keyboard + inline
+  `✅ Select Service` quick-start.
+- `/cancel` — cancels any active withdraw/support/admin-reply state and
+  returns to the main menu.
+- **Get Number**: `✅ Select Service` → pick service → pick range (shows
+  available count) → number is atomically locked (`SKIP LOCKED`), any old lock
+  is released first. Actions: `🔄 Change Number`, `🔓 Release Number`,
+  `🔙 Back`.
+- **Live Traffic**: recent OTP activity with masked numbers and hidden codes,
+  plus available ranges overview; `🔄 Refresh` and `🔙 Back`.
+- **Balance**: wallet totals, `💸 Withdraw` and `🧾 Withdraw History`.
+  Withdraw validates minimum amount and available balance; bKash/Nagad
+  accounts accept `01[3-9]XXXXXXXX` numbers in `01...`, `+880...`, `880...`
+  or `1...` form (spaces/dashes stripped) and are normalised to `01XXXXXXXXX`;
+  Binance accepts a Pay email or 5–40 char alphanumeric Pay ID. The request
+  deducts the balance atomically in one transaction, creates a `pending` row,
+  and sends a card with an inline button to `ADMIN_IDS`.
+- **Leaderboard**: top 10 by `total_otps` / `total_earned_bdt` with
+  🥇🥈🥉 medals, own rank and stats; `🔄 Refresh` and `🔙 Back`.
+- **Support**: describe the issue → ticket created → all admins receive the
+  ticket with `💬 Reply` (`support_reply:{ticket_id}:{user_id}`). An admin
+  clicks Reply, sends the reply text, and it is delivered to the user. The
+  ticket is marked `replied` only if Telegram accepted the delivery; if the
+  user blocked the bot, the admin is told and the ticket stays open.
+
+---
+
+## Dynamic settings (`bot_settings`)
+
+All keys are read fresh per update and per poll cycle (no restart needed to
+change them via SQL or a future admin bot):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `otp_reward_bdt` | `2.00` | Reward credited per earning OTP. |
+| `min_withdraw_bdt` | `50.00` | Minimum withdrawal amount. |
+| `welcome_message` | built-in HTML | Supports `{full_name}`, `{otp_reward_bdt}`, `{min_withdraw_bdt}` placeholders. |
+| `otp_group_id` | `""` | When non-empty, overrides `OTP_GROUP_ID` env for group forwarding. |
+| `maintenance_mode` | `false` | `true` blocks non-admin users; admins bypass. |
+| `credit_on_pending` | `true` | See OTP credit semantics below. |
+| `enabled_services` | `["Facebook", "WhatsApp", "Telegram"]` | JSON list; order defines `svc:{index}` callback mapping. |
+
+Money values are stored as text, parsed to `Decimal`, quantized to 4 places
+and validated; invalid values log a warning and fall back to defaults.
+Database money columns use `Numeric(12, 4)`.
+
+---
+
+## OTP poller behaviour
+
+- Each cycle calls `GET /api/v1/messages` with `from` / `to` UTC bounds and
+  `limit=1000`. The first cycle uses the lookback window
+  (`OTP_POLL_INITIAL_LOOKBACK_SECONDS`); later cycles start at
+  `previous_window_end - overlap`.
+- Records are processed oldest-first. Statuses other than `pending` and
+  `cleared` — including `inactive`, `cli_blocked`, `cli_limit`, `range_limit`,
+  `number_daily`, `number_weekly` — are ignored.
+- Deduplication is enforced by the unique constraint
+  `(msisdn, cli, api_time, content)` with `ON CONFLICT DO NOTHING`.
+- For every **new** OTP:
+  1. A formatted card is posted to the OTP group (`otp_group_id`).
+  2. If the number is currently locked by a user, the user receives an HTML
+     card with the OTP in `<code>` and the exact credit line:
+     `💰 আপনার অ্যাকাউন্টে {reward_bdt} BDT অ্যাড করা হয়েছে!`
+  3. Delivery flags are persisted (`forwarded_to_group`, `forwarded_to_user`).
+- **Crediting semantics** (`credit_on_pending`):
+  - `true` (default): `pending` OTPs credit immediately on first sight; the
+    user card shows the pending status badge and the credit line.
+  - `false`: `pending` OTPs are forwarded with a "will be credited when
+    cleared" note and **no** credit. When the same record later appears as
+    `cleared`, the existing row is updated, the reward is credited once, and
+    the user receives a short credit notification. The group card is not
+    reposted for the same OTP.
+- The poll window only advances after the entire batch succeeds; a DB failure
+  retries the same overlapping window and dedup prevents double credits.
+- Rewards, `total_otps`, `total_earned_bdt`, and `credited_at` are updated in
+  one transaction with `SELECT ... FOR UPDATE` on the user row.
+
+---
+
+## Lamix API behaviour & local fallback
+
+- Auth: `Authorization: Bearer <LAMIX_API_TOKEN>` (never placed in query
+  strings or logs).
+- Rate limiter: per-endpoint sliding/timestamp limiter enforcing **1 request
+  per second** and **40 requests per minute**, plus cooldown support.
+- `429`: reads `Retry-After` (seconds or HTTP date) and `retryAfterSeconds`
+  from the JSON body, waits, and retries up to a bounded number of attempts;
+  on exhaustion raises `LamixRateLimitError` and the poller waits the
+  server-provided retry time.
+- `403 module_disabled` / `extended_api_disabled` on `/numbers` or `/ranges`
+  is mapped to `LamixExtendedAPIDisabledError`. Number sync logs **one** clean
+  warning, pauses for a 1-hour cooldown (automatic retry afterwards), and the
+  bot keeps serving numbers already stored in the local `numbers` table.
+- `401` raises `LamixAuthError`; network/JSON/payload problems map to typed
+  `LamixTransportError` / `LamixInvalidResponseError` / `LamixAPIError`.
+- `GET /api/v1/numbers` pagination passes `nextCursor` of a page as `after`
+  of the next page and guards against repeated cursors.
+
+### Seeding local numbers when Extended API is disabled
+
+Synced numbers are inserted with `service_name = NULL` (shared pool visible to
+every enabled service) and their Lamix `range_id`. For a local fallback, insert
+rows directly; `range_id` can stay `NULL` (the bot derives a stable local range
+key `n:<crc32(range_name)>`), and `service_name` can be `NULL` (all services)
+or a specific enabled service name to restrict visibility:
+
+```sql
+INSERT INTO numbers (msisdn, range_name, range_id, service_name, status)
+VALUES
+    ('447700900123', 'UK Mobile 4477', NULL, NULL, 'available'),
+    ('447700900124', 'UK Mobile 4477', NULL, 'WhatsApp', 'available')
+ON CONFLICT (msisdn) DO NOTHING;
+```
+
+If the Extended API is enabled later, the sync upsert refreshes
+`range_name`, `range_id`, and `status` of existing rows while preserving
+`service_name` and never releasing an active `locked` row.
+
+---
+
+## Database schema
+
+- `users`: `telegram_id` (BigInteger PK), `username`, `full_name`,
+  `balance_bdt`, `total_otps`, `total_earned_bdt`, `is_banned`,
+  `created_at`; check constraint `balance_bdt >= 0`.
+- `bot_settings`: `key` PK, `value`, `updated_at`.
+- `numbers`: `msisdn` unique, `range_name`, `range_id`, `service_name`,
+  `status` (`available`/`locked`/`inactive`), `locked_by_user_id` FK,
+  `locked_at`.
+- `otp_logs`: message + extracted OTP fields, `api_status`, `user_id`,
+  `reward_bdt`, `credited_at`, `forwarded_to_group`, `forwarded_to_user`;
+  unique `(msisdn, cli, api_time, content)`.
+- `withdraw_requests`: `user_id`, `method` (`bKash`/`Nagad`/`Binance`),
+  `account_info`, `amount_bdt > 0`, `status`
+  (`pending`/`approved`/`rejected`), `created_at`, `processed_at`.
+- `support_tickets`: `user_id`, message ids, `message_text`, `status`
+  (`open`/`replied`), `created_at`.
+
+---
+
+## Tests
+
+The test suite is fully offline: aiogram updates, Lamix HTTP responses, and
+database repositories are replaced by fakes / `httpx.MockTransport`, so no
+Telegram, Lamix, or PostgreSQL connection is needed.
+
+```powershell
+pip install -r requirements-dev.txt
+pytest
+```
+
+Coverage areas:
+
+- `tests/test_utils_and_formatting.py` — parsing/formatting/masking/escaping,
+  OTP extraction, group/user/credit cards (exact Bangla credit line).
+- `tests/test_settings_service.py` — defaults, validation, boolean/JSON/money
+  parsing, `ADMIN_IDS` parsing.
+- `tests/test_lamix_client.py` — headers/params, 429 retries, 403 Extended
+  API detection, 401, pagination + cursor guard, malformed payloads,
+  transport errors, endpoint rate limiter (1/s & 40/min cooldown).
+- `tests/test_number_sync.py` — mapping, transaction, Extended API cooldown
+  warning, error tolerance, local data preserved on DB failure.
+- `tests/test_otp_poller.py` — sliding window/overlap, ordering, non-earning
+  statuses, forwarding, credit semantics (`credit_on_pending` true/false),
+  pending→cleared transition, duplicates, blocked users, backoff/429 loop.
+- `tests/test_ui_and_views.py` — reply keyboard layout, all inline keyboards
+  (≤ 64-byte callback data, every sub-menu has `🔙 Back`), screen builders,
+  Live Traffic privacy masking, leaderboard medals/rank, withdraw/support
+  cards.
+- `tests/test_notifications_and_middleware.py` — admin fan-out, flood retry,
+  middleware injection, ban/maintenance guards, admin bypass, bot skip.
+- `tests/test_handlers.py` — callback parsing, withdraw account
+  normalisation + FSM validation/atomic request flow, support user + admin
+  reply flows, error handler.
+- `tests/test_number_flow_and_menu.py` — service→range→number allocation,
+  local fallback range keys, stale callbacks, change/release number,
+  persistent menu handlers, `/start`.
+
+---
+
+## Phase 2 (Admin Bot) extension notes
+
+- **Architecture decision:** in Phase 2 the Admin Panel Bot will live in this
+  **same repository** and run inside the **same Railway service/process**
+  alongside the User Bot (two aiogram bots / dispatchers started as tasks in
+  one process, sharing the database and service layer) to keep hosting costs
+  minimal. Phase 1 code is intentionally unchanged for now; the structure is
+  ready for this.
+- Reuse `app/db/*`, `app/services/*`, `app/config.py` unchanged.
+  `ADMIN_BOT_TOKEN` is already read by `Settings` and reserved for the admin
+  bot. Phase 2 should add `app/admin_bot/` (handlers, keyboards, views,
+  middlewares) and start it from the existing entrypoint using the shared
+  services, without adding a new Railway service.
+- Pending withdraw requests and open tickets are persisted with statuses and
+  admin message ids (`withdraw_requests.status`, `support_tickets.status`,
+  `admin_message_id`); the shared `users` / `withdraw_requests` schema and
+  `FOR UPDATE` transaction patterns are ready for an admin bot to
+  approve/reject and refund or finalize balances atomically.
+- All settings in `bot_settings` (reward, minimum withdraw, maintenance mode,
+  enabled services, group id, welcome message, `credit_on_pending`) can be
+  edited by the admin bot and take effect immediately for the user bot and
+  poller without a restart.
+- Keeping both bots in one process also keeps the in-memory Lamix rate
+  limiter and `MemoryStorage` FSM simple (no extra Redis or worker service is
+  required for the initial admin bot).
+
+---
+
+## Operational notes
+
+- FSM state is stored in aiogram `MemoryStorage`; a restart/redeploy clears
+  in-progress withdraw/support/admin-reply dialogs (no money is lost — only
+  unfinished form input). Use Redis storage in Phase 2 if multi-instance
+  deployments are needed.
+- Lamix rate limiting is in-process. Run a single bot worker process (the
+  provided `Procfile` does this) so the poller, number sync, and 1/s / 40/min
+  budgets are enforced globally.
+- `app/user_bot/main.py` logs warnings when `ADMIN_IDS` or `OTP_GROUP_ID` are
+  missing so misconfiguration is visible in Railway logs.

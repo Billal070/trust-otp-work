@@ -1,0 +1,187 @@
+"""Deduplicated OTP persistence and atomic user crediting."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Number, NumberStatus, OTPLog, OTPStatus, User, utcnow
+
+
+@dataclass(frozen=True, slots=True)
+class OTPProcessResult:
+    log_id: int
+    is_new: bool
+    credited_now: bool
+    user_id: int | None
+    reward_bdt: Decimal
+
+
+async def _credit_log(
+    session: AsyncSession,
+    log: OTPLog,
+    user_id: int,
+    reward: Decimal,
+    credited_at: datetime,
+) -> bool:
+    """Atomically add the reward and counters to a user, then mark the log."""
+    result = await session.execute(
+        update(User)
+        .where(User.telegram_id == user_id)
+        .values(
+            balance_bdt=User.balance_bdt + reward,
+            total_earned_bdt=User.total_earned_bdt + reward,
+            total_otps=User.total_otps + 1,
+        )
+        .returning(User.telegram_id)
+    )
+    if result.scalar_one_or_none() is None:
+        return False
+    log.reward_bdt = reward
+    log.credited_at = credited_at
+    return True
+
+
+async def process_otp(
+    session: AsyncSession,
+    *,
+    msisdn: str,
+    cli: str,
+    content: str,
+    otp_code: str | None,
+    range_name: str,
+    api_time: datetime,
+    api_status: str,
+    reward_bdt: Decimal,
+    credit_on_pending: bool,
+) -> OTPProcessResult:
+    """Store one Lamix message and credit it exactly once.
+
+    The unique constraint ``uq_otp_logs_dedup`` on
+    ``(msisdn, cli, api_time, content)`` makes overlapping polls idempotent.
+    A ``pending`` record seen first can later transition to ``cleared`` in the
+    same row; the reward is credited when it first qualifies under
+    ``credit_on_pending`` (or on clearing if pending records do not qualify).
+    All writes happen inside one database transaction.
+    """
+    zero = Decimal("0.0000")
+    credited_at = utcnow()
+
+    async with session.begin():
+        holder_id: int | None = await session.scalar(
+            select(Number.locked_by_user_id).where(
+                Number.msisdn == msisdn,
+                Number.status == NumberStatus.LOCKED,
+            )
+        )
+
+        insert_stmt = (
+            pg_insert(OTPLog)
+            .values(
+                msisdn=msisdn,
+                cli=cli,
+                content=content,
+                otp_code=otp_code,
+                range_name=range_name,
+                api_time=api_time,
+                api_status=api_status,
+                user_id=holder_id,
+                reward_bdt=zero,
+                forwarded_to_group=False,
+                forwarded_to_user=False,
+            )
+            .on_conflict_do_nothing(constraint="uq_otp_logs_dedup")
+            .returning(OTPLog.id)
+        )
+        inserted_id = (await session.execute(insert_stmt)).scalar_one_or_none()
+
+        if inserted_id is not None:
+            log = await session.get(OTPLog, inserted_id)
+            if log is None:  # pragma: no cover - defensive
+                raise RuntimeError("Inserted OTP log could not be reloaded")
+
+            qualifies = api_status == OTPStatus.CLEARED or (
+                api_status == OTPStatus.PENDING and credit_on_pending
+            )
+            credited = False
+            if qualifies and log.user_id is not None:
+                credited = await _credit_log(
+                    session, log, log.user_id, reward_bdt, credited_at
+                )
+            return OTPProcessResult(
+                log_id=log.id,
+                is_new=True,
+                credited_now=credited,
+                user_id=log.user_id,
+                reward_bdt=reward_bdt if credited else zero,
+            )
+
+        existing = (
+            await session.scalars(
+                select(OTPLog)
+                .where(
+                    OTPLog.msisdn == msisdn,
+                    OTPLog.cli == cli,
+                    OTPLog.api_time == api_time,
+                    OTPLog.content == content,
+                )
+                .with_for_update()
+            )
+        ).one_or_none()
+        if existing is None:  # pragma: no cover - defensive
+            raise RuntimeError("Conflicting OTP log could not be loaded")
+
+        if existing.api_status != OTPStatus.CLEARED and api_status == OTPStatus.CLEARED:
+            existing.api_status = OTPStatus.CLEARED
+
+        credited = False
+        if (
+            existing.credited_at is None
+            and existing.api_status == OTPStatus.CLEARED
+            and existing.user_id is not None
+        ):
+            credited = await _credit_log(
+                session, existing, existing.user_id, reward_bdt, credited_at
+            )
+
+        return OTPProcessResult(
+            log_id=existing.id,
+            is_new=False,
+            credited_now=credited,
+            user_id=existing.user_id,
+            reward_bdt=reward_bdt if credited else zero,
+        )
+
+
+async def update_forward_flags(
+    session: AsyncSession,
+    log_id: int,
+    *,
+    forwarded_to_group: bool | None = None,
+    forwarded_to_user: bool | None = None,
+) -> None:
+    values: dict[str, bool] = {}
+    if forwarded_to_group is not None:
+        values["forwarded_to_group"] = forwarded_to_group
+    if forwarded_to_user is not None:
+        values["forwarded_to_user"] = forwarded_to_user
+    if not values:
+        return
+    async with session.begin():
+        await session.execute(
+            update(OTPLog).where(OTPLog.id == log_id).values(**values)
+        )
+
+
+async def get_recent_logs(session: AsyncSession, limit: int = 10) -> list[OTPLog]:
+    stmt = (
+        select(OTPLog)
+        .order_by(OTPLog.api_time.desc(), OTPLog.id.desc())
+        .limit(limit)
+    )
+    return list((await session.scalars(stmt)).all())

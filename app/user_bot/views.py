@@ -1,0 +1,413 @@
+"""HTML screen builders for every user-bot screen."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Number, OTPLog, SupportTicket, User, WithdrawRequest
+from app.db.repositories import (
+    number_repo,
+    otp_repo,
+    user_repo,
+    withdraw_repo,
+)
+from app.db.repositories.number_repo import RangeOption
+from app.services.settings_service import BotSettings
+from app.user_bot.utils import method_emoji, status_emoji
+from app.utils import (
+    esc,
+    format_bdt,
+    format_reward,
+    format_utc,
+    mask_msisdn,
+    render_welcome,
+    service_label,
+    truncate,
+)
+
+HOME_TEXT = (
+    "🏠 <b>Main Menu</b>\n\n"
+    "Use the buttons on the keyboard below, or tap <b>✅ Select Service</b> "
+    "to get a virtual number."
+)
+
+RELEASED_TEXT = (
+    "🔓 <b>Number Released</b>\n\n"
+    "Your number is no longer reserved for you. You can take a new number anytime."
+)
+
+SUPPORT_PROMPT_TEXT = (
+    "🔴 <b>Support Center</b>\n\n"
+    "✍️ Please type your message below and send it. Our team will reply to you "
+    "here in this chat as soon as possible.\n\n"
+    "<i>Tip: include your number, the issue and any relevant details.</i>"
+)
+
+
+def _short_time(value: datetime | None) -> str:
+    if value is None:
+        return "—"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%d %b, %H:%M UTC")
+
+
+async def _fresh_user(session: AsyncSession, telegram_id: int) -> User | None:
+    stmt = (
+        select(User)
+        .where(User.telegram_id == telegram_id)
+        .execution_options(populate_existing=True)
+    )
+    return await session.scalar(stmt)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Start / numbers
+# ─────────────────────────────────────────────────────────────────────────────
+def build_welcome_text(user: User, settings: BotSettings) -> str:
+    return render_welcome(
+        settings.welcome_message,
+        full_name=user.full_name or "Friend",
+        reward_bdt=settings.otp_reward_bdt,
+        min_withdraw_bdt=settings.min_withdraw_bdt,
+    )
+
+
+def build_services_text(settings: BotSettings) -> str:
+    if not settings.enabled_services:
+        return (
+            "📲 <b>Get Number</b>\n\n"
+            "😕 <b>No services are enabled right now.</b>\n"
+            "Please check back a little later."
+        )
+    return (
+        "📲 <b>Get Number</b>\n"
+        "<b>Step 1 of 2 · Choose a service</b>\n\n"
+        "Which service do you want to receive an OTP for?"
+    )
+
+
+def build_ranges_text(service_name: str, ranges: list[RangeOption]) -> str:
+    header = (
+        f"🌍 <b>{esc(service_label(service_name))}</b>\n"
+        "<b>Step 2 of 2 · Choose a range</b>\n\n"
+    )
+    if not ranges:
+        return header + (
+            "😕 <b>No numbers are available for this service right now.</b>\n"
+            "Please try another service or check back soon."
+        )
+    total = sum(option.available_count for option in ranges)
+    return header + (
+        f"📦 <b>{total}</b> number(s) available across <b>{len(ranges)}</b> range(s).\n\n"
+        "Pick a range to reserve a number. Taking a new number automatically "
+        "releases your previous one."
+    )
+
+
+def build_number_text(
+    number: Number,
+    service_name: str,
+    settings: BotSettings,
+    *,
+    changed: bool = False,
+) -> str:
+    title = "🔄 <b>Number Changed!</b>" if changed else "✅ <b>Number Allocated!</b>"
+    return (
+        f"{title}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"📱 <b>Service:</b> {esc(service_label(service_name))}\n"
+        f"🌍 <b>Range:</b> {esc(number.range_name)}\n"
+        f"☎️ <b>Your Number:</b> <code>{esc(number.msisdn)}</code>\n\n"
+        "🔐 <i>This number is locked for you. When an OTP arrives, it will be "
+        "sent to your inbox and your reward will be credited automatically.</i>\n\n"
+        f"🎁 <b>Reward per OTP:</b> <code>{esc(format_reward(settings.otp_reward_bdt))} BDT</code>\n\n"
+        "Tap the number above to copy it."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Live traffic
+# ─────────────────────────────────────────────────────────────────────────────
+def _traffic_log_line(index: int, log: OTPLog) -> str:
+    if log.api_status == "cleared":
+        badge = "✅"
+    elif log.api_status == "pending":
+        badge = "⏳"
+    else:
+        badge = "ℹ️"
+    service = truncate(log.cli or "Unknown", 24)
+    range_name = truncate(log.range_name or "Unknown", 28)
+    return (
+        f"{index}. <b>{esc(service)}</b> · <code>{esc(mask_msisdn(log.msisdn))}</code>\n"
+        f"   🌍 {esc(range_name)} · {badge} {esc(log.api_status.title())} · "
+        f"{esc(_short_time(log.api_time))}"
+    )
+
+
+async def build_traffic_text(session: AsyncSession) -> str:
+    logs = await otp_repo.get_recent_logs(session, limit=10)
+    ranges = await number_repo.get_available_ranges_overview(session)
+
+    lines: list[str] = [
+        "📊 <b>Live Traffic</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"🕒 <i>Updated {esc(_short_time(datetime.now(timezone.utc)))}</i>",
+        "",
+        "🔔 <b>Recent OTPs</b>",
+    ]
+    if logs:
+        lines.extend(_traffic_log_line(i, log) for i, log in enumerate(logs, start=1))
+    else:
+        lines.append("• <i>No OTP activity yet.</i>")
+
+    total_available = sum(count for _, count in ranges)
+    lines.extend(
+        [
+            "",
+            "🌍 <b>Active Ranges</b>",
+            f"📦 <b>{total_available}</b> number(s) available right now",
+        ]
+    )
+    if ranges:
+        for range_name, count in ranges[:8]:
+            lines.append(
+                f"• {esc(truncate(range_name, 36))} — <b>{count}</b> available"
+            )
+        if len(ranges) > 8:
+            lines.append(f"• <i>…and {len(ranges) - 8} more range(s)</i>")
+    else:
+        lines.append("• <i>No numbers are currently available.</i>")
+    return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Balance / withdrawals
+# ─────────────────────────────────────────────────────────────────────────────
+async def build_balance_text(
+    session: AsyncSession, telegram_id: int, settings: BotSettings
+) -> str:
+    user = await _fresh_user(session, telegram_id)
+    if user is None:
+        return "💰 <b>Your Wallet</b>\n\n<i>Account not found.</i>"
+    total_withdrawn = await user_repo.get_total_withdrawn(session, telegram_id)
+    pending = await user_repo.get_pending_withdrawn(session, telegram_id)
+    return (
+        "💰 <b>Your Wallet</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"💵 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n"
+        f"🔢 <b>Total OTPs:</b> <code>{user.total_otps}</code>\n"
+        f"📈 <b>Total Earned:</b> <code>{format_bdt(user.total_earned_bdt)} BDT</code>\n"
+        f"📤 <b>Total Withdrawn:</b> <code>{format_bdt(total_withdrawn)} BDT</code>\n"
+        f"⏳ <b>Pending Withdrawals:</b> <code>{format_bdt(pending)} BDT</code>\n\n"
+        f"🎁 <b>Reward per OTP:</b> <code>{format_reward(settings.otp_reward_bdt)} BDT</code>\n"
+        f"📉 <b>Minimum Withdrawal:</b> <code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>"
+    )
+
+
+def build_withdraw_methods_text(balance: Decimal, settings: BotSettings) -> str:
+    return (
+        "💸 <b>Withdraw Funds</b>\n"
+        "<b>Step 1 of 3 · Choose a method</b>\n\n"
+        f"💵 <b>Available Balance:</b> <code>{format_bdt(balance)} BDT</code>\n"
+        f"📉 <b>Minimum Withdrawal:</b> <code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>\n\n"
+        "Where would you like to receive your money?"
+    )
+
+
+def build_withdraw_account_prompt(method: str) -> str:
+    if method == "bKash":
+        detail = (
+            "Enter the <b>bKash personal number</b> (11 digits, e.g. "
+            "<code>01XXXXXXXXX</code>)."
+        )
+    elif method == "Nagad":
+        detail = (
+            "Enter the <b>Nagad personal number</b> (11 digits, e.g. "
+            "<code>01XXXXXXXXX</code>)."
+        )
+    else:
+        detail = (
+            "Enter your <b>Binance Pay ID</b> (your Binance Pay email or numeric ID)."
+        )
+    return (
+        f"💳 <b>{method_emoji(method)} {esc(method)} Withdrawal</b>\n"
+        "<b>Step 2 of 3 · Account details</b>\n\n"
+        f"{detail}\n\n"
+        "⚠️ <i>Please double-check the details — withdrawals cannot be reversed.</i>"
+    )
+
+
+def build_withdraw_amount_prompt(
+    method: str, account_info: str, balance: Decimal, settings: BotSettings
+) -> str:
+    return (
+        "💰 <b>Withdraw Amount</b>\n"
+        "<b>Step 3 of 3 · Enter the amount</b>\n\n"
+        f"🏦 <b>Method:</b> {method_emoji(method)} {esc(method)}\n"
+        f"📝 <b>Account:</b> <code>{esc(account_info)}</code>\n"
+        f"💵 <b>Available:</b> <code>{format_bdt(balance)} BDT</code>\n"
+        f"📉 <b>Minimum:</b> <code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>\n\n"
+        "Type the amount in BDT (for example <code>500</code> or <code>500.50</code>):"
+    )
+
+
+def build_withdraw_success_text(request: WithdrawRequest) -> str:
+    return (
+        "✅ <b>Withdrawal Request Submitted!</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🆔 <b>Request ID:</b> <code>#{request.id}</code>\n"
+        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}\n"
+        f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>\n"
+        f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>\n"
+        "📌 <b>Status:</b> ⏳ Pending\n\n"
+        "<i>Your request is pending admin review. The amount has been deducted "
+        "from your balance and will be processed shortly.</i>"
+    )
+
+
+async def build_withdraw_history_text(
+    session: AsyncSession, telegram_id: int
+) -> str:
+    requests = await withdraw_repo.get_history(session, telegram_id, limit=10)
+    lines = ["📜 <b>Withdraw History</b>", "━━━━━━━━━━━━━━━━━━━━", ""]
+    if not requests:
+        lines.append("• <i>No withdrawal requests yet.</i>")
+        return "\n".join(lines)
+    for request in requests:
+        lines.extend(
+            [
+                f"🆔 <b>#{request.id}</b> · {status_emoji(request.status)} "
+                f"<b>{esc(request.status.title())}</b>",
+                f"🏦 {method_emoji(request.method)} {esc(request.method)} · "
+                f"💵 <b>{format_bdt(request.amount_bdt)} BDT</b>",
+                f"📝 <code>{esc(truncate(request.account_info, 48))}</code>",
+                f"🕒 {esc(_short_time(request.created_at))}",
+                "",
+            ]
+        )
+    return "\n".join(lines).rstrip()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Leaderboard
+# ─────────────────────────────────────────────────────────────────────────────
+async def build_leaderboard_text(session: AsyncSession, telegram_id: int) -> str:
+    top_users = await user_repo.get_leaderboard(session, limit=10)
+    rank = await user_repo.get_user_rank(session, telegram_id)
+    me = await _fresh_user(session, telegram_id)
+
+    lines: list[str] = [
+        "🏆 <b>Leaderboard — Top Earners</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+    ]
+    if not top_users:
+        lines.append("<i>No users on the leaderboard yet.</i>")
+    else:
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        for position, member in enumerate(top_users, start=1):
+            badge = medals.get(position, f"{position}.")
+            name = truncate((member.full_name or "Unnamed user").strip(), 24)
+            handle = (
+                f" (@{esc(truncate(member.username, 20))})" if member.username else ""
+            )
+            lines.append(
+                f"{badge} <b>{esc(name)}</b>{handle}\n"
+                f"    🔢 {member.total_otps} OTPs · 💰 {format_bdt(member.total_earned_bdt)} BDT"
+            )
+
+    lines.extend(["", "━━━━━━━━━━━━━━━━━━━━"])
+    if me is not None:
+        rank_label = f"#{rank}" if rank else "Unranked"
+        lines.extend(
+            [
+                f"👤 <b>Your Rank:</b> <b>{rank_label}</b>",
+                f"🔢 <b>Your OTPs:</b> {me.total_otps} · "
+                f"💰 <b>Earned:</b> {format_bdt(me.total_earned_bdt)} BDT",
+            ]
+        )
+    else:
+        lines.append("👤 <b>Your Rank:</b> Unranked")
+    return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Support
+# ─────────────────────────────────────────────────────────────────────────────
+def build_support_ticket_submitted_text(ticket_id: int) -> str:
+    return (
+        "✅ <b>Support Ticket Submitted!</b>\n\n"
+        f"🆔 <b>Ticket ID:</b> <code>#{ticket_id}</code>\n\n"
+        "Your message has been sent to our support team. We will reply to you "
+        "right here in this chat as soon as possible."
+    )
+
+
+def build_support_admin_card(ticket: SupportTicket, user: User | None) -> str:
+    if user is not None:
+        handle = f" (@{user.username})" if user.username else ""
+        who = f"{esc(user.full_name or 'Unnamed user')}{esc(handle)} · <code>{ticket.user_id}</code>"
+    else:
+        who = f"<code>{ticket.user_id}</code>"
+    return (
+        f"🆘 <b>New Support Ticket #{ticket.id}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"👤 <b>User:</b> {who}\n"
+        f"🕒 <b>Time:</b> {esc(format_utc(ticket.created_at))}\n\n"
+        f"💬 <b>Message:</b>\n{esc(truncate(ticket.message_text, 3000))}"
+    )
+
+
+def build_support_reply_prompt(
+    ticket: SupportTicket, target: User | None
+) -> str:
+    if target is not None:
+        handle = f" (@{target.username})" if target.username else ""
+        who = (
+            f"{esc(target.full_name or 'Unnamed user')}{esc(handle)} · "
+            f"<code>{target.telegram_id}</code>"
+        )
+    else:
+        who = f"<code>{ticket.user_id}</code>"
+    return (
+        f"✍️ <b>Replying to Ticket #{ticket.id}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"👤 <b>To:</b> {who}\n\n"
+        f"💬 <b>Their message:</b>\n<i>{esc(truncate(ticket.message_text, 1200))}</i>\n\n"
+        "Type your reply below and send it. It will be delivered directly to "
+        "the user's inbox."
+    )
+
+
+def build_support_reply_to_user(ticket_id: int, reply_text: str) -> str:
+    return (
+        f"💬 <b>Support Reply</b> · Ticket #{ticket_id}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"{esc(reply_text)}\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "<i>Need more help? Press 🔴 Support in the main menu.</i>"
+    )
+
+
+def build_withdraw_admin_card(request: WithdrawRequest, user: User | None) -> str:
+    if user is not None:
+        handle = f" (@{user.username})" if user.username else ""
+        who = f"{esc(user.full_name or 'Unnamed user')}{esc(handle)} · <code>{request.user_id}</code>"
+    else:
+        who = f"<code>{request.user_id}</code>"
+    return (
+        f"💸 <b>New Withdraw Request #{request.id}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"👤 <b>User:</b> {who}\n"
+        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}\n"
+        f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>\n"
+        f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>\n"
+        f"🕒 <b>Requested:</b> {esc(format_utc(request.created_at))}\n\n"
+        "<i>The amount has already been deducted from the user's balance. "
+        "Review and process it from the Phase 2 Admin Panel.</i>"
+    )

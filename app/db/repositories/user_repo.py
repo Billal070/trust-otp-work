@@ -1,0 +1,115 @@
+"""User queries and atomic balance-related reads."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import User, WithdrawRequest, WithdrawStatus
+from app.utils import to_decimal
+
+
+async def get_or_create(
+    session: AsyncSession,
+    *,
+    telegram_id: int,
+    username: str | None,
+    full_name: str,
+) -> User:
+    """Return an existing user or register a new one atomically."""
+    user = await session.get(User, telegram_id)
+    if user is not None:
+        return user
+
+    stmt = (
+        pg_insert(User)
+        .values(
+            telegram_id=telegram_id,
+            username=username,
+            full_name=full_name,
+        )
+        .on_conflict_do_nothing(index_elements=[User.telegram_id])
+    )
+    await session.execute(stmt)
+    await session.commit()
+
+    user = await session.get(User, telegram_id)
+    if user is None:  # pragma: no cover - defensive; insert must have succeeded
+        raise RuntimeError(f"Unable to register Telegram user {telegram_id}")
+    return user
+
+
+async def update_profile(
+    session: AsyncSession,
+    *,
+    telegram_id: int,
+    username: str | None,
+    full_name: str,
+) -> User | None:
+    user = await session.get(User, telegram_id)
+    if user is None:
+        return None
+    user.username = username
+    user.full_name = full_name
+    await session.commit()
+    return user
+
+
+async def get_leaderboard(session: AsyncSession, limit: int = 10) -> list[User]:
+    stmt = (
+        select(User)
+        .order_by(
+            User.total_otps.desc(),
+            User.total_earned_bdt.desc(),
+            User.telegram_id.asc(),
+        )
+        .limit(limit)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def get_user_rank(session: AsyncSession, telegram_id: int) -> int:
+    """1-based rank using the same ordering as the leaderboard."""
+    ranked = (
+        select(
+            User.telegram_id.label("telegram_id"),
+            func.row_number()
+            .over(
+                order_by=(
+                    User.total_otps.desc(),
+                    User.total_earned_bdt.desc(),
+                    User.telegram_id.asc(),
+                )
+            )
+            .label("rank"),
+        )
+        .subquery()
+    )
+    rank = await session.scalar(
+        select(ranked.c.rank).where(ranked.c.telegram_id == telegram_id)
+    )
+    return int(rank) if rank is not None else 0
+
+
+async def get_total_withdrawn(session: AsyncSession, telegram_id: int) -> Decimal:
+    """Sum of approved withdrawals (pending requests are shown separately)."""
+    value = await session.scalar(
+        select(func.coalesce(func.sum(WithdrawRequest.amount_bdt), 0)).where(
+            WithdrawRequest.user_id == telegram_id,
+            WithdrawRequest.status == WithdrawStatus.APPROVED,
+        )
+    )
+    return to_decimal(value)
+
+
+async def get_pending_withdrawn(session: AsyncSession, telegram_id: int) -> Decimal:
+    value = await session.scalar(
+        select(func.coalesce(func.sum(WithdrawRequest.amount_bdt), 0)).where(
+            WithdrawRequest.user_id == telegram_id,
+            WithdrawRequest.status == WithdrawStatus.PENDING,
+        )
+    )
+    return to_decimal(value)

@@ -1,0 +1,170 @@
+"""Unit tests for bot_settings parsing and configuration loading."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
+
+from app.config import Settings, _split_admin_ids
+from app.services.settings_service import (
+    DEFAULT_DB_VALUES,
+    DEFAULT_ENABLED_SERVICES,
+    DEFAULT_WELCOME_MESSAGE,
+    parse_settings,
+)
+
+
+def test_parse_settings_defaults(app_settings: Settings) -> None:
+    settings = parse_settings({}, app_settings)
+    assert settings.otp_reward_bdt == Decimal("2.0000")
+    assert settings.min_withdraw_bdt == Decimal("50.0000")
+    assert settings.welcome_message == DEFAULT_WELCOME_MESSAGE
+    assert settings.otp_group_id == -1001234567890
+    assert settings.maintenance_mode is False
+    assert settings.credit_on_pending is True
+    assert settings.enabled_services == DEFAULT_ENABLED_SERVICES
+    assert settings.admin_ids == (111, 222)
+    assert settings.is_admin(111) is True
+    assert settings.is_admin(999) is False
+    assert settings.is_admin(None) is False
+
+
+def test_default_db_values_seed_all_required_keys() -> None:
+    assert set(DEFAULT_DB_VALUES) == {
+        "otp_reward_bdt",
+        "min_withdraw_bdt",
+        "welcome_message",
+        "otp_group_id",
+        "maintenance_mode",
+        "credit_on_pending",
+        "enabled_services",
+    }
+    assert DEFAULT_DB_VALUES["otp_reward_bdt"] == "2.00"
+    assert DEFAULT_DB_VALUES["min_withdraw_bdt"] == "50.00"
+    assert DEFAULT_DB_VALUES["maintenance_mode"] == "false"
+    assert DEFAULT_DB_VALUES["credit_on_pending"] == "true"
+
+
+def test_parse_settings_custom_values(app_settings: Settings) -> None:
+    settings = parse_settings(
+        {
+            "otp_reward_bdt": "3.5",
+            "min_withdraw_bdt": "100",
+            "welcome_message": "Custom welcome {full_name}",
+            "otp_group_id": "-1009999",
+            "maintenance_mode": "YES",
+            "credit_on_pending": "0",
+            "enabled_services": '["Facebook", " WhatsApp ", "Facebook", 5, ""]',
+        },
+        app_settings,
+    )
+    assert settings.otp_reward_bdt == Decimal("3.5000")
+    assert settings.min_withdraw_bdt == Decimal("100.0000")
+    assert settings.welcome_message == "Custom welcome {full_name}"
+    assert settings.otp_group_id == -1009999
+    assert settings.maintenance_mode is True
+    assert settings.credit_on_pending is False
+    assert settings.enabled_services == ("Facebook", "WhatsApp")
+
+
+@pytest.mark.parametrize("raw", ["abc", "-5", "NaN", "Infinity", "100000000", "1e20"])
+def test_invalid_money_falls_back_to_default(raw: str, app_settings: Settings) -> None:
+    settings = parse_settings({"otp_reward_bdt": raw}, app_settings)
+    assert settings.otp_reward_bdt == Decimal("2.0000")
+
+
+def test_money_is_quantized_to_four_decimals(app_settings: Settings) -> None:
+    settings = parse_settings({"otp_reward_bdt": "2.00555"}, app_settings)
+    assert settings.otp_reward_bdt == Decimal("2.0056")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("true", True),
+        ("1", True),
+        ("on", True),
+        ("false", False),
+        ("0", False),
+        ("off", False),
+        ("garbage", False),
+    ],
+)
+def test_maintenance_bool_parsing(raw: str, expected: bool, app_settings: Settings) -> None:
+    assert parse_settings({"maintenance_mode": raw}, app_settings).maintenance_mode is expected
+
+
+def test_invalid_services_and_group_id_fallbacks(app_settings: Settings) -> None:
+    settings = parse_settings(
+        {"enabled_services": "{not json", "otp_group_id": "not-an-int"}, app_settings
+    )
+    assert settings.enabled_services == DEFAULT_ENABLED_SERVICES
+    assert settings.otp_group_id == -1001234567890
+
+
+def test_empty_services_list_means_no_services(app_settings: Settings) -> None:
+    settings = parse_settings({"enabled_services": "[]"}, app_settings)
+    assert settings.enabled_services == ()
+
+
+def test_blank_welcome_and_group_use_fallbacks(app_settings: Settings) -> None:
+    settings = parse_settings({"welcome_message": "   ", "otp_group_id": ""}, app_settings)
+    assert settings.welcome_message == DEFAULT_WELCOME_MESSAGE
+    assert settings.otp_group_id == -1001234567890
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Settings env parsing
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("1,2", [1, 2]),
+        ("1 2", [1, 2]),
+        ("[1, 2]", [1, 2]),
+        ("[1,2]", [1, 2]),
+        (" 1 , 2 , 1 ", [1, 2]),
+        ("", []),
+        (None, []),
+        ([1, "2", 1], [1, 2]),
+    ],
+)
+def test_split_admin_ids(value, expected) -> None:
+    assert _split_admin_ids(value) == expected
+
+
+def test_split_admin_ids_rejects_non_numeric() -> None:
+    with pytest.raises(ValueError):
+        _split_admin_ids("12,abc")
+
+
+def test_settings_url_normalisation_and_optional_blanks() -> None:
+    settings = Settings(
+        _env_file=None,
+        user_bot_token=" 123456789:AAHtest-token-value ",
+        admin_bot_token="   ",
+        database_url="postgres://user:pass@host:5432/db",
+        lamix_api_token=" token ",
+        lamix_api_base_url="https://example.test/// ",
+        otp_group_id="",
+        admin_ids="1, 2",
+    )
+    assert settings.user_bot_token == "123456789:AAHtest-token-value"
+    assert settings.admin_bot_token is None
+    assert settings.database_url == "postgresql+asyncpg://user:pass@host:5432/db"
+    assert settings.lamix_api_token == "token"
+    assert settings.lamix_api_base_url == "https://example.test"
+    assert settings.otp_group_id is None
+    assert settings.admin_ids == [1, 2]
+
+
+def test_settings_rejects_short_token() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            user_bot_token="short",
+            database_url="postgresql://localhost/db",
+            lamix_api_token="token",
+        )

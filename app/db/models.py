@@ -1,0 +1,284 @@
+"""SQLAlchemy 2.0 ORM models shared by the user bot and the future admin bot."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+MONEY = Numeric(12, 4)
+
+
+def utcnow() -> datetime:
+    """Timezone-aware UTC timestamp helper."""
+    return datetime.now(timezone.utc)
+
+
+class NumberStatus:
+    AVAILABLE = "available"
+    LOCKED = "locked"
+    INACTIVE = "inactive"
+
+
+class WithdrawMethod:
+    BKASH = "bKash"
+    NAGAD = "Nagad"
+    BINANCE = "Binance"
+
+    ALL = (BKASH, NAGAD, BINANCE)
+
+
+class WithdrawStatus:
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class TicketStatus:
+    OPEN = "open"
+    REPLIED = "replied"
+
+
+class OTPStatus:
+    PENDING = "pending"
+    CLEARED = "cleared"
+    # Statuses that never earn anything.
+    NON_EARNING = frozenset(
+        {
+            "inactive",
+            "cli_blocked",
+            "cli_limit",
+            "range_limit",
+            "number_daily",
+            "number_weekly",
+        }
+    )
+
+
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    telegram_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    balance_bdt: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0"), server_default="0"
+    )
+    total_otps: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    total_earned_bdt: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0"), server_default="0"
+    )
+    is_banned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        CheckConstraint("balance_bdt >= 0", name="balance_non_negative"),
+    )
+
+
+class BotSetting(Base):
+    __tablename__ = "bot_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+        onupdate=utcnow,
+    )
+
+
+class Number(Base):
+    __tablename__ = "numbers"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    msisdn: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    range_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    range_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    service_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=NumberStatus.AVAILABLE,
+        server_default=NumberStatus.AVAILABLE,
+    )
+    locked_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('available', 'locked', 'inactive')",
+            name="status_valid",
+        ),
+        Index("ix_numbers_status", "status"),
+        Index("ix_numbers_range_name", "range_name"),
+        Index("ix_numbers_service_name", "service_name"),
+        Index("ix_numbers_locked_by_user_id", "locked_by_user_id"),
+    )
+
+
+class OTPLog(Base):
+    __tablename__ = "otp_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    msisdn: Mapped[str] = mapped_column(String(32), nullable=False)
+    cli: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    otp_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    range_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    api_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    api_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    user_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reward_bdt: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("0"), server_default="0"
+    )
+    credited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    forwarded_to_group: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    forwarded_to_user: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "msisdn",
+            "cli",
+            "api_time",
+            "content",
+            name="uq_otp_logs_dedup",
+        ),
+        Index("ix_otp_logs_api_time", "api_time"),
+        Index("ix_otp_logs_user_id", "user_id"),
+        Index("ix_otp_logs_msisdn", "msisdn"),
+    )
+
+
+class WithdrawRequest(Base):
+    __tablename__ = "withdraw_requests"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    method: Mapped[str] = mapped_column(String(16), nullable=False)
+    account_info: Mapped[str] = mapped_column(String(255), nullable=False)
+    amount_bdt: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=WithdrawStatus.PENDING,
+        server_default=WithdrawStatus.PENDING,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "method IN ('bKash', 'Nagad', 'Binance')",
+            name="method_valid",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected')",
+            name="status_valid",
+        ),
+        CheckConstraint("amount_bdt > 0", name="amount_positive"),
+        Index("ix_withdraw_requests_user_id", "user_id"),
+        Index("ix_withdraw_requests_status", "status"),
+    )
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    admin_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    message_text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=TicketStatus.OPEN,
+        server_default=TicketStatus.OPEN,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'replied')", name="status_valid"),
+        Index("ix_support_tickets_user_id", "user_id"),
+        Index("ix_support_tickets_status", "status"),
+    )

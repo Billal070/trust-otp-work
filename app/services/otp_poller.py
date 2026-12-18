@@ -1,0 +1,322 @@
+"""Background OTP polling worker.
+
+Runs as an ``asyncio`` task alongside the user bot. Every few seconds it
+fetches ``GET /api/v1/messages`` for an overlapping UTC window, ignores
+non-earning statuses, deduplicates records in PostgreSQL, forwards new OTPs to
+the Telegram group and the number's current holder, and credits rewards
+atomically.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError, TelegramRetryAfter
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.config import Settings
+from app.db.models import OTPStatus
+from app.db.repositories import otp_repo
+from app.services.lamix_client import (
+    LamixAuthError,
+    LamixClient,
+    LamixError,
+    LamixRateLimitError,
+)
+from app.services.otp_formatting import (
+    build_credit_notification,
+    build_group_card,
+    build_user_otp_card,
+    extract_otp,
+)
+from app.services.settings_service import BotSettings, load_settings
+from app.utils import now_utc, parse_api_time
+
+logger = logging.getLogger(__name__)
+
+_MAX_POLL_RECORDS = 1000
+
+
+class OTPPoller:
+    def __init__(
+        self,
+        *,
+        client: LamixClient,
+        bot: Bot,
+        session_factory: async_sessionmaker[AsyncSession],
+        app_settings: Settings,
+        interval_seconds: float | None = None,
+        initial_lookback_seconds: int | None = None,
+        overlap_seconds: int | None = None,
+    ) -> None:
+        self._client = client
+        self._bot = bot
+        self._session_factory = session_factory
+        self._app_settings = app_settings
+        self._interval = float(
+            interval_seconds
+            if interval_seconds is not None
+            else app_settings.otp_poll_interval_seconds
+        )
+        self._initial_lookback = int(
+            initial_lookback_seconds
+            if initial_lookback_seconds is not None
+            else app_settings.otp_poll_initial_lookback_seconds
+        )
+        self._overlap = int(
+            overlap_seconds
+            if overlap_seconds is not None
+            else app_settings.otp_poll_overlap_seconds
+        )
+        self._last_window_end: datetime | None = None
+
+    @property
+    def last_window_end(self) -> datetime | None:
+        return self._last_window_end
+
+    async def _load_settings(self) -> BotSettings:
+        async with self._session_factory() as session:
+            return await load_settings(session, self._app_settings)
+
+    async def _send_safe(self, chat_id: int, text: str, *, label: str) -> bool:
+        """Send an HTML message, handling flood-wait and blocked-chat errors."""
+        try:
+            await self._bot.send_message(
+                chat_id=chat_id, text=text, parse_mode="HTML"
+            )
+            return True
+        except TelegramRetryAfter as exc:
+            wait_seconds = max(1.0, float(getattr(exc, "retry_after", 1.0)))
+            logger.warning(
+                "Telegram flood limit while sending %s to %s; waiting %.1fs",
+                label,
+                chat_id,
+                wait_seconds,
+            )
+            await asyncio.sleep(wait_seconds + 0.5)
+            try:
+                await self._bot.send_message(
+                    chat_id=chat_id, text=text, parse_mode="HTML"
+                )
+                return True
+            except Exception as retry_exc:  # noqa: BLE001
+                logger.warning(
+                    "Retry failed for %s to %s: %s", label, chat_id, retry_exc
+                )
+                return False
+        except TelegramForbiddenError:
+            logger.info(
+                "Cannot deliver %s to chat %s: bot blocked or chat not found",
+                label,
+                chat_id,
+            )
+            return False
+        except TelegramAPIError as exc:
+            logger.warning(
+                "Telegram API error delivering %s to %s: %s", label, chat_id, exc
+            )
+            return False
+        except Exception:  # noqa: BLE001 - delivery must never abort polling
+            logger.exception("Unexpected error delivering %s to %s", label, chat_id)
+            return False
+
+    async def _handle_record(
+        self, record: dict[str, Any], current: BotSettings
+    ) -> bool:
+        """Process one API record. Returns True when a brand-new log was stored."""
+        status = str(record.get("status") or "").strip().lower()
+        if status not in (OTPStatus.PENDING, OTPStatus.CLEARED):
+            # inactive, cli_blocked, cli_limit, range_limit, number_daily,
+            # number_weekly (and any unknown future non-earning status).
+            logger.debug("Ignoring non-earning OTP status %r", status)
+            return False
+
+        msisdn = str(record.get("number") or "").strip()
+        if not msisdn:
+            logger.warning("Ignoring Lamix message without a number")
+            return False
+        try:
+            api_time = parse_api_time(str(record.get("time") or ""))
+        except ValueError:
+            logger.warning("Ignoring Lamix message with invalid time %r", record.get("time"))
+            return False
+
+        cli = str(record.get("cli") or "").strip()[:128]
+        content = str(record.get("content") or "")
+        range_name = str(record.get("range") or "").strip()[:128] or "Unknown Range"
+        otp_code = extract_otp(content)
+
+        async with self._session_factory() as session:
+            result = await otp_repo.process_otp(
+                session,
+                msisdn=msisdn,
+                cli=cli,
+                content=content,
+                otp_code=otp_code,
+                range_name=range_name,
+                api_time=api_time,
+                api_status=status,
+                reward_bdt=current.otp_reward_bdt,
+                credit_on_pending=current.credit_on_pending,
+            )
+
+        if result.is_new:
+            card_common = dict(
+                msisdn=msisdn,
+                cli=cli,
+                range_name=range_name,
+                otp_code=otp_code,
+                content=content,
+                api_time=api_time,
+                api_status=status,
+            )
+
+            # 1) Forward to the Telegram group/channel.
+            group_ok = False
+            if current.otp_group_id is not None:
+                group_card = build_group_card(**card_common)
+                group_ok = await self._send_safe(
+                    current.otp_group_id, group_card, label="group OTP card"
+                )
+            else:
+                logger.debug("otp_group_id is not configured; skipping group forward")
+
+            # 2) Forward to the user's inbox if the number is locked by a user.
+            user_ok = False
+            if result.user_id is not None:
+                user_card = build_user_otp_card(
+                    **card_common,
+                    reward_bdt=result.reward_bdt if result.credited_now else None,
+                    credited=result.credited_now,
+                )
+                user_ok = await self._send_safe(
+                    result.user_id, user_card, label="user OTP card"
+                )
+
+            # 3) Persist delivery flags (credit itself was already committed).
+            try:
+                async with self._session_factory() as session:
+                    await otp_repo.update_forward_flags(
+                        session,
+                        result.log_id,
+                        forwarded_to_group=group_ok,
+                        forwarded_to_user=user_ok,
+                    )
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "Failed to persist forward flags for OTP log %s", result.log_id
+                )
+            return True
+
+        # Existing record: only a pending -> cleared transition can produce a
+        # fresh credit (when credit_on_pending is disabled).
+        if result.credited_now and result.user_id is not None:
+            notification = build_credit_notification(
+                msisdn=msisdn,
+                cli=cli,
+                otp_code=otp_code,
+                content=content,
+                reward_bdt=result.reward_bdt,
+            )
+            await self._send_safe(
+                result.user_id, notification, label="cleared OTP credit alert"
+            )
+        return False
+
+    async def poll_once(self, *, now: datetime | None = None) -> int:
+        """Fetch one sliding window and process records oldest-first.
+
+        Returns the number of newly inserted OTP logs.
+        """
+        window_end = now or now_utc()
+        if window_end.tzinfo is None:
+            window_end = window_end.replace(tzinfo=timezone.utc)
+        window_end = window_end.astimezone(timezone.utc)
+        if self._last_window_end is None:
+            window_start = window_end - timedelta(seconds=self._initial_lookback)
+        else:
+            window_start = self._last_window_end - timedelta(seconds=self._overlap)
+        if window_end <= window_start:  # pragma: no cover - defensive
+            window_end = window_start + timedelta(seconds=1)
+
+        records = await self._client.get_messages(
+            from_time=window_start,
+            to_time=window_end,
+            limit=_MAX_POLL_RECORDS,
+        )
+        if not records:
+            self._last_window_end = window_end
+            return 0
+
+        current = await self._load_settings()
+
+        parsed: list[tuple[datetime, int, dict[str, Any]]] = []
+        for index, record in enumerate(records):
+            try:
+                record_time = parse_api_time(str(record.get("time") or ""))
+            except ValueError:
+                logger.warning(
+                    "Skipping Lamix message with invalid time %r", record.get("time")
+                )
+                continue
+            parsed.append((record_time, index, record))
+        parsed.sort(key=lambda item: (item[0], item[1]))
+
+        new_count = 0
+        for _, _, record in parsed:
+            if await self._handle_record(record, current):
+                new_count += 1
+
+        # Only advance the window after the whole batch succeeded; any DB
+        # failure retries the same overlapping window and dedup prevents
+        # double credits.
+        self._last_window_end = window_end
+        return new_count
+
+    async def run(self) -> None:
+        """Poll forever; transient API/DB errors use bounded backoff."""
+        consecutive_failures = 0
+        while True:
+            cycle_started = time.monotonic()
+            try:
+                new_count = await self.poll_once()
+                consecutive_failures = 0
+                if new_count:
+                    logger.info("OTP poller stored %d new OTP(s)", new_count)
+            except asyncio.CancelledError:
+                raise
+            except LamixRateLimitError as exc:
+                wait_seconds = min(max(float(exc.retry_after or 5.0), 1.0), 3600.0)
+                logger.warning(
+                    "Lamix rate limit persisted for /messages; waiting %.1fs",
+                    wait_seconds,
+                )
+                await asyncio.sleep(wait_seconds)
+                continue
+            except LamixAuthError as exc:
+                consecutive_failures += 1
+                logger.error(
+                    "Lamix authentication failed while polling (%s). "
+                    "Check LAMIX_API_TOKEN; retrying in 60s.",
+                    exc.error_code,
+                )
+                await asyncio.sleep(60.0)
+                continue
+            except LamixError as exc:
+                consecutive_failures += 1
+                logger.warning("OTP poll failed: %s", exc)
+            except Exception:  # noqa: BLE001 - keep the background worker alive
+                consecutive_failures += 1
+                logger.exception("Unexpected error in OTP poller")
+
+            if consecutive_failures:
+                backoff = self._interval * (2 ** min(consecutive_failures - 1, 4))
+                delay = max(0.0, min(backoff, 60.0) - (time.monotonic() - cycle_started))
+            else:
+                delay = max(0.0, self._interval - (time.monotonic() - cycle_started))
+            await asyncio.sleep(delay)
