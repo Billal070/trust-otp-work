@@ -152,10 +152,15 @@ alembic upgrade head --sql
    Railway detects Python via `requirements.txt` and uses the `Procfile`:
    `web: python -m app.user_bot.main`.
 3. Add a **PostgreSQL** database to the project (Railway → Add Service →
-   Database). In the bot service variables add:
-   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (or copy the Postgres
-     service's internal `DATABASE_URL`). Both `postgres://` and
-     `postgresql://` are accepted.
+   Database). In the **bot service's** Variables (Raw Editor) add:
+   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (replace `Postgres` with
+     your database service's name, or copy its internal `DATABASE_URL`).
+     Both `postgres://` and `postgresql://` are accepted and normalised to
+     `postgresql+asyncpg://` for the app engine and Alembic.
+   - A database attached to the project is **not** automatically injected into
+     the bot service. If `DATABASE_URL` is missing from the bot service's
+     variables, startup fails with
+     `ValidationError: database_url Field required`.
 4. Add the remaining variables from the table above: `USER_BOT_TOKEN`,
    `LAMIX_API_TOKEN`, `OTP_GROUP_ID`, `ADMIN_IDS` (and optionally
    `LAMIX_API_BASE_URL`, `LOG_LEVEL`, poll tuning).

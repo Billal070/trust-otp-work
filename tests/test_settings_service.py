@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings, _split_admin_ids
+from app.config import Settings, _split_admin_ids, normalize_database_url
 from app.services.settings_service import (
     DEFAULT_DB_VALUES,
     DEFAULT_ENABLED_SERVICES,
@@ -158,6 +158,64 @@ def test_settings_url_normalisation_and_optional_blanks() -> None:
     assert settings.lamix_api_base_url == "https://example.test"
     assert settings.otp_group_id is None
     assert settings.admin_ids == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "postgres://user:pass@host:5432/db",
+            "postgresql+asyncpg://user:pass@host:5432/db",
+        ),
+        (
+            "postgresql://user:pass@host:5432/db",
+            "postgresql+asyncpg://user:pass@host:5432/db",
+        ),
+        (
+            "postgresql+asyncpg://user:pass@host:5432/db",
+            "postgresql+asyncpg://user:pass@host:5432/db",
+        ),
+    ],
+)
+def test_settings_normalizes_railway_database_url_for_asyncpg(
+    raw: str, expected: str
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        user_bot_token="123456789:AAHtest-token-value",
+        database_url=raw,
+        lamix_api_token="token",
+    )
+    assert settings.database_url == expected
+    assert settings.database_url_async == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "postgres://railway:secret@containers-us-west-1.railway.app:6543/railway",
+            "postgresql+asyncpg://railway:secret@containers-us-west-1.railway.app:6543/railway",
+        ),
+        (
+            "  postgresql://railway:secret@host:5432/railway?sslmode=require  ",
+            "postgresql+asyncpg://railway:secret@host:5432/railway?sslmode=require",
+        ),
+        (
+            "POSTGRESQL://User:Pass@HOST:5432/db",
+            "postgresql+asyncpg://User:Pass@HOST:5432/db",
+        ),
+        (
+            "postgresql+asyncpg://user:pass@host:5432/db?ssl=require",
+            "postgresql+asyncpg://user:pass@host:5432/db?ssl=require",
+        ),
+        ("sqlite+aiosqlite:///test.db", "sqlite+aiosqlite:///test.db"),
+    ],
+)
+def test_normalize_database_url_handles_schemes_and_whitespace(
+    raw: str, expected: str
+) -> None:
+    assert normalize_database_url(raw) == expected
 
 
 def test_settings_rejects_short_token() -> None:

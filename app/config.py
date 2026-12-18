@@ -11,6 +11,28 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
+_ASYNC_PG_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("postgres://", "postgresql+asyncpg://"),
+    ("postgresql://", "postgresql+asyncpg://"),
+)
+
+
+def normalize_database_url(value: str) -> str:
+    """Normalise a PostgreSQL URL for SQLAlchemy's asyncpg driver.
+
+    Railway (like Heroku) exposes ``DATABASE_URL`` as ``postgresql://`` or
+    ``postgres://``, while SQLAlchemy's async engine needs
+    ``postgresql+asyncpg://``. Already-normalised URLs are returned unchanged
+    apart from surrounding whitespace.
+    """
+    url = value.strip()
+    lowered = url.lower()
+    for prefix, replacement in _ASYNC_PG_PREFIXES:
+        if lowered.startswith(prefix):
+            return replacement + url[len(prefix) :]
+    return url
+
+
 def _split_admin_ids(value: Any) -> list[int]:
     """Accept ``1,2``, ``1 2``, ``[1, 2]`` or an actual list for ADMIN_IDS."""
     if value is None:
@@ -124,12 +146,7 @@ class Settings(BaseSettings):
     def _normalise_database_url(cls, value: Any) -> Any:
         if not isinstance(value, str):
             return value
-        url = value.strip()
-        if url.startswith("postgres://"):
-            url = "postgresql+asyncpg://" + url[len("postgres://") :]
-        elif url.startswith("postgresql://"):
-            url = "postgresql+asyncpg://" + url[len("postgresql://") :]
-        return url
+        return normalize_database_url(value)
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -137,6 +154,11 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip():
             return value.strip().upper()
         return "INFO"
+
+    @property
+    def database_url_async(self) -> str:
+        """Asyncpg-ready URL for SQLAlchemy engines and Alembic."""
+        return normalize_database_url(self.database_url)
 
     @property
     def admin_id_set(self) -> frozenset[int]:

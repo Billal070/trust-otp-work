@@ -14,7 +14,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from app.config import get_settings
+from app.config import get_settings, normalize_database_url
 from app.db.models import Base
 
 config = context.config
@@ -32,14 +32,13 @@ target_metadata = Base.metadata
 
 
 def _database_url() -> str:
+    # Prefer an explicit sqlalchemy.url (e.g. ``alembic -x`` / tests); otherwise
+    # use the same settings as the bot so Railway's DATABASE_URL works for both
+    # the app engine and migrations.
     url = (config.get_main_option("sqlalchemy.url") or "").strip()
-    if not url:
-        url = get_settings().database_url
-    if url.startswith("postgres://"):
-        url = "postgresql+asyncpg://" + url[len("postgres://") :]
-    elif url.startswith("postgresql://"):
-        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
-    return url
+    if url:
+        return normalize_database_url(url)
+    return get_settings().database_url_async
 
 
 def run_migrations_offline() -> None:
