@@ -367,6 +367,11 @@ Coverage areas:
 - `tests/test_number_flow_and_menu.py` — service→range→number allocation,
   local fallback range keys, stale callbacks, change/release number,
   persistent menu handlers, `/start`.
+- `tests/test_transactions.py` — real SQLAlchemy `AsyncSession` (in-memory
+  SQLite via `aiosqlite`) regression tests reproducing handler read-then-write
+  sequences (`get_available_ranges` → `request_number`, `cb_select_range`,
+  `cb_change_number`, withdraw read → `create_withdraw_request`) and
+  `atomic()` commit/rollback semantics.
 
 ---
 

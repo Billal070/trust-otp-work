@@ -56,6 +56,9 @@ class FakeSession:
         self.closed = True
         return False
 
+    def in_transaction(self) -> bool:
+        return False
+
     def begin(self):
         self.transactions += 1
         outer = self

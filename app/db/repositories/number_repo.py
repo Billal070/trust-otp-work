@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Number, NumberStatus, User, utcnow
+from app.db.transaction import atomic
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +91,7 @@ async def request_number(
     never receive the same number. If no candidate exists, the user's current
     lock (if any) is left untouched.
     """
-    async with session.begin():
+    async with atomic(session):
         await session.execute(
             select(User.telegram_id)
             .where(User.telegram_id == user_id)
@@ -143,7 +144,7 @@ async def request_number(
 
 async def release_user_numbers(session: AsyncSession, user_id: int) -> int:
     """Release all numbers locked by a user. Returns how many were released."""
-    async with session.begin():
+    async with atomic(session):
         await session.execute(
             select(User.telegram_id)
             .where(User.telegram_id == user_id)

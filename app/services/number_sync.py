@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.repositories import number_repo
+from app.db.transaction import atomic
 from app.services.lamix_client import (
     LamixAuthError,
     LamixClient,
@@ -129,7 +130,7 @@ class NumberSyncService:
 
         try:
             async with self._session_factory() as session:
-                async with session.begin():
+                async with atomic(session):
                     synced = await number_repo.upsert_synced_numbers(session, records)
         except Exception:  # noqa: BLE001 - keep local data untouched
             logger.exception("Failed to persist synced Lamix numbers")

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db.repositories import settings_repo
+from app.db.transaction import atomic
 
 logger = logging.getLogger(__name__)
 
@@ -167,5 +168,5 @@ async def seed_default_settings(
     session: AsyncSession, app_settings: Settings | None = None
 ) -> None:
     """Ensure every default key exists; never overwrites existing values."""
-    async with session.begin():
+    async with atomic(session):
         await settings_repo.ensure_defaults(session, DEFAULT_DB_VALUES)

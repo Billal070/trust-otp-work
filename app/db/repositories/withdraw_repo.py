@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User, WithdrawRequest, WithdrawStatus
+from app.db.transaction import atomic
 from app.utils import quantize_money
 
 ERR_USER_NOT_FOUND = "user_not_found"
@@ -30,7 +31,7 @@ async def create_withdraw_request(
     The user row is locked ``FOR UPDATE`` so concurrent withdrawal requests
     (or OTP credits) cannot overspend the balance.
     """
-    async with session.begin():
+    async with atomic(session):
         user = (
             await session.scalars(
                 select(User).where(User.telegram_id == user_id).with_for_update()

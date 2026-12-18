@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Number, NumberStatus, OTPLog, OTPStatus, User, utcnow
+from app.db.transaction import atomic
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +73,7 @@ async def process_otp(
     zero = Decimal("0.0000")
     credited_at = utcnow()
 
-    async with session.begin():
+    async with atomic(session):
         holder_id: int | None = await session.scalar(
             select(Number.locked_by_user_id).where(
                 Number.msisdn == msisdn,
@@ -172,7 +173,7 @@ async def update_forward_flags(
         values["forwarded_to_user"] = forwarded_to_user
     if not values:
         return
-    async with session.begin():
+    async with atomic(session):
         await session.execute(
             update(OTPLog).where(OTPLog.id == log_id).values(**values)
         )

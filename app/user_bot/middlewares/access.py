@@ -60,8 +60,10 @@ class AccessMiddleware(BaseMiddleware):
                 full_name=full_name,
             )
             current = await load_settings(session, self._app_settings)
-            # Finish the setup transaction so handlers can safely open their
-            # own `async with session.begin()` blocks (expire_on_commit=False).
+            # Finish the setup transaction so handlers start from a clean
+            # session (expire_on_commit=False keeps ``user`` attributes loaded).
+            # Repository writes also go through app.db.transaction.atomic(),
+            # which tolerates a read transaction started by an earlier SELECT.
             await session.commit()
 
             if user.is_banned:
