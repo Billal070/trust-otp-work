@@ -1,0 +1,2517 @@
+"""Phase 2 admin panel bot tests (real in-memory SQLite + fake bots)."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+
+from sqlalchemy import select
+
+import pytest
+
+from app.admin_bot import actions, broadcast as broadcast_module
+from app.admin_bot.broadcast import broadcast_message
+from app.admin_bot.constants import (
+    ADMIN_MENU_ROWS,
+    BTN_BROADCAST,
+    BTN_DASHBOARD,
+    BTN_NUMBERS,
+    BTN_SETTINGS,
+    BTN_SUPPORT_TICKETS,
+    BTN_USERS,
+    BTN_WITHDRAWS,
+    CB_ADMIN_HOME,
+    CB_BROADCAST_CANCEL,
+    CB_BROADCAST_SEND,
+    CB_BROADCAST_START,
+    CB_DASH_REFRESH,
+    CB_RANGES,
+    CB_RANGE_CONFIRM_PREFIX,
+    CB_RANGE_DELETE_PREFIX,
+    CB_SET_MIN_WITHDRAW,
+    CB_SET_REWARD,
+    CB_SET_SERVICE_DELETE_PREFIX,
+    CB_SET_SERVICES,
+    CB_SET_WELCOME,
+    CB_SET_GROUP,
+    CB_SOURCE_TOGGLE,
+    CB_SUPPORT_REPLY_PREFIX,
+    CB_SYNC_NOW,
+    CB_TOGGLE_CREDIT,
+    CB_TOGGLE_MAINTENANCE,
+    CB_UPLOAD,
+    CB_UPLOAD_ALL,
+    CB_UPLOAD_SERVICE_PREFIX,
+    CB_USER_ADD_PREFIX,
+    CB_USER_BAN_PREFIX,
+    CB_USER_CUT_PREFIX,
+    CB_USER_RELEASE_PREFIX,
+    CB_USER_VIEW_PREFIX,
+    CB_USERS_SEARCH,
+    CB_WD_APPROVE_PREFIX,
+    CB_WD_REJECT_PREFIX,
+)
+from app.admin_bot.handlers import (
+    broadcast as broadcast_handler,
+    dashboard as dashboard_handler,
+    menu as menu_handler,
+    numbers_sync as numbers_handler,
+    settings as settings_handler,
+    support as support_handler,
+    users as users_handler,
+    withdraws as withdraws_handler,
+)
+from app.admin_bot.keyboards import (
+    admin_main_menu_keyboard,
+    admin_ticket_keyboard,
+    dashboard_keyboard,
+    numbers_keyboard,
+    settings_keyboard,
+    upload_services_keyboard,
+    user_card_keyboard,
+    withdraw_action_keyboard,
+)
+from app.admin_bot.main import build_admin_dispatcher
+from app.admin_bot.middlewares import AdminOnlyMiddleware
+from app.admin_bot.states import (
+    AdminBroadcastStates,
+    AdminSettingsStates,
+    AdminSupportReplyStates,
+    AdminUserStates,
+    NumberUploadStates,
+)
+from app.admin_bot.views import (
+    build_dashboard_text,
+    build_processed_withdraw_card,
+    build_settings_text,
+    build_user_card,
+)
+from app.db.models import (
+    Number,
+    NumberStatus,
+    OTPLog,
+    SupportTicket,
+    TicketStatus,
+    User,
+    WithdrawMethod,
+    WithdrawRequest,
+    WithdrawStatus,
+)
+from app.db.repositories import (
+    number_repo,
+    settings_repo,
+    stats_repo,
+    support_repo,
+    withdraw_repo,
+)
+from app.services import settings_service
+from app.services.lamix_client import LamixExtendedAPIDisabledError
+from app.services.number_sync import NumberSyncService, SyncStatus
+from app.user_bot.handlers import balance as user_balance
+from app.user_bot.handlers import support as user_support
+from app.user_bot.notifications import notify_admins_withdraw
+from app.user_bot.states import SupportStates, WithdrawStates
+from tests.admin_helpers import (
+    BroadcastBot,
+    DownloadBot,
+    FakeNumberSync,
+    make_document_message,
+    make_formatted_message,
+    make_photo_message,
+    seed_rows,
+    seed_settings,
+    sqlite_factory,
+)
+from tests.helpers import (
+    FakeBot,
+    FakeState,
+    make_callback,
+    make_editable_message,
+    make_message,
+)
+
+NOW = datetime(2026, 8, 27, 12, 0, tzinfo=timezone.utc)
+
+
+def _user(
+    telegram_id: int = 555,
+    *,
+    username: str | None = "tester",
+    full_name: str = "Test User",
+    balance: str = "100.00",
+    total_otps: int = 0,
+    total_earned: str = "0.00",
+    is_banned: bool = False,
+) -> User:
+    return User(
+        telegram_id=telegram_id,
+        username=username,
+        full_name=full_name,
+        balance_bdt=Decimal(balance),
+        total_otps=total_otps,
+        total_earned_bdt=Decimal(total_earned),
+        is_banned=is_banned,
+        created_at=NOW,
+    )
+
+
+def _withdraw(
+    request_id: int,
+    *,
+    user_id: int = 555,
+    amount: str = "100.00",
+    method: str = WithdrawMethod.BKASH,
+    account: str = "01712345678",
+    status: str = WithdrawStatus.PENDING,
+) -> WithdrawRequest:
+    return WithdrawRequest(
+        id=request_id,
+        user_id=user_id,
+        method=method,
+        account_info=account,
+        amount_bdt=Decimal(amount),
+        status=status,
+        created_at=NOW,
+    )
+
+
+def _callback_data(markup) -> list[str]:
+    if markup is None:
+        return []
+    return [
+        button.callback_data
+        for row in markup.inline_keyboard
+        for button in row
+        if button.callback_data
+    ]
+
+
+def _labels(markup) -> list[str]:
+    return [
+        button.text
+        for row in markup.inline_keyboard
+        for button in row
+    ]
+
+
+def _reply_rows(markup) -> list[list[str]]:
+    return [[button.text for button in row] for row in markup.keyboard]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Middleware & dispatcher security
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_admin_middleware_blocks_unauthorized_message_and_callback(
+    app_settings, monkeypatch
+) -> None:
+    middleware = AdminOnlyMiddleware(app_settings)
+    called = False
+
+    async def handler(event, data):  # pragma: no cover - must not run
+        nonlocal called
+        called = True
+
+    events = [
+        (make_message("/start", user_id=999)[0], "text"),
+        (make_callback("adm:dashboard", user_id=999)[0], "callback"),
+    ]
+    # A non-admin must be rejected before any DB session is opened.
+    def fail_factory():  # pragma: no cover - must not run
+        raise AssertionError("session factory must not be used for non-admins")
+
+    monkeypatch.setattr("app.admin_bot.middlewares.AsyncSessionLocal", fail_factory)
+
+    message, sent = make_message("/start", user_id=999)
+    await middleware(handler, message, {})
+    assert called is False
+    assert len(sent) == 1
+    assert "Admins only" in sent[0]["text"]
+
+    callback, answered = make_callback("adm:dashboard", user_id=999)
+    await middleware(handler, callback, {})
+    assert called is False
+    assert len(answered) == 1
+    assert "Admins only" in answered[0]["text"]
+    assert answered[0]["show_alert"] is True
+
+    # Ensure event list is still referenced (sanity on construction above).
+    assert len(events) == 2
+
+
+@pytest.mark.asyncio
+async def test_admin_middleware_injects_session_and_settings_for_admin(
+    app_settings, monkeypatch
+) -> None:
+    captured: dict = {}
+
+    async def handler(event, data):
+        captured.update(data)
+        return "ok"
+
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {"otp_reward_bdt": "5.50", "credit_on_pending": "false"})
+        monkeypatch.setattr("app.admin_bot.middlewares.AsyncSessionLocal", factory)
+        middleware = AdminOnlyMiddleware(app_settings)
+        message, _ = make_message("/start", user_id=111)
+        result = await middleware(handler, message, {})
+
+    assert result == "ok"
+    assert captured["settings"].otp_reward_bdt == Decimal("5.5000")
+    assert captured["settings"].credit_on_pending is False
+    assert captured["app_settings"] is app_settings
+    assert captured["session"].in_transaction() is False
+
+
+def test_build_admin_dispatcher_attaches_admin_middleware(app_settings) -> None:
+    dp = build_admin_dispatcher(app_settings)
+    message_middlewares = list(dp.message.outer_middleware._middlewares)
+    callback_middlewares = list(dp.callback_query.outer_middleware._middlewares)
+    assert any(isinstance(m, AdminOnlyMiddleware) for m in message_middlewares)
+    assert any(isinstance(m, AdminOnlyMiddleware) for m in callback_middlewares)
+    assert len(dp.sub_routers) == 1
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Menu, keyboards and static views
+# ─────────────────────────────────────────────────────────────────────────────
+def test_admin_main_menu_exact_rows() -> None:
+    markup = admin_main_menu_keyboard()
+    assert _reply_rows(markup) == [
+        ["📊 Dashboard", "📱 Numbers & Sync"],
+        ["💸 Withdraws", "👥 Users"],
+        ["⚙️ Settings", "📢 Broadcast"],
+        ["💬 Support Tickets"],
+    ]
+    assert ADMIN_MENU_ROWS == (
+        (BTN_DASHBOARD, BTN_NUMBERS),
+        (BTN_WITHDRAWS, BTN_USERS),
+        (BTN_SETTINGS, BTN_BROADCAST),
+        (BTN_SUPPORT_TICKETS,),
+    )
+    assert markup.resize_keyboard is True
+    assert markup.is_persistent is True
+
+
+@pytest.mark.asyncio
+async def test_menu_start_and_persistent_buttons(bot_settings) -> None:
+    message, sent = make_message("/start", user_id=111)
+    state = FakeState(state="AdminUserStates:waiting_search")
+    await menu_handler.cmd_start(message, state)
+    assert state.cleared == 1
+    assert _reply_rows(sent[0]["reply_markup"]) == [
+        ["📊 Dashboard", "📱 Numbers & Sync"],
+        ["💸 Withdraws", "👥 Users"],
+        ["⚙️ Settings", "📢 Broadcast"],
+        ["💬 Support Tickets"],
+    ]
+    assert "Trust OTP Admin Panel" in sent[0]["text"]
+
+    # Slash /cancel clears any FSM and restores the admin menu.
+    message2, sent2 = make_message("/cancel", user_id=111)
+    state2 = FakeState(state="AdminSettingsStates:entering_otp_reward")
+    await menu_handler.cmd_cancel(message2, state2)
+    assert state2.cleared == 1
+    assert _reply_rows(sent2[0]["reply_markup"]) == _reply_rows(admin_main_menu_keyboard())
+
+    # Persistent menu buttons open each section.
+    message3, sent3 = make_message(BTN_USERS, user_id=111)
+    state3 = FakeState()
+    await menu_handler.menu_users(message3, state3)
+    assert state3.state == AdminUserStates.waiting_search
+    assert "Send the user's" in sent3[0]["text"]
+
+    message4, sent4 = make_message(BTN_BROADCAST, user_id=111)
+    state4 = FakeState()
+    await menu_handler.menu_broadcast(message4, state4)
+    assert state4.state == AdminBroadcastStates.waiting_message
+    assert "Broadcast" in sent4[0]["text"]
+
+    message5, sent5 = make_message(BTN_SETTINGS, user_id=111)
+    state5 = FakeState()
+    async with sqlite_factory() as factory:
+        async with factory() as session:
+            await menu_handler.menu_settings(
+                message5, state5, session=session, app_settings=None
+            )
+    assert "Bot Settings" in sent5[0]["text"]
+    assert state5.cleared == 1
+
+
+def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
+    bot_settings,
+) -> None:
+    keyboards = [
+        dashboard_keyboard(),
+        numbers_keyboard(bot_settings),
+        upload_services_keyboard(bot_settings.enabled_services),
+        settings_keyboard(bot_settings),
+        withdraw_action_keyboard(42),
+        admin_ticket_keyboard(7, 555),
+    ]
+    for keyboard in keyboards:
+        callbacks = _callback_data(keyboard)
+        assert all(len(data.encode("utf-8")) <= 64 for data in callbacks)
+
+    dashboard = dashboard_keyboard()
+    assert "🔄 Refresh" in _labels(dashboard)
+    assert CB_DASH_REFRESH in _callback_data(dashboard)
+    assert CB_ADMIN_HOME in _callback_data(dashboard)
+
+    numbers = numbers_keyboard(bot_settings)
+    labels = _labels(numbers)
+    for expected in [
+        "🔄 Sync Now",
+        "🔀 Source: cdrs / generated",
+        "📤 Upload Numbers",
+        "📋 Ranges & Stock",
+        "🔙 Back",
+    ]:
+        assert expected in labels
+    assert CB_SYNC_NOW in _callback_data(numbers)
+    assert CB_SOURCE_TOGGLE in _callback_data(numbers)
+    assert CB_UPLOAD in _callback_data(numbers)
+    assert CB_RANGES in _callback_data(numbers)
+
+    upload = upload_services_keyboard(bot_settings.enabled_services)
+    assert "🌐 All Services (Generic)" in _labels(upload)
+    assert CB_UPLOAD_ALL in _callback_data(upload)
+    assert f"{CB_UPLOAD_SERVICE_PREFIX}0" in _callback_data(upload)
+
+    settings_markup = settings_keyboard(bot_settings)
+    setting_labels = _labels(settings_markup)
+    for expected in [
+        "💰 OTP Reward (BDT)",
+        "💸 Min Withdraw (BDT)",
+        "🧩 Manage Services",
+        "📝 Welcome Message",
+        "📢 OTP Group ID",
+        "⏳ Credit on Pending: ON",
+        "🛠️ Maintenance Mode: OFF",
+        "🔙 Back",
+    ]:
+        assert any(label == expected or expected in label for label in setting_labels), expected
+
+    withdraw = withdraw_action_keyboard(42)
+    rows = [[b.text for b in row] for row in withdraw.inline_keyboard]
+    assert rows[0] == ["✅ Approve", "❌ Reject & Refund"]
+    assert _callback_data(withdraw) == ["wd_approve:42", "wd_reject:42"]
+
+    ticket = admin_ticket_keyboard(7, 555)
+    assert _callback_data(ticket) == ["adm_support_reply:7:555"]
+    assert "💬 Reply" in _labels(ticket)
+
+    card = user_card_keyboard(555, is_banned=False, has_locked=True)
+    card_labels = _labels(card)
+    for expected in [
+        "➕ Add Balance",
+        "➖ Cut Balance",
+        "🚫 Ban",
+        "🔓 Release Number",
+        "🔙 Back",
+    ]:
+        assert expected in card_labels
+    card_callbacks = _callback_data(card)
+    assert f"{CB_USER_ADD_PREFIX}555" in card_callbacks
+    assert f"{CB_USER_CUT_PREFIX}555" in card_callbacks
+    assert f"{CB_USER_BAN_PREFIX}555" in card_callbacks
+    assert f"{CB_USER_RELEASE_PREFIX}555" in card_callbacks
+    assert f"{CB_USER_VIEW_PREFIX}555" in card_callbacks
+    assert CB_USERS_SEARCH in card_callbacks
+    banned_card = user_card_keyboard(555, is_banned=True, has_locked=False)
+    assert "✅ Unban" in _labels(banned_card)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Dashboard
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_dashboard_stats_and_html_from_live_database(bot_settings) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(101, username="alice", is_banned=False),
+            _user(102, username="bob", is_banned=True),
+            Number(
+                id=1,
+                msisdn="447700900001",
+                range_name="UK",
+                range_id="r1",
+                status=NumberStatus.AVAILABLE,
+            ),
+            Number(
+                id=2,
+                msisdn="447700900002",
+                range_name="UK",
+                range_id="r1",
+                status=NumberStatus.LOCKED,
+                locked_by_user_id=101,
+            ),
+            Number(
+                id=3,
+                msisdn="447700900003",
+                range_name="UK",
+                range_id="r1",
+                status=NumberStatus.INACTIVE,
+            ),
+            OTPLog(
+                msisdn="447700900001",
+                cli="",
+                content="code",
+                api_time=NOW - timedelta(hours=1),
+                api_status="pending",
+                reward_bdt=Decimal("2.50"),
+                credited_at=NOW - timedelta(hours=1),
+            ),
+            OTPLog(
+                msisdn="447700900001",
+                cli="",
+                content="old",
+                api_time=NOW - timedelta(days=2),
+                api_status="cleared",
+                reward_bdt=Decimal("2.00"),
+                credited_at=NOW - timedelta(days=2),
+            ),
+            _withdraw(1, amount="50.00", status=WithdrawStatus.PENDING),
+            _withdraw(2, amount="25.00", status=WithdrawStatus.PENDING),
+            _withdraw(3, amount="75.00", status=WithdrawStatus.APPROVED),
+        )
+        async with factory() as session:
+            stats = await stats_repo.get_dashboard_stats(session, now=NOW)
+
+        assert stats.total_users == 2
+        assert stats.banned_users == 1
+        assert stats.available_numbers == 1
+        assert stats.locked_numbers == 1
+        assert stats.inactive_numbers == 1
+        assert stats.today_otps == 1
+        assert stats.all_time_otps == 2
+        assert stats.total_credited_bdt == Decimal("4.5000")
+        assert stats.pending_withdraw_count == 2
+        assert stats.pending_withdraw_total_bdt == Decimal("75.0000")
+
+        sync = SyncStatus(
+            last_attempt_at=NOW,
+            last_success_at=NOW,
+            last_result="Synced 5 numbers",
+            last_source="cdrs",
+            synced_count=5,
+        )
+        text = build_dashboard_text(stats, sync)
+        assert "Total Users: <b>2</b>" in text
+        assert "Banned Users: <b>1</b>" in text
+        assert "Available: <b>1</b>" in text
+        assert "Locked: <b>1</b>" in text
+        assert "Inactive: <b>1</b>" in text
+        assert "Today's OTPs: <b>1</b>" in text
+        assert "All-Time OTPs: <b>2</b>" in text
+        assert "Total BDT Credited: <b>4.50 BDT</b>" in text
+        assert "Count: <b>2</b>" in text
+        assert "Total: <b>75.00 BDT</b>" in text
+        assert "Synced 5 numbers" in text
+
+        failed = SyncStatus(
+            last_attempt_at=NOW,
+            last_result="403 extended_api_disabled",
+            last_error="403 extended_api_disabled — disabled",
+            paused_seconds_remaining=600,
+        )
+        error_text = build_dashboard_text(stats, failed)
+        assert "❌ Error" in error_text
+        assert "403 extended_api_disabled" in error_text
+        assert "10 min remaining" in error_text
+
+        # Refresh callback edits the dashboard message via the live session.
+        call_msg, edits = make_editable_message(chat_id=111)
+        callback, answered = make_callback(
+            CB_DASH_REFRESH, user_id=111, message=call_msg
+        )
+        state = FakeState()
+        await dashboard_handler.cb_dashboard(
+            callback,
+            state=state,
+            session=session,
+            number_sync=SimpleNamespace(status=sync),
+        )
+        assert edits and "Admin Dashboard" in edits[-1]["text"]
+        assert "Synced 5 numbers" in edits[-1]["text"]
+        assert answered[-1]["text"] == "🔄 Updated!"
+        assert CB_DASH_REFRESH in _callback_data(edits[-1]["reply_markup"])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Numbers & Sync
+# ─────────────────────────────────────────────────────────────────────────────
+def test_parse_numbers_text_handles_lines_commas_and_blank_input() -> None:
+    assert numbers_handler.parse_numbers_text("") == []
+    assert numbers_handler.parse_numbers_text(" \n , \r\n ") == []
+    assert numbers_handler.parse_numbers_text("111\n222, 333\r\n444") == [
+        "111",
+        "222",
+        "333",
+        "444",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sync_now_calls_force_and_reports_success(bot_settings) -> None:
+    post = SyncStatus(
+        last_attempt_at=NOW,
+        last_success_at=NOW,
+        last_result="Synced 5 numbers across 2 ranges",
+        last_source="cdrs",
+        synced_count=5,
+    )
+    sync = FakeNumberSync(status=SyncStatus(), post_status=post)
+    msg, edits = make_editable_message(chat_id=111)
+    callback, answered = make_callback(CB_SYNC_NOW, user_id=111, message=msg)
+    state = FakeState()
+    await numbers_handler.cb_sync_now(
+        callback, state=state, settings=bot_settings, number_sync=sync
+    )
+    assert sync.calls == [True]
+    assert "Synced 5 numbers across 2 ranges" in edits[-1]["text"]
+    assert "Synced 5 numbers across 2 ranges" in answered[-1]["text"]
+    assert any(data == CB_SYNC_NOW for data in _callback_data(edits[-1]["reply_markup"]))
+    assert state.cleared == 1
+
+
+@pytest.mark.asyncio
+async def test_sync_now_reports_exact_disabled_api_error(bot_settings) -> None:
+    post = SyncStatus(
+        last_attempt_at=NOW,
+        last_result="403 extended_api_disabled",
+        last_error=(
+            "403 extended_api_disabled — Lamix Extended API is disabled. "
+            "Sync paused for 60 minutes; using local numbers."
+        ),
+        last_source="generated",
+        paused_seconds_remaining=3600,
+    )
+    sync = FakeNumberSync(status=SyncStatus(), post_status=post)
+    msg, edits = make_editable_message(chat_id=111)
+    callback, answered = make_callback(CB_SYNC_NOW, user_id=111, message=msg)
+    await numbers_handler.cb_sync_now(
+        callback, state=FakeState(), settings=bot_settings, number_sync=sync
+    )
+    assert "403 extended_api_disabled" in edits[-1]["text"]
+    assert "Sync paused for 60 minutes" in edits[-1]["text"]
+    assert answered[-1]["show_alert"] is True
+    assert "403 extended_api_disabled" in answered[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_sync_now_handles_unexpected_exception_and_missing_service(
+    bot_settings,
+) -> None:
+    sync = FakeNumberSync(error=RuntimeError("boom"))
+    msg, edits = make_editable_message(chat_id=111)
+    callback, answered = make_callback(CB_SYNC_NOW, user_id=111, message=msg)
+    await numbers_handler.cb_sync_now(
+        callback, state=FakeState(), settings=bot_settings, number_sync=sync
+    )
+    assert "boom" in edits[-1]["text"]
+    assert answered[-1]["show_alert"] is True
+
+    msg2, edits2 = make_editable_message(chat_id=111)
+    callback2, answered2 = make_callback(CB_SYNC_NOW, user_id=111, message=msg2)
+    await numbers_handler.cb_sync_now(
+        callback2, state=FakeState(), settings=bot_settings, number_sync=None
+    )
+    assert edits2 == []
+    assert answered2[-1]["show_alert"] is True
+    assert "not available" in answered2[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_real_number_sync_force_bypasses_cooldown_and_uses_new_source(
+    bot_settings, app_settings
+) -> None:
+    class Client:
+        def __init__(self) -> None:
+            self.fail = True
+            self.sources: list[str] = []
+
+        async def get_ranges(self):
+            if self.fail:
+                raise LamixExtendedAPIDisabledError(
+                    "disabled",
+                    status_code=403,
+                    error_code="extended_api_disabled",
+                )
+            return [{"id": "r1", "name": "UK Mobile", "active": True}]
+
+        async def get_all_numbers(self, limit=500, *, source="cdrs"):
+            self.sources.append(source)
+            return [
+                {"number": "447700900123", "rangeId": "r1", "status": "active"}
+            ]
+
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {"lamix_number_source": "cdrs"})
+        clock = SimpleNamespace(now=1000.0)
+        client = Client()
+        service = NumberSyncService(
+            client=client,
+            session_factory=factory,
+            interval_seconds=60,
+            extended_disabled_cooldown_seconds=3600,
+            clock=lambda: clock.now,
+        )
+
+        assert await service.sync_once() is False
+        assert service.status.last_result == "403 extended_api_disabled"
+        assert service.status.paused is True
+
+        # Cooldown skips ordinary runs without touching the API.
+        client.fail = False
+        assert await service.sync_once() is False
+        assert client.sources == []
+
+        # Admin toggle writes the new source; forced sync uses it immediately.
+        async with factory() as session:
+            await settings_service.update_setting(
+                session, "lamix_number_source", "generated"
+            )
+        assert await service.sync_once(force=True) is True
+        assert client.sources == ["generated"]
+        status = service.status
+        assert status.last_error is None
+        assert status.last_source == "generated"
+        assert status.synced_count == 1
+        assert status.last_result == "Synced 1 Lamix numbers across 1 ranges"
+
+        async with factory() as session:
+            saved = await number_repo.get_range_stock(session)
+        assert [(s.range_name, s.available_count) for s in saved] == [
+            ("UK Mobile", 1)
+        ]
+
+
+@pytest.mark.asyncio
+async def test_source_toggle_updates_db_and_prompts_resync(
+    bot_settings, app_settings
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {"lamix_number_source": "cdrs"})
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                CB_SOURCE_TOGGLE, user_id=111, message=msg
+            )
+            state = FakeState()
+            await numbers_handler.cb_source_toggle(
+                callback,
+                state=state,
+                session=session,
+                settings=bot_settings,
+                app_settings=app_settings,
+                number_sync=FakeNumberSync(
+                    status=SyncStatus(
+                        last_attempt_at=NOW,
+                        last_success_at=NOW,
+                        last_result="Synced 5 numbers",
+                    )
+                ),
+            )
+            assert (await settings_repo.get_all(session))[
+                "lamix_number_source"
+            ] == "generated"
+            assert "Number source switched to" in edits[-1]["text"]
+            assert "<code>generated</code>" in edits[-1]["text"]
+            assert "Sync Now" in answered[-1]["text"]
+            assert CB_SYNC_NOW in _callback_data(edits[-1]["reply_markup"])
+            assert "Synced 5 numbers" in edits[-1]["text"]
+            assert state.cleared == 1
+
+            updated = await settings_service.load_settings(session, app_settings)
+            assert updated.lamix_number_source == "generated"
+            msg2, edits2 = make_editable_message(chat_id=111)
+            callback2, answered2 = make_callback(
+                CB_SOURCE_TOGGLE, user_id=111, message=msg2
+            )
+            await numbers_handler.cb_source_toggle(
+                callback2,
+                state=FakeState(),
+                session=session,
+                settings=updated,
+                app_settings=app_settings,
+                number_sync=None,
+            )
+            assert (await settings_repo.get_all(session))[
+                "lamix_number_source"
+            ] == "cdrs"
+            assert "<code>cdrs</code>" in edits2[-1]["text"]
+            assert "cdrs" in answered2[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_upload_numbers_via_text_flow_preserves_locked_and_reports_skipped(
+    bot_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            Number(
+                id=1,
+                msisdn="111",
+                range_name="Legacy",
+                range_id="legacy",
+                service_name="Facebook",
+                status=NumberStatus.LOCKED,
+                locked_by_user_id=555,
+            ),
+        )
+        async with factory() as session:
+            state = FakeState()
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                f"{CB_UPLOAD_SERVICE_PREFIX}0",
+                user_id=111,
+                message=msg,
+            )
+            await numbers_handler.cb_upload_choose_service(
+                callback, state=state, settings=bot_settings
+            )
+            assert state.state == NumberUploadStates.waiting_range
+            assert state.data["upload_service"] == "Facebook"
+            assert "Facebook" in edits[-1]["text"]
+            assert "range name" in edits[-1]["text"]
+
+            r_message, r_sent = make_message("UK Batch", user_id=111)
+            await numbers_handler.upload_range_input(r_message, state=state)
+            assert state.state == NumberUploadStates.waiting_numbers
+            assert state.data["upload_range_name"] == "UK Batch"
+            assert "UK Batch" in r_sent[0]["text"]
+
+            n_message, n_sent = make_message(
+                "111\n222, 333\n222\n\n", user_id=111
+            )
+            await numbers_handler.upload_numbers_input(
+                n_message,
+                state=state,
+                session=session,
+                bot=DownloadBot(),
+            )
+            assert state.state is None
+            result_text = n_sent[0]["text"]
+            assert "Added:</b> 2" in result_text
+            assert "Skipped:</b> 2" in result_text
+            assert "Facebook" in result_text
+            assert "UK Batch" in result_text
+
+            locked = await number_repo.get_locked_number(session, 555)
+            assert locked is not None and locked.msisdn == "111"
+            assert locked.range_name == "Legacy"
+
+            rows = list(
+                (
+                    await session.scalars(
+                        select(Number).order_by(Number.msisdn)
+                    )
+                ).all()
+            )
+            by_msisdn = {row.msisdn: row for row in rows}
+            assert by_msisdn["111"].status == NumberStatus.LOCKED
+            assert by_msisdn["111"].service_name == "Facebook"
+            assert by_msisdn["222"].status == NumberStatus.AVAILABLE
+            assert by_msisdn["222"].range_name == "UK Batch"
+            assert by_msisdn["222"].service_name == "Facebook"
+            assert by_msisdn["222"].range_id is None
+            assert by_msisdn["333"].status == NumberStatus.AVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_upload_numbers_via_txt_document_generic_and_validation() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        async with factory() as session:
+            state = FakeState(
+                {
+                    "upload_service": None,
+                    "upload_range_name": "TXT Range",
+                },
+                state=NumberUploadStates.waiting_numbers,
+            )
+            bot = DownloadBot(files={"file-1": b"9001,9002\n9003\n9001\n"})
+            message, sent = make_document_message(file_name="numbers.txt")
+            await numbers_handler.upload_numbers_input(
+                message, state=state, session=session, bot=bot
+            )
+            assert state.state is None
+            assert "Added:</b> 3" in sent[0]["text"]
+            assert "Skipped:</b> 1" in sent[0]["text"]
+            assert "All Services (Generic)" in sent[0]["text"]
+
+            stocks = await number_repo.get_range_stock(session)
+            assert len(stocks) == 1
+            assert stocks[0].range_name == "TXT Range"
+            assert stocks[0].available_count == 3
+            row = (
+                await session.scalars(
+                    select(Number).where(Number.msisdn == "9001")
+                )
+            ).one()
+            assert row.service_name is None
+            assert row.status == NumberStatus.AVAILABLE
+
+            # Wrong file type keeps the FSM open and does not write.
+            state2 = FakeState(
+                {"upload_service": "Facebook", "upload_range_name": "X"},
+                state=NumberUploadStates.waiting_numbers,
+            )
+            bad_message, bad_sent = make_document_message(file_name="numbers.csv")
+            await numbers_handler.upload_numbers_input(
+                bad_message, state=state2, session=session, bot=DownloadBot()
+            )
+            assert ".txt" in bad_sent[0]["text"]
+            assert state2.state == NumberUploadStates.waiting_numbers
+
+            # Empty content keeps the FSM open with a clear error.
+            state3 = FakeState(
+                {"upload_service": "Facebook", "upload_range_name": "X"},
+                state=NumberUploadStates.waiting_numbers,
+            )
+            empty_message, empty_sent = make_message("  \n , ", user_id=111)
+            await numbers_handler.upload_numbers_input(
+                empty_message, state=state3, session=session, bot=DownloadBot()
+            )
+            assert "No numbers found" in empty_sent[0]["text"]
+            assert state3.state == NumberUploadStates.waiting_numbers
+
+
+@pytest.mark.asyncio
+async def test_upload_choose_service_handles_all_and_invalid_indexes(
+    bot_settings,
+) -> None:
+    msg, edits = make_editable_message(chat_id=111)
+    callback, answered = make_callback(CB_UPLOAD_ALL, user_id=111, message=msg)
+    state = FakeState()
+    await numbers_handler.cb_upload_choose_service(
+        callback, state=state, settings=bot_settings
+    )
+    assert state.state == NumberUploadStates.waiting_range
+    assert state.data["upload_service"] is None
+    assert "All Services (Generic)" in edits[-1]["text"]
+
+    msg2, _ = make_editable_message(chat_id=111)
+    callback2, answered2 = make_callback(
+        f"{CB_UPLOAD_SERVICE_PREFIX}99", user_id=111, message=msg2
+    )
+    state2 = FakeState()
+    await numbers_handler.cb_upload_choose_service(
+        callback2, state=state2, settings=bot_settings
+    )
+    assert state2.state is None
+    assert answered2[-1]["show_alert"] is True
+
+    msg3, _ = make_editable_message(chat_id=111)
+    callback3, answered3 = make_callback(
+        f"{CB_UPLOAD_SERVICE_PREFIX}abc", user_id=111, message=msg3
+    )
+    await numbers_handler.cb_upload_choose_service(
+        callback3, state=FakeState(), settings=bot_settings
+    )
+    assert answered3[-1]["show_alert"] is True
+
+    # Range name is validated for blank and overly long input.
+    state4 = FakeState(
+        {"upload_service": "Facebook"}, state=NumberUploadStates.waiting_range
+    )
+    blank_message, blank_sent = make_message("   ", user_id=111)
+    await numbers_handler.upload_range_input(blank_message, state=state4)
+    assert state4.state == NumberUploadStates.waiting_range
+    assert "range name" in blank_sent[0]["text"].lower()
+
+    long_message, long_sent = make_message("x" * 129, user_id=111)
+    await numbers_handler.upload_range_input(long_message, state=state4)
+    assert state4.state == NumberUploadStates.waiting_range
+    assert "too long" in long_sent[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_ranges_and_delete_preserve_locked_numbers() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            Number(
+                id=1,
+                msisdn="1001",
+                range_name="UK",
+                range_id="r1",
+                status=NumberStatus.AVAILABLE,
+            ),
+            Number(
+                id=2,
+                msisdn="1002",
+                range_name="UK",
+                range_id="r1",
+                status=NumberStatus.INACTIVE,
+            ),
+            Number(
+                id=3,
+                msisdn="1003",
+                range_name="UK",
+                range_id="r1",
+                status=NumberStatus.LOCKED,
+                locked_by_user_id=555,
+            ),
+            Number(
+                id=4,
+                msisdn="2001",
+                range_name="PK",
+                range_id="r2",
+                status=NumberStatus.AVAILABLE,
+            ),
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(CB_RANGES, user_id=111, message=msg)
+            await numbers_handler.cb_ranges(callback, state=FakeState(), session=session)
+            text = edits[-1]["text"]
+            assert "UK" in text and "PK" in text
+            assert "1 available" in text
+            assert "1 locked" in text
+            assert "1 inactive" in text
+            callbacks = _callback_data(edits[-1]["reply_markup"])
+            assert f"{CB_RANGE_DELETE_PREFIX}r1" in callbacks
+            assert f"{CB_RANGE_DELETE_PREFIX}r2" in callbacks
+
+            confirm_msg, confirm_edits = make_editable_message(chat_id=111)
+            confirm_cb, _ = make_callback(
+                f"{CB_RANGE_DELETE_PREFIX}r1",
+                user_id=111,
+                message=confirm_msg,
+            )
+            await numbers_handler.cb_range_delete(
+                confirm_cb, state=FakeState(), session=session
+            )
+            confirm_text = confirm_edits[-1]["text"]
+            assert "Delete Range?" in confirm_text
+            assert "Numbers to remove:</b> 2" in confirm_text
+            assert "Locked numbers preserved:</b> 1" in confirm_text
+            assert f"{CB_RANGE_CONFIRM_PREFIX}r1" in _callback_data(
+                confirm_edits[-1]["reply_markup"]
+            )
+
+            # Cancelling via ranges screen leaves everything intact.
+            cancel_msg, _ = make_editable_message(chat_id=111)
+            await numbers_handler.cb_ranges(
+                make_callback(CB_RANGES, user_id=111, message=cancel_msg)[0],
+                state=FakeState(),
+                session=session,
+            )
+            assert len(await number_repo.get_range_stock(session)) == 2
+
+            done_msg, done_edits = make_editable_message(chat_id=111)
+            done_cb, done_answered = make_callback(
+                f"{CB_RANGE_CONFIRM_PREFIX}r1", user_id=111, message=done_msg
+            )
+            await numbers_handler.cb_range_delete_confirm(
+                done_cb, state=FakeState(), session=session
+            )
+            assert "Deleted 2 unlocked number(s)" in done_edits[-1]["text"]
+            assert "Locked numbers preserved" in done_answered[-1]["text"]
+
+            stocks = await number_repo.get_range_stock(session)
+            by_name = {stock.range_name: stock for stock in stocks}
+            assert by_name["UK"].available_count == 0
+            assert by_name["UK"].inactive_count == 0
+            assert by_name["UK"].locked_count == 1
+            assert by_name["PK"].available_count == 1
+            remaining = await number_repo.get_locked_number(session, 555)
+            assert remaining is not None and remaining.msisdn == "1003"
+
+            missing_msg, missing_edits = make_editable_message(chat_id=111)
+            missing_cb, missing_answered = make_callback(
+                f"{CB_RANGE_DELETE_PREFIX}missing",
+                user_id=111,
+                message=missing_msg,
+            )
+            await numbers_handler.cb_range_delete(
+                missing_cb, state=FakeState(), session=session
+            )
+            assert missing_edits == []
+            assert "not found" in missing_answered[-1]["text"].lower()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Withdraw requests
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_withdraw_approve_updates_status_and_notifies_user_via_user_bot() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(balance="400.00"), _withdraw(7))
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                f"{CB_WD_APPROVE_PREFIX}7", user_id=111, message=msg
+            )
+            user_bot = FakeBot()
+            state = FakeState()
+            await withdraws_handler.cb_withdraw_approve(
+                callback,
+                state=state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert state.cleared == 1
+            request = await withdraw_repo.get_pending_requests(session)
+            assert request == []
+            stored = await session.get(WithdrawRequest, 7)
+            assert stored.status == WithdrawStatus.APPROVED
+            assert stored.processed_at is not None
+            user = await session.get(User, 555)
+            assert user.balance_bdt == Decimal("400.0000")
+            assert len(user_bot.sent) == 1
+            assert user_bot.sent[0]["chat_id"] == 555
+            assert "Withdrawal Approved" in user_bot.sent[0]["text"]
+            assert "#7" in user_bot.sent[0]["text"]
+            assert edits[-1]["reply_markup"] is None
+            assert "Withdraw Request #7 Approved" in edits[-1]["text"]
+            assert "approved" in answered[-1]["text"]
+            assert answered[-1]["show_alert"] is False
+
+
+@pytest.mark.asyncio
+async def test_withdraw_reject_refunds_balance_and_notifies_user() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(balance="400.00"),
+            _withdraw(8, amount="100.00", method=WithdrawMethod.NAGAD, account="01912345678"),
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                f"{CB_WD_REJECT_PREFIX}8", user_id=111, message=msg
+            )
+            user_bot = FakeBot()
+            await withdraws_handler.cb_withdraw_reject(
+                callback,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            stored = await session.get(WithdrawRequest, 8)
+            assert stored.status == WithdrawStatus.REJECTED
+            assert stored.processed_at is not None
+            user = await session.get(User, 555)
+            assert user.balance_bdt == Decimal("500.0000")
+            assert "Rejected" in edits[-1]["text"]
+            assert "Refunded" in edits[-1]["text"]
+            assert "100.00 BDT" in edits[-1]["text"]
+            assert answered[-1]["show_alert"] is False
+            assert "refunded" in answered[-1]["text"]
+            assert len(user_bot.sent) == 1
+            text = user_bot.sent[0]["text"]
+            assert "Withdrawal Rejected" in text
+            assert "refunded to your balance" in text
+            assert "500.00 BDT" in text
+
+
+@pytest.mark.asyncio
+async def test_withdraw_double_processing_is_atomic_and_idempotent() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(balance="400.00"), _withdraw(9))
+        async with factory() as session:
+            first_msg, first_edits = make_editable_message(chat_id=111)
+            first_cb, first_answered = make_callback(
+                f"{CB_WD_REJECT_PREFIX}9", user_id=111, message=first_msg
+            )
+            first_user_bot = FakeBot()
+            await withdraws_handler.cb_withdraw_reject(
+                first_cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=first_user_bot,
+            )
+            # Second click on an already rejected request must not refund twice.
+            second_msg, second_edits = make_editable_message(chat_id=111)
+            second_cb, second_answered = make_callback(
+                f"{CB_WD_REJECT_PREFIX}9", user_id=111, message=second_msg
+            )
+            second_user_bot = FakeBot()
+            await withdraws_handler.cb_withdraw_reject(
+                second_cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=second_user_bot,
+            )
+            user = await session.get(User, 555)
+            assert user.balance_bdt == Decimal("500.0000")
+            assert second_user_bot.sent == []
+            assert "already rejected" in second_answered[-1]["text"]
+            assert second_answered[-1]["show_alert"] is True
+            assert "Rejected" in second_edits[-1]["text"]
+            assert first_edits and len(first_user_bot.sent) == 1
+
+            # Approve after rejection also does nothing.
+            third_msg, _ = make_editable_message(chat_id=111)
+            third_cb, third_answered = make_callback(
+                f"{CB_WD_APPROVE_PREFIX}9", user_id=111, message=third_msg
+            )
+            await withdraws_handler.cb_withdraw_approve(
+                third_cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=FakeBot(),
+            )
+            stored = await session.get(WithdrawRequest, 9)
+            assert stored.status == WithdrawStatus.REJECTED
+            assert "already rejected" in third_answered[-1]["text"]
+
+            # Unknown request IDs are rejected cleanly.
+            missing_msg, missing_edits = make_editable_message(chat_id=111)
+            missing_cb, missing_answered = make_callback(
+                f"{CB_WD_APPROVE_PREFIX}999", user_id=111, message=missing_msg
+            )
+            await withdraws_handler.cb_withdraw_approve(
+                missing_cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=FakeBot(),
+            )
+            assert missing_edits == []
+            assert "not found" in missing_answered[-1]["text"].lower()
+
+            bad_msg, _ = make_editable_message(chat_id=111)
+            bad_cb, bad_answered = make_callback(
+                f"{CB_WD_APPROVE_PREFIX}abc", user_id=111, message=bad_msg
+            )
+            await withdraws_handler.cb_withdraw_approve(
+                bad_cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=FakeBot(),
+            )
+            assert "Invalid" in bad_answered[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_withdraw_action_still_completes_when_user_blocked_bot() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(balance="400.00"),
+            _withdraw(10, method=WithdrawMethod.BINANCE, account="pay@example.com"),
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                f"{CB_WD_APPROVE_PREFIX}10", user_id=111, message=msg
+            )
+            await withdraws_handler.cb_withdraw_approve(
+                callback,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=FakeBot(forbidden_chats={555}),
+            )
+            stored = await session.get(WithdrawRequest, 10)
+            assert stored.status == WithdrawStatus.APPROVED
+            assert answered[-1]["show_alert"] is True
+            assert "could not be notified" in answered[-1]["text"].lower()
+            assert "Approved" in edits[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_withdraw_menu_lists_pending_cards_with_action_buttons() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            _withdraw(11, amount="50.00"),
+            _withdraw(12, amount="75.00", method=WithdrawMethod.NAGAD),
+            _withdraw(13, amount="20.00", status=WithdrawStatus.APPROVED),
+        )
+        async with factory() as session:
+            message, sent = make_message(BTN_WITHDRAWS, user_id=111)
+            await withdraws_handler.show_withdraws_message(message, session=session)
+            assert "Pending Withdraw Requests" in sent[0]["text"]
+            assert "Pending:</b> 2" in sent[0]["text"]
+            assert "125.00 BDT" in sent[0]["text"]
+            assert len(sent) == 3
+            card_callbacks = {
+                tuple(_callback_data(item["reply_markup"])) for item in sent[1:]
+            }
+            assert card_callbacks == {
+                ("wd_approve:11", "wd_reject:11"),
+                ("wd_approve:12", "wd_reject:12"),
+            }
+            for card in sent[1:]:
+                for field in [
+                    "User ID:",
+                    "Method:",
+                    "Account Info:",
+                    "Amount:",
+                    "Request ID:",
+                ]:
+                    assert field in card["text"]
+
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(balance="0.00"))
+        async with factory() as session:
+            message, sent = make_message(BTN_WITHDRAWS, user_id=111)
+            await withdraws_handler.show_withdraws_message(message, session=session)
+            assert len(sent) == 1
+            assert "No pending withdrawal requests" in sent[0]["text"]
+            assert CB_ADMIN_HOME in _callback_data(sent[0]["reply_markup"])
+
+
+def test_processed_withdraw_card_and_user_notification_formatting() -> None:
+    request = _withdraw(5, amount="60.00", method=WithdrawMethod.BKASH)
+    request.processed_at = NOW
+    approved = build_processed_withdraw_card(request, approved=True)
+    assert "Approved" in approved
+    assert "60.00 BDT" in approved
+    assert "Refunded" not in approved
+    rejected = build_processed_withdraw_card(
+        request, approved=False, refunded_amount=Decimal("60.0000")
+    )
+    assert "Rejected &amp; Refunded" in rejected
+    assert "Refunded:</b> <b>60.00 BDT" in rejected
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Cross-bot bridge: withdraw + support notifications
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_withdraw_notification_uses_admin_bot_with_buttons_and_user_bot_fallback(
+    app_settings,
+) -> None:
+    request = _withdraw(33, amount="75.00", method=WithdrawMethod.NAKED if False else WithdrawMethod.NAGAD, account="01799999999")
+    user = _user(balance="425.00")
+
+    admin_bot = FakeBot()
+    delivered = await notify_admins_withdraw(
+        admin_bot,
+        app_settings.admin_ids,
+        request,
+        user,
+        action_keyboard=withdraw_action_keyboard(33),
+        fallback_bot=FakeBot(),
+    )
+    assert len(delivered) == 2
+    assert [item["chat_id"] for item in admin_bot.sent] == [111, 222]
+    for item in admin_bot.sent:
+        text = item["text"]
+        assert "User ID:" in text
+        assert "Nagad" in text
+        assert "01799999999" in text
+        assert "75.00 BDT" in text
+        assert "#33" in text
+        assert _callback_data(item["reply_markup"]) == [
+            "wd_approve:33",
+            "wd_reject:33",
+        ]
+
+    # If the admin bot cannot deliver to the admins, retry via the user bot
+    # with the plain (no admin-panel callback) card.
+    blocked_admin_bot = FakeBot(forbidden_chats={111, 222})
+    user_bot = FakeBot()
+    delivered_fallback = await notify_admins_withdraw(
+        blocked_admin_bot,
+        app_settings.admin_ids,
+        request,
+        user,
+        action_keyboard=withdraw_action_keyboard(33),
+        fallback_bot=user_bot,
+    )
+    assert len(delivered_fallback) == 2
+    assert [item["chat_id"] for item in user_bot.sent] == [111, 222]
+    assert user_bot.sent[0]["reply_markup"] is None
+
+
+@pytest.mark.asyncio
+async def test_user_withdraw_submission_routes_to_admin_bot_when_configured() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(balance="500.00"))
+        async with factory() as session:
+            user = await session.get(User, 555)
+            message, sent = make_message("100", user_id=555)
+            state = FakeState(
+                {
+                    "method": WithdrawMethod.BKASH,
+                    "account_info": "01712345678",
+                },
+                state=WithdrawStates.entering_amount,
+            )
+            admin_bot = FakeBot()
+            user_bot = FakeBot()
+            settings = settings_service.parse_settings(
+                {}, SimpleNamespace(admin_ids=(111, 222), otp_group_id=-100)
+            )
+            await user_balance.withdraw_amount_input(
+                message=message,
+                state=state,
+                session=session,
+                user=user,
+                settings=settings,
+                bot=user_bot,
+                admin_bot=admin_bot,
+            )
+            assert "Withdrawal Request Submitted" in sent[0]["text"]
+            assert state.state is None
+            assert len(admin_bot.sent) == 2
+            assert user_bot.sent == []
+            request = (await withdraw_repo.get_pending_requests(session))[0]
+            assert request.amount_bdt == Decimal("100.0000")
+            for item in admin_bot.sent:
+                callbacks = _callback_data(item["reply_markup"])
+                assert callbacks == [
+                    f"wd_approve:{request.id}",
+                    f"wd_reject:{request.id}",
+                ]
+
+            # Without an admin bot, the Phase 1 plain card goes via user bot.
+            message2, sent2 = make_message("100", user_id=555)
+            state2 = FakeState(
+                {
+                    "method": WithdrawMethod.BKASH,
+                    "account_info": "01712345678",
+                },
+                state=WithdrawStates.entering_amount,
+            )
+            await user_balance.withdraw_amount_input(
+                message=message2,
+                state=state2,
+                session=session,
+                user=user,
+                settings=settings,
+                bot=user_bot,
+            )
+            assert len(user_bot.sent) == 2
+            assert all(item["reply_markup"] is None for item in user_bot.sent)
+            assert "Withdrawal Request Submitted" in sent2[0]["text"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Support tickets
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_user_support_routes_to_admin_bot_or_falls_back_to_user_bot(
+    app_settings,
+) -> None:
+    settings = settings_service.parse_settings({}, app_settings)
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        async with factory() as session:
+            user = await session.get(User, 555)
+            state = FakeState(state=SupportStates.waiting_message)
+            message, sent = make_message("Help me please", user_id=555)
+            admin_bot = FakeBot()
+            user_bot = FakeBot()
+            await user_support.support_message_input(
+                message=message,
+                state=state,
+                session=session,
+                user=user,
+                settings=settings,
+                bot=user_bot,
+                admin_bot=admin_bot,
+            )
+            assert state.state is None
+            assert len(admin_bot.sent) == 2
+            assert user_bot.sent == []
+            ticket = (await support_repo.get_open_tickets(session))[0]
+            for item in admin_bot.sent:
+                assert "Support" in item["text"]
+                assert _callback_data(item["reply_markup"]) == [
+                    f"adm_support_reply:{ticket.id}:555"
+                ]
+            assert ticket.admin_message_id in {1001, 1002}
+
+            # No admin bot -> old user-bot path with support_reply prefix.
+            message2, _ = make_message("Need help again", user_id=555)
+            state2 = FakeState(state=SupportStates.waiting_message)
+            await user_support.support_message_input(
+                message=message2,
+                state=state2,
+                session=session,
+                user=user,
+                settings=settings,
+                bot=user_bot,
+            )
+            assert len(user_bot.sent) == 2
+            ticket2 = (await support_repo.get_open_tickets(session))[1]
+            for item in user_bot.sent:
+                assert _callback_data(item["reply_markup"]) == [
+                    f"support_reply:{ticket2.id}:555"
+                ]
+
+
+@pytest.mark.asyncio
+async def test_support_tickets_list_and_admin_reply_delivered_via_user_bot() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            SupportTicket(
+                id=1,
+                user_id=555,
+                message_text="My OTP did not arrive",
+                status=TicketStatus.OPEN,
+                created_at=NOW,
+            ),
+            SupportTicket(
+                id=2,
+                user_id=555,
+                message_text="Already handled",
+                status=TicketStatus.REPLIED,
+                created_at=NOW,
+            ),
+        )
+        async with factory() as session:
+            message, sent = make_message(BTN_SUPPORT_TICKETS, user_id=111)
+            await support_handler.show_support_tickets_message(
+                message, session=session
+            )
+            assert "Open / unreplied:</b> 1" in sent[0]["text"]
+            assert len(sent) == 2
+            assert _callback_data(sent[1]["reply_markup"]) == [
+                f"{CB_SUPPORT_REPLY_PREFIX}1:555"
+            ]
+
+            # Start reply: prompt is sent to the admin via the callback bot.
+            admin_cb_bot = FakeBot()
+            cb_msg, _ = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                f"{CB_SUPPORT_REPLY_PREFIX}1:555",
+                user_id=111,
+                message=cb_msg,
+                bot=admin_cb_bot,
+            )
+            state = FakeState()
+            await support_handler.cb_start_reply(
+                callback, state=state, session=session
+            )
+            assert state.state == AdminSupportReplyStates.waiting_reply
+            assert state.data == {"ticket_id": 1, "user_id": 555}
+            assert len(admin_cb_bot.sent) == 1
+            assert admin_cb_bot.sent[0]["chat_id"] == 111
+            assert "My OTP did not arrive" in admin_cb_bot.sent[0]["text"]
+            assert "Reply mode active" in answered[-1]["text"]
+
+            # Admin types the reply -> delivered via user bot, ticket marked replied.
+            reply_message, reply_sent = make_message(
+                "Please check again now", user_id=111
+            )
+            user_bot = FakeBot()
+            await support_handler.admin_reply_input(
+                reply_message,
+                state=state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert state.state is None
+            assert len(user_bot.sent) == 1
+            assert user_bot.sent[0]["chat_id"] == 555
+            assert "Please check again now" in user_bot.sent[0]["text"]
+            assert "Ticket #1" in user_bot.sent[0]["text"]
+            ticket = await support_repo.get_ticket(session, 1)
+            assert ticket.status == TicketStatus.REPLIED
+            assert "Reply delivered" in reply_sent[0]["text"]
+
+            # Replying to an already replied ticket is blocked at the callback.
+            cb_msg2, _ = make_editable_message(chat_id=111)
+            callback2, answered2 = make_callback(
+                f"{CB_SUPPORT_REPLY_PREFIX}1:555",
+                user_id=111,
+                message=cb_msg2,
+                bot=FakeBot(),
+            )
+            state2 = FakeState()
+            await support_handler.cb_start_reply(
+                callback2, state=state2, session=session
+            )
+            assert state2.state is None
+            assert "already been replied" in answered2[-1]["text"]
+            assert answered2[-1]["show_alert"] is True
+
+
+@pytest.mark.asyncio
+async def test_support_reply_failure_keeps_ticket_open_and_cancel_works() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            SupportTicket(
+                id=3,
+                user_id=555,
+                message_text="Issue",
+                status=TicketStatus.OPEN,
+                created_at=NOW,
+            ),
+        )
+        async with factory() as session:
+            state = FakeState(
+                {"ticket_id": 3, "user_id": 555},
+                state=AdminSupportReplyStates.waiting_reply,
+            )
+            message, sent = make_message("Here is help", user_id=111)
+            await support_handler.admin_reply_input(
+                message,
+                state=state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=FakeBot(forbidden_chats={555}),
+            )
+            assert state.state is None
+            assert "Could not deliver" in sent[0]["text"]
+            ticket = await support_repo.get_ticket(session, 3)
+            assert ticket.status == TicketStatus.OPEN
+
+            # Cancel callback clears state and reports cancellation.
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                "adm_support_cancel", user_id=111, message=msg
+            )
+            state2 = FakeState(
+                {"ticket_id": 3, "user_id": 555},
+                state=AdminSupportReplyStates.waiting_reply,
+            )
+            await support_handler.cb_reply_cancel(callback, state=state2)
+            assert state2.state is None
+            assert "cancelled" in edits[-1]["text"].lower()
+            assert CB_ADMIN_HOME in _callback_data(edits[-1]["reply_markup"])
+            assert answered
+
+            # Blank text keeps the reply state; expired state is cleared.
+            state3 = FakeState(
+                {"ticket_id": 3, "user_id": 555},
+                state=AdminSupportReplyStates.waiting_reply,
+            )
+            blank, blank_sent = make_message("   ", user_id=111)
+            await support_handler.admin_reply_input(
+                blank, state=state3, session=session, bot=FakeBot()
+            )
+            assert state3.state == AdminSupportReplyStates.waiting_reply
+            assert "reply as text" in blank_sent[0]["text"]
+
+            expired = FakeState(state=AdminSupportReplyStates.waiting_reply)
+            exp_msg, exp_sent = make_message("hello", user_id=111)
+            await support_handler.admin_reply_input(
+                exp_msg, state=expired, session=session, bot=FakeBot()
+            )
+            assert expired.state is None
+            assert "expired" in exp_sent[0]["text"].lower()
+
+            # Invalid callback payload and unknown ticket.
+            bad_cb, bad_answered = make_callback(
+                f"{CB_SUPPORT_REPLY_PREFIX}abc", user_id=111, message=msg
+            )
+            await support_handler.cb_start_reply(
+                bad_cb, state=FakeState(), session=session
+            )
+            assert "Invalid" in bad_answered[-1]["text"]
+            miss_msg, _ = make_editable_message(chat_id=111)
+            miss_cb, miss_answered = make_callback(
+                f"{CB_SUPPORT_REPLY_PREFIX}99:555", user_id=111, message=miss_msg
+            )
+            await support_handler.cb_start_reply(
+                miss_cb, state=FakeState(), session=session
+            )
+            assert "not found" in miss_answered[-1]["text"].lower()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Users
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_users_search_by_id_and_username_and_card_contents() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(
+                555,
+                username="Alice",
+                full_name="Alice A",
+                balance="42.50",
+                total_otps=7,
+                total_earned="14.00",
+            ),
+            Number(
+                id=1,
+                msisdn="447700900555",
+                range_name="UK Mobile",
+                range_id="r1",
+                status=NumberStatus.LOCKED,
+                locked_by_user_id=555,
+            ),
+        )
+        async with factory() as session:
+            for query in ["555", "@alice"]:
+                state = FakeState(state=AdminUserStates.waiting_search)
+                message, sent = make_message(query, user_id=111)
+                await users_handler.user_search_input(
+                    message, state=state, session=session
+                )
+                assert state.state is None
+                card = sent[0]["text"]
+                assert "Alice A" in card
+                assert "555" in card
+                assert "@Alice" in card
+                assert "42.50 BDT" in card
+                assert "7" in card
+                assert "14.00 BDT" in card
+                assert "Active" in card
+                assert "447700900555" in card
+                assert "UK Mobile" in card
+                callbacks = _callback_data(sent[0]["reply_markup"])
+                assert f"{CB_USER_ADD_PREFIX}555" in callbacks
+                assert f"{CB_USER_CUT_PREFIX}555" in callbacks
+                assert f"{CB_USER_BAN_PREFIX}555" in callbacks
+                assert f"{CB_USER_RELEASE_PREFIX}555" in callbacks
+                assert f"{CB_USER_VIEW_PREFIX}555" in callbacks
+
+            state = FakeState(state=AdminUserStates.waiting_search)
+            message, sent = make_message("@nobody", user_id=111)
+            await users_handler.user_search_input(
+                message, state=state, session=session
+            )
+            assert "User not found" in sent[0]["text"]
+            assert state.state == AdminUserStates.waiting_search
+
+            # Callback search prompt sets the waiting_search state.
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                CB_USERS_SEARCH, user_id=111, message=msg
+            )
+            state = FakeState()
+            await users_handler.cb_users_search(callback, state=state)
+            assert state.state == AdminUserStates.waiting_search
+            assert "Users" in edits[-1]["text"]
+            assert answered
+
+
+@pytest.mark.asyncio
+async def test_user_add_and_cut_balance_atomic_with_notifications() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(balance="50.00"))
+        async with factory() as session:
+            # Open Add Balance prompt from callback.
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                f"{CB_USER_ADD_PREFIX}555", user_id=111, message=msg
+            )
+            state = FakeState()
+            await users_handler.cb_user_add_balance(
+                callback, state=state, session=session
+            )
+            assert state.state == AdminUserStates.adding_balance
+            assert state.data == {"target_user_id": 555}
+            assert "Add Balance" in edits[-1]["text"]
+            assert answered
+
+            # Invalid input keeps the FSM active and does not modify balance.
+            bad_message, bad_sent = make_message("abc", user_id=111)
+            await users_handler.add_balance_input(
+                bad_message,
+                state=state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=FakeBot(),
+            )
+            assert state.state == AdminUserStates.adding_balance
+            assert "Invalid amount" in bad_sent[0]["text"]
+            assert (await session.get(User, 555)).balance_bdt == Decimal("50.0000")
+
+            # Valid add credits atomically and notifies the user via user bot.
+            user_bot = FakeBot()
+            add_message, add_sent = make_message("100.25", user_id=111)
+            await users_handler.add_balance_input(
+                add_message,
+                state=state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert state.state is None
+            refreshed = await session.get(User, 555)
+            assert refreshed.balance_bdt == Decimal("150.2500")
+            assert len(user_bot.sent) == 1
+            assert user_bot.sent[0]["chat_id"] == 555
+            assert "Balance Added" in user_bot.sent[0]["text"]
+            assert "100.25 BDT" in user_bot.sent[0]["text"]
+            assert "150.25 BDT" in user_bot.sent[0]["text"]
+            assert "Added 100.25 BDT" in add_sent[0]["text"]
+            assert "Add Balance" not in add_sent[0]["text"]
+
+            # Cut Balance clamps at zero.
+            cut_msg, cut_edits = make_editable_message(chat_id=111)
+            cut_cb, cut_answered = make_callback(
+                f"{CB_USER_CUT_PREFIX}555", user_id=111, message=cut_msg
+            )
+            cut_state = FakeState()
+            await users_handler.cb_user_cut_balance(
+                cut_cb, state=cut_state, session=session
+            )
+            assert cut_state.state == AdminUserStates.cutting_balance
+            assert "clamped" in cut_edits[-1]["text"].lower()
+            cut_user_bot = FakeBot()
+            cut_input, cut_sent = make_message("999", user_id=111)
+            await users_handler.cut_balance_input(
+                cut_input,
+                state=cut_state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=cut_user_bot,
+            )
+            assert cut_state.state is None
+            assert (await session.get(User, 555)).balance_bdt == Decimal("0.0000")
+            assert "Deducted 150.25 BDT" in cut_sent[0]["text"]
+            assert "clamped" in cut_sent[0]["text"].lower()
+            assert len(cut_user_bot.sent) == 1
+            assert "150.25 BDT" in cut_user_bot.sent[0]["text"]
+            assert "0.00 BDT" in cut_user_bot.sent[0]["text"]
+
+            # Expired balance session clears state and points back to search.
+            state_expired = FakeState(
+                state=AdminUserStates.adding_balance
+            )
+            expired_message, expired_sent = make_message("10", user_id=111)
+            await users_handler.add_balance_input(
+                expired_message,
+                state=state_expired,
+                session=session,
+                bot=FakeBot(),
+            )
+            assert state_expired.state is None
+            assert "expired" in expired_sent[0]["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_user_ban_toggle_release_number_and_card_refresh() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(balance="10.00"),
+            Number(
+                id=1,
+                msisdn="447700900777",
+                range_name="UK",
+                range_id="r1",
+                status=NumberStatus.LOCKED,
+                locked_by_user_id=555,
+            ),
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                f"{CB_USER_BAN_PREFIX}555", user_id=111, message=msg
+            )
+            user_bot = FakeBot()
+            await users_handler.cb_user_ban(
+                callback,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert (await session.get(User, 555)).is_banned is True
+            assert "Banned" in edits[-1]["text"]
+            assert any(label.endswith("Unban") for label in _labels(edits[-1]["reply_markup"]))
+            assert "banned" in answered[-1]["text"].lower()
+            assert "banned" in user_bot.sent[0]["text"].lower()
+            assert len(user_bot.sent) == 1
+
+            # Unban toggles back off.
+            msg2, edits2 = make_editable_message(chat_id=111)
+            callback2, answered2 = make_callback(
+                f"{CB_USER_BAN_PREFIX}555", user_id=111, message=msg2
+            )
+            await users_handler.cb_user_ban(
+                callback2,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert (await session.get(User, 555)).is_banned is False
+            assert any(label.endswith("Ban") for label in _labels(edits2[-1]["reply_markup"]))
+            assert all("Unban" not in label for label in _labels(edits2[-1]["reply_markup"]))
+            assert "unbanned" in answered2[-1]["text"].lower()
+            assert len(user_bot.sent) == 2
+
+            # Release Number unlocks the held number and notifies the user.
+            msg3, edits3 = make_editable_message(chat_id=111)
+            callback3, answered3 = make_callback(
+                f"{CB_USER_RELEASE_PREFIX}555", user_id=111, message=msg3
+            )
+            await users_handler.cb_user_release(
+                callback3,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert await number_repo.get_locked_number(session, 555) is None
+            assert "Currently Locked Number:</b> —" in edits3[-1]["text"]
+            assert "Released 1 number" in answered3[-1]["text"]
+            assert "Number Released" in user_bot.sent[-1]["text"]
+            assert len(user_bot.sent) == 3
+
+            # Releasing again with no lock alerts the admin.
+            msg4, edits4 = make_editable_message(chat_id=111)
+            callback4, answered4 = make_callback(
+                f"{CB_USER_RELEASE_PREFIX}555", user_id=111, message=msg4
+            )
+            await users_handler.cb_user_release(
+                callback4,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert len(user_bot.sent) == 3
+            assert answered4[-1]["show_alert"] is True
+            assert "no locked numbers" in answered4[-1]["text"].lower()
+
+            # Card refresh and invalid/missing identifiers.
+            view_msg, view_edits = make_editable_message(chat_id=111)
+            view_cb, view_answered = make_callback(
+                f"{CB_USER_VIEW_PREFIX}555", user_id=111, message=view_msg
+            )
+            await users_handler.cb_user_view(
+                view_cb, state=FakeState(), session=session
+            )
+            assert "User Card" in view_edits[-1]["text"]
+            assert view_answered[-1]["text"] == "🔄 Updated!"
+            bad_cb, bad_answered = make_callback(
+                f"{CB_USER_VIEW_PREFIX}abc", user_id=111, message=view_msg
+            )
+            await users_handler.cb_user_view(
+                bad_cb, state=FakeState(), session=session
+            )
+            assert "Invalid" in bad_answered[-1]["text"]
+            missing_cb, missing_answered = make_callback(
+                f"{CB_USER_VIEW_PREFIX}999", user_id=111, message=view_msg
+            )
+            await users_handler.cb_user_view(
+                missing_cb, state=FakeState(), session=session
+            )
+            assert "not found" in missing_answered[-1]["text"].lower()
+
+
+def test_user_card_html_escapes_user_controlled_fields() -> None:
+    user = _user(
+        555,
+        username="<b>evil</b>",
+        full_name="<script>alert(1)</script>",
+        balance="12.34",
+        total_otps=2,
+        total_earned="4.00",
+        is_banned=True,
+    )
+    locked = Number(
+        id=1,
+        msisdn="447700900001",
+        range_name="<UK>",
+        range_id="r1",
+        status=NumberStatus.LOCKED,
+    )
+    card = build_user_card(user, locked)
+    assert "&lt;script&gt;" in card
+    assert "<script>" not in card
+    assert "&lt;UK&gt;" in card
+    assert "Banned" in card
+    assert "447700900001" in card
+    assert "12.34 BDT" in card
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Settings
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_settings_screen_shows_all_rows_and_updates_decimals(
+    app_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(
+            factory,
+            {
+                "otp_reward_bdt": "2.00",
+                "min_withdraw_bdt": "50.00",
+                "welcome_message": "Hello <b>{full_name}</b>",
+                "otp_group_id": "-100123",
+                "maintenance_mode": "false",
+                "credit_on_pending": "true",
+                "enabled_services": json.dumps(["Facebook", "WhatsApp"]),
+                "lamix_number_source": "cdrs",
+                "custom_extra_key": "custom_extra_value",
+            },
+        )
+        async with factory() as session:
+            current = await settings_service.load_settings(session, app_settings)
+            raw = await settings_repo.get_all(session)
+            text = build_settings_text(current, raw)
+            assert "custom_extra_key" in text
+            assert "custom_extra_value" in text
+            assert "OTP Reward (BDT):" in text
+            assert "Min Withdraw (BDT):" in text
+            assert "Facebook, WhatsApp" in text
+            assert "Credit on Pending:</b> ON" in text
+            assert "Maintenance Mode:</b> OFF" in text
+            assert "Lamix Number Source:" in text
+
+            # Open OTP reward prompt, then save a valid decimal.
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                CB_SET_REWARD, user_id=111, message=msg
+            )
+            state = FakeState(state="AdminSettingsStates:entering_otp_reward")
+            await settings_handler.cb_set_reward(callback, state=state)
+            assert state.state == AdminSettingsStates.entering_otp_reward
+
+            bad_message, bad_sent = make_message("-1", user_id=111)
+            await settings_handler.reward_input(
+                bad_message,
+                state=state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert state.state == AdminSettingsStates.entering_otp_reward
+            assert "Invalid amount" in bad_sent[0]["text"]
+            assert (await settings_repo.get_all(session))[
+                "otp_reward_bdt"
+            ] == "2.00"
+
+            good_message, good_sent = make_message("3.5", user_id=111)
+            await settings_handler.reward_input(
+                good_message,
+                state=state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert state.state is None
+            raw = await settings_repo.get_all(session)
+            assert raw["otp_reward_bdt"] == "3.5000"
+            assert "OTP Reward updated" in good_sent[0]["text"]
+            assert "3.5000" in good_sent[0]["text"]
+            assert "custom_extra_key" in good_sent[0]["text"]
+
+            # Minimum withdraw prompt + update.
+            min_msg, _ = make_editable_message(chat_id=111)
+            min_cb, _ = make_callback(
+                CB_SET_MIN_WITHDRAW, user_id=111, message=min_msg
+            )
+            min_state = FakeState()
+            await settings_handler.cb_set_min_withdraw(
+                min_cb, state=min_state
+            )
+            assert min_state.state == AdminSettingsStates.entering_min_withdraw
+            min_input, min_sent = make_message("125.75", user_id=111)
+            await settings_handler.min_withdraw_input(
+                min_input,
+                state=min_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert min_state.state is None
+            assert (await settings_repo.get_all(session))[
+                "min_withdraw_bdt"
+            ] == "125.7500"
+            assert "Minimum Withdraw updated" in min_sent[0]["text"]
+            assert "125.75" in min_sent[0]["text"]
+
+
+def test_parse_setting_decimal_validates_format_and_range() -> None:
+    assert settings_handler.parse_setting_decimal("2.5") == Decimal("2.5000")
+    assert settings_handler.parse_setting_decimal(" 0 ") == Decimal("0.0000")
+    assert settings_handler.parse_setting_decimal("1,000.25") == Decimal("1000.2500")
+    for invalid in ["", "-1", "abc", "1.23456", "NaN", "Infinity", "100000000"]:
+        assert settings_handler.parse_setting_decimal(invalid) is None
+
+
+@pytest.mark.asyncio
+async def test_settings_instant_toggles_update_and_refresh_keyboard(
+    app_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {})
+        async with factory() as session:
+            for callback_data, key, expected_initial in [
+                (CB_TOGGLE_CREDIT, "credit_on_pending", True),
+                (CB_TOGGLE_MAINTENANCE, "maintenance_mode", False),
+            ]:
+                msg, edits = make_editable_message(chat_id=111)
+                callback, answered = make_callback(
+                    callback_data, user_id=111, message=msg
+                )
+                state = FakeState()
+                if key == "credit_on_pending":
+                    await settings_handler.cb_toggle_credit(
+                        callback,
+                        state=state,
+                        session=session,
+                        app_settings=app_settings,
+                    )
+                else:
+                    await settings_handler.cb_toggle_maintenance(
+                        callback,
+                        state=state,
+                        session=session,
+                        app_settings=app_settings,
+                    )
+                assert state.cleared == 1
+                stored = (await settings_repo.get_all(session))[key]
+                assert stored == ("false" if expected_initial else "true")
+                new_label = (
+                    "OFF" if expected_initial else "ON"
+                )
+                assert f": {new_label}" in answered[-1]["text"]
+                assert any(
+                    f": {new_label}" in label
+                    for label in _labels(edits[-1]["reply_markup"])
+                )
+
+
+@pytest.mark.asyncio
+async def test_manage_services_add_duplicate_and_remove(app_settings) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(
+            factory,
+            {"enabled_services": json.dumps(["Facebook", "WhatsApp"])},
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, _ = make_callback(
+                CB_SET_SERVICES, user_id=111, message=msg
+            )
+            await settings_handler.cb_manage_services(
+                callback,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            labels = _labels(edits[-1]["reply_markup"])
+            assert any("Remove Service: Facebook" in label for label in labels)
+            assert any("Remove Service: WhatsApp" in label for label in labels)
+            assert "➕ Add Service" in labels
+            assert "🔙 Back" in labels
+
+            add_msg, add_edits = make_editable_message(chat_id=111)
+            add_cb, add_answered = make_callback(
+                "adm:set:svc:add", user_id=111, message=add_msg
+            )
+            state = FakeState()
+            await settings_handler.cb_add_service(add_cb, state=state)
+            assert state.state == AdminSettingsStates.entering_service_name
+            assert "Add Service" in add_edits[-1]["text"]
+
+            new_message, new_sent = make_message("Instagram", user_id=111)
+            await settings_handler.service_name_input(
+                new_message,
+                state=state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert state.state is None
+            services = json.loads(
+                (await settings_repo.get_all(session))["enabled_services"]
+            )
+            assert services == ["Facebook", "WhatsApp", "Instagram"]
+            assert "Service added" in new_sent[0]["text"]
+
+            # Duplicate (case-insensitive) is ignored without changing the list.
+            dup_state = FakeState(
+                state=AdminSettingsStates.entering_service_name
+            )
+            dup_message, dup_sent = make_message("instagram", user_id=111)
+            await settings_handler.service_name_input(
+                dup_message,
+                state=dup_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert "already enabled" in dup_sent[0]["text"]
+            services = json.loads(
+                (await settings_repo.get_all(session))["enabled_services"]
+            )
+            assert services == ["Facebook", "WhatsApp", "Instagram"]
+
+            # Remove index 1 (WhatsApp).
+            del_msg, del_edits = make_editable_message(chat_id=111)
+            del_cb, del_answered = make_callback(
+                f"{CB_SET_SERVICE_DELETE_PREFIX}1",
+                user_id=111,
+                message=del_msg,
+            )
+            await settings_handler.cb_delete_service(
+                del_cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            services = json.loads(
+                (await settings_repo.get_all(session))["enabled_services"]
+            )
+            assert services == ["Facebook", "Instagram"]
+            assert "WhatsApp" in del_edits[-1]["text"]
+            assert "Removed WhatsApp" in del_answered[-1]["text"]
+
+            # Out-of-range index alerts and leaves the list untouched.
+            bad_msg, bad_edits = make_editable_message(chat_id=111)
+            bad_cb, bad_answered = make_callback(
+                f"{CB_SET_SERVICE_DELETE_PREFIX}99",
+                user_id=111,
+                message=bad_msg,
+            )
+            await settings_handler.cb_delete_service(
+                bad_cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            assert bad_edits == []
+            assert bad_answered[-1]["show_alert"] is True
+            assert json.loads(
+                (await settings_repo.get_all(session))["enabled_services"]
+            ) == ["Facebook", "Instagram"]
+
+            # Empty / overly long service names are rejected.
+            bad_state = FakeState(
+                state=AdminSettingsStates.entering_service_name
+            )
+            bad_name, bad_name_sent = make_message("   ", user_id=111)
+            await settings_handler.service_name_input(
+                bad_name,
+                state=bad_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert bad_state.state == AdminSettingsStates.entering_service_name
+            assert "between 1 and 64" in bad_name_sent[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_settings_welcome_message_and_group_id(app_settings) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {})
+        async with factory() as session:
+            msg, _ = make_editable_message(chat_id=111)
+            cb, _ = make_callback(CB_SET_WELCOME, user_id=111, message=msg)
+            state = FakeState()
+            await settings_handler.cb_set_welcome(cb, state=state)
+            assert state.state == AdminSettingsStates.entering_welcome
+
+            welcome_message, welcome_sent = make_message(
+                "Welcome friend", user_id=111
+            )
+            await settings_handler.welcome_input(
+                welcome_message,
+                state=state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert state.state is None
+            assert (await settings_repo.get_all(session))[
+                "welcome_message"
+            ] == "Welcome friend"
+            assert "Welcome Message updated" in welcome_sent[0]["text"]
+
+            # Formatted Telegram message preserves HTML via html_text.
+            grp_msg, _ = make_editable_message(chat_id=111)
+            grp_cb, _ = make_callback(CB_SET_GROUP, user_id=111, message=grp_msg)
+            grp_state = FakeState()
+            await settings_handler.cb_set_group(grp_cb, state=grp_state)
+            assert grp_state.state == AdminSettingsStates.entering_group_id
+
+            bad_group, bad_sent = make_message("not-a-chat", user_id=111)
+            await settings_handler.group_id_input(
+                bad_group,
+                state=grp_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert grp_state.state == AdminSettingsStates.entering_group_id
+            assert "Invalid chat ID" in bad_sent[0]["text"]
+
+            good_group, good_sent = make_message("-1009876543210", user_id=111)
+            await settings_handler.group_id_input(
+                good_group,
+                state=grp_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert grp_state.state is None
+            assert (await settings_repo.get_all(session))[
+                "otp_group_id"
+            ] == "-1009876543210"
+            assert "-1009876543210" in good_sent[0]["text"]
+
+    from aiogram.types import MessageEntity
+
+    bold = MessageEntity(type="bold", offset=0, length=5)
+    formatted, formatted_sent = make_formatted_message(
+        "Hello bold world", entities=[bold], user_id=111
+    )
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {})
+        async with factory() as session:
+            f_state = FakeState(
+                state=AdminSettingsStates.entering_welcome
+            )
+            await settings_handler.welcome_input(
+                formatted,
+                state=f_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            stored = (await settings_repo.get_all(session))["welcome_message"]
+            assert stored == "<b>Hello</b> bold world"
+            assert "Welcome Message updated" in formatted_sent[0]["text"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Broadcast
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_broadcast_message_paces_and_handles_blocked_and_failed_users() -> None:
+    bot = BroadcastBot(forbidden_chats={2}, bad_chats={3})
+    delays: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    result = await broadcast_message(
+        bot,
+        [1, 2, 3, 4],
+        kind="text",
+        text="<b>Hello</b>",
+        sleep=fake_sleep,
+    )
+    assert result.total == 4
+    assert result.sent == 2
+    assert result.blocked == 1
+    assert result.failed == 1
+    assert [item["chat_id"] for item in bot.sent] == [1, 4]
+    assert all(item["parse_mode"] == "HTML" for item in bot.sent)
+    # 4 recipients -> 3 pauses of 0.05s (no pause after the last message).
+    assert delays == pytest.approx([0.05, 0.05, 0.05])
+
+    # Photo broadcasts use send_photo with caption and keep going on errors.
+    photo_bot = BroadcastBot(forbidden_chats={2}, bad_chats={3})
+    photo_result = await broadcast_message(
+        photo_bot,
+        [1, 2, 3],
+        kind="photo",
+        text="<i>Caption</i>",
+        photo_file_id="photo-file",
+        sleep=fake_sleep,
+    )
+    assert (photo_result.sent, photo_result.blocked, photo_result.failed) == (1, 1, 1)
+    assert photo_bot.photos == [
+        {
+            "chat_id": 1,
+            "photo": "photo-file",
+            "caption": "<i>Caption</i>",
+            "parse_mode": "HTML",
+            "reply_markup": None,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_broadcast_message_empty_list_and_zero_delay() -> None:
+    bot = BroadcastBot()
+    result = await broadcast_message(bot, [], kind="text", text="x")
+    assert (result.total, result.sent, result.blocked, result.failed) == (0, 0, 0, 0)
+    delays: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    await broadcast_message(
+        bot, [1, 2], kind="text", text="x", delay_seconds=0, sleep=fake_sleep
+    )
+    assert delays == []
+    assert len(bot.sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_broadcast_fsm_preview_and_send_summary_excludes_banned_users(
+    monkeypatch,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(101),
+            _user(102, username="two"),
+            _user(103, is_banned=True),
+        )
+        async with factory() as session:
+            state = FakeState()
+            start_msg, edits = make_editable_message(chat_id=111)
+            start_cb, start_answered = make_callback(
+                CB_BROADCAST_START, user_id=111, message=start_msg
+            )
+            await broadcast_handler.cb_broadcast_start(start_cb, state=state)
+            assert state.state == AdminBroadcastStates.waiting_message
+            assert "Broadcast" in edits[-1]["text"]
+
+            # Plain text message -> preview with recipient count and buttons.
+            from aiogram.types import MessageEntity
+
+            text_message, sent = make_formatted_message(
+                "Big news for everyone",
+                entities=[MessageEntity(type="bold", offset=0, length=3)],
+                user_id=111,
+            )
+            await broadcast_handler.broadcast_message_input(
+                text_message, state=state, session=session
+            )
+            assert state.state == AdminBroadcastStates.preview
+            assert state.data["broadcast_kind"] == "text"
+            assert state.data["broadcast_text"] == "<b>Big</b> news for everyone"
+            assert "Recipients:</b> 2" in sent[0]["text"]
+            assert "📝 Text" in sent[0]["text"]
+            assert _callback_data(sent[0]["reply_markup"]) == [
+                "adm:bc:send",
+                "adm:bc:cancel",
+            ]
+            assert sent[1]["text"] == "<b>Big</b> news for everyone"
+
+            # Send: deliver via user bot to non-banned users only.
+            async def fake_broadcast(bot, user_ids, **kwargs):
+                return await broadcast_message(
+                    bot, user_ids, delay_seconds=0, **kwargs
+                )
+
+            monkeypatch.setattr(
+                broadcast_handler, "broadcast_message", fake_broadcast
+            )
+            send_msg, send_edits = make_editable_message(chat_id=111)
+            send_cb, send_answered = make_callback(
+                CB_BROADCAST_SEND, user_id=111, message=send_msg
+            )
+            user_bot = FakeBot(forbidden_chats={102})
+            await broadcast_handler.cb_broadcast_send(
+                send_cb,
+                state=state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert state.state is None
+            assert [item["chat_id"] for item in user_bot.sent] == [101]
+            assert user_bot.sent[0]["text"] == "<b>Big</b> news for everyone"
+            assert send_answered[-1]["text"].startswith("🚀")
+            summary = send_edits[-1]["text"]
+            assert "Broadcast Finished" in summary
+            assert "Recipients:</b> 2" in summary
+            assert "Sent:</b> 1" in summary
+            assert "Blocked:</b> 1" in summary
+            assert "Failed:</b> 0" in summary
+            assert CB_ADMIN_HOME in _callback_data(send_edits[-1]["reply_markup"])
+
+
+@pytest.mark.asyncio
+async def test_broadcast_photo_preview_validation_and_cancel() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(101))
+        async with factory() as session:
+            state = FakeState(state=AdminBroadcastStates.waiting_message)
+            photo_message, sent, photos = make_photo_message(
+                caption="Photo caption", user_id=111
+            )
+            await broadcast_handler.broadcast_message_input(
+                photo_message, state=state, session=session
+            )
+            assert state.state == AdminBroadcastStates.preview
+            assert state.data == {
+                "broadcast_kind": "photo",
+                "broadcast_text": "Photo caption",
+                "broadcast_photo": "photo-1",
+            }
+            assert "🖼️ Photo" in sent[0]["text"]
+            assert len(photos) == 1
+            assert photos[0]["photo"] == "photo-1"
+            assert photos[0]["caption"] == "Photo caption"
+
+            # Cancel clears preview and reports cancellation.
+            cancel_msg, cancel_edits = make_editable_message(chat_id=111)
+            cancel_cb, cancel_answered = make_callback(
+                CB_BROADCAST_CANCEL, user_id=111, message=cancel_msg
+            )
+            await broadcast_handler.cb_broadcast_cancel(
+                cancel_cb, state=state
+            )
+            assert state.state is None
+            assert "cancelled" in cancel_edits[-1]["text"].lower()
+            assert CB_ADMIN_HOME in _callback_data(cancel_edits[-1]["reply_markup"])
+            assert cancel_answered
+
+            # Sending with an expired preview state alerts and does not send.
+            send_msg, send_edits = make_editable_message(chat_id=111)
+            send_cb, send_answered = make_callback(
+                CB_BROADCAST_SEND, user_id=111, message=send_msg
+            )
+            expired_state = FakeState()
+            user_bot = FakeBot()
+            await broadcast_handler.cb_broadcast_send(
+                send_cb,
+                state=expired_state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert send_edits == []
+            assert send_answered[-1]["show_alert"] is True
+            assert "expired" in send_answered[-1]["text"].lower()
+            assert user_bot.sent == []
+
+            # Non-text/non-photo messages are rejected and keep the state.
+            bad_state = FakeState(state=AdminBroadcastStates.waiting_message)
+            bad_message, bad_sent = make_document_message(file_name="a.pdf")
+            await broadcast_handler.broadcast_message_input(
+                bad_message, state=bad_state, session=session
+            )
+            assert bad_state.state == AdminBroadcastStates.waiting_message
+            assert "text" in bad_sent[0]["text"].lower()
+
+            # Empty text is rejected.
+            empty_state = FakeState(state=AdminBroadcastStates.waiting_message)
+            empty_message, empty_sent = make_message("   ", user_id=111)
+            await broadcast_handler.broadcast_message_input(
+                empty_message, state=empty_state, session=session
+            )
+            assert empty_state.state == AdminBroadcastStates.waiting_message
+            assert "non-empty" in empty_sent[0]["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_actions_notify_user_safe_handles_errors_without_raising() -> None:
+    sent, error = await actions.notify_user_safe(
+        FakeBot(forbidden_chats={555}), 555, "hello"
+    )
+    assert (sent, error) == (False, "blocked")
+    sent_ok, error_ok = await actions.notify_user_safe(FakeBot(), 555, "hello")
+    assert (sent_ok, error_ok) == (True, None)
+
+    class BrokenBot:
+        async def send_message(self, **kwargs):
+            raise RuntimeError("network down")
+
+    sent_fail, error_fail = await actions.notify_user_safe(
+        BrokenBot(), 555, "hello"
+    )
+    assert sent_fail is False
+    assert "network down" in (error_fail or "")
+
+
+def test_broadcast_pacing_constant_is_about_twenty_per_second() -> None:
+    assert broadcast_module.BROADCAST_DELAY_SECONDS == pytest.approx(0.05)

@@ -1,1 +1,1 @@
-web: python -m app.user_bot.main
+web: python -m app.main

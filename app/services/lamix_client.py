@@ -472,15 +472,21 @@ class LamixClient:
         )
 
     async def get_all_numbers(
-        self, *, limit: int = 500, max_pages: int = 200
+        self,
+        *,
+        limit: int = 500,
+        max_pages: int = 200,
+        source: str = "cdrs",
     ) -> list[dict[str, Any]]:
         """Collect every page of GET /api/v1/numbers using ``nextCursor``."""
+        if source not in ("cdrs", "generated"):
+            raise ValueError("source must be 'cdrs' or 'generated'")
         results: list[dict[str, Any]] = []
         after: str | None = None
         seen_cursors: set[str] = set()
 
         for _ in range(max(1, max_pages)):
-            page = await self.get_numbers(after=after, limit=limit)
+            page = await self.get_numbers(after=after, limit=limit, source=source)
             results.extend(page.records)
             cursor = page.next_cursor
             if not cursor or cursor in seen_cursors:

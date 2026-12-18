@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -9,7 +10,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User, WithdrawRequest, WithdrawStatus
-from app.utils import to_decimal
+from app.db.transaction import atomic
+from app.utils import quantize_money, to_decimal
+
+_DIGITS_RE = re.compile(r"^\d+$")
 
 
 async def get_or_create(
@@ -113,3 +117,76 @@ async def get_pending_withdrawn(session: AsyncSession, telegram_id: int) -> Deci
         )
     )
     return to_decimal(value)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Admin panel helpers
+# ─────────────────────────────────────────────────────────────────────────────
+async def find_user(session: AsyncSession, query: str) -> User | None:
+    """Find a user by numeric Telegram ID or ``@username``."""
+    text = (query or "").strip()
+    if not text:
+        return None
+    if text.startswith("@"):
+        username = text[1:].strip()
+        if not username:
+            return None
+        stmt = select(User).where(func.lower(User.username) == username.lower())
+        return (await session.scalars(stmt)).first()
+    if _DIGITS_RE.match(text):
+        return await session.get(User, int(text))
+    return None
+
+
+async def adjust_balance(
+    session: AsyncSession, telegram_id: int, *, delta: Decimal
+) -> tuple[User | None, Decimal]:
+    """Atomically adjust a user's balance without ever going below zero.
+
+    Returns ``(user, actual_delta)`` where ``actual_delta`` is the change that
+    was applied (clamped for deductions larger than the current balance).
+    """
+    async with atomic(session):
+        user = (
+            await session.scalars(
+                select(User).where(User.telegram_id == telegram_id).with_for_update()
+            )
+        ).one_or_none()
+        if user is None:
+            return None, Decimal("0.0000")
+
+        old_balance = quantize_money(user.balance_bdt)
+        new_balance = quantize_money(old_balance + quantize_money(delta))
+        if new_balance < 0:
+            new_balance = quantize_money(Decimal("0"))
+        actual = quantize_money(new_balance - old_balance)
+        user.balance_bdt = new_balance
+        await session.flush()
+        return user, actual
+
+
+async def set_banned(
+    session: AsyncSession, telegram_id: int, *, banned: bool | None = None
+) -> User | None:
+    """Set or toggle ``is_banned`` for a user atomically."""
+    async with atomic(session):
+        user = (
+            await session.scalars(
+                select(User).where(User.telegram_id == telegram_id).with_for_update()
+            )
+        ).one_or_none()
+        if user is None:
+            return None
+        user.is_banned = (not user.is_banned) if banned is None else bool(banned)
+        await session.flush()
+        return user
+
+
+async def get_broadcast_user_ids(session: AsyncSession) -> list[int]:
+    """IDs of all non-banned users for admin broadcasts."""
+    stmt = (
+        select(User.telegram_id)
+        .where(User.is_banned.is_(False))
+        .order_by(User.telegram_id.asc())
+    )
+    return [int(value) for value in (await session.scalars(stmt)).all()]

@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,17 @@ class RangeOption:
     range_name: str
     range_id: str | None
     available_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class RangeStock:
+    key: str
+    range_id: str | None
+    range_name: str
+    available_count: int
+    locked_count: int
+    inactive_count: int
+    total_count: int
 
 
 def make_range_key(range_id: str | None, range_name: str) -> str:
@@ -161,6 +172,110 @@ async def release_user_numbers(session: AsyncSession, user_id: int) -> int:
             .execution_options(synchronize_session=False)
         )
         return int(result.rowcount or 0)
+
+
+async def get_range_stock(session: AsyncSession) -> list[RangeStock]:
+    """Available/locked/inactive counts grouped by range (admin panel)."""
+    stmt = (
+        select(
+            Number.range_id,
+            Number.range_name,
+            func.count(Number.id).label("total_count"),
+            func.sum(
+                case((Number.status == NumberStatus.AVAILABLE, 1), else_=0)
+            ).label("available_count"),
+            func.sum(
+                case((Number.status == NumberStatus.LOCKED, 1), else_=0)
+            ).label("locked_count"),
+            func.sum(
+                case((Number.status == NumberStatus.INACTIVE, 1), else_=0)
+            ).label("inactive_count"),
+        )
+        .group_by(Number.range_id, Number.range_name)
+        .order_by(Number.range_name.asc(), Number.range_id.asc())
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        RangeStock(
+            key=make_range_key(row.range_id, row.range_name),
+            range_id=row.range_id,
+            range_name=row.range_name,
+            available_count=int(row.available_count or 0),
+            locked_count=int(row.locked_count or 0),
+            inactive_count=int(row.inactive_count or 0),
+            total_count=int(row.total_count or 0),
+        )
+        for row in rows
+    ]
+
+
+async def delete_unlocked_numbers_in_range(
+    session: AsyncSession,
+    *,
+    range_id: str | None,
+    range_name: str,
+) -> int:
+    """Delete available/inactive numbers in one range, keeping locked ones."""
+    async with atomic(session):
+        stmt = delete(Number).where(
+            Number.status != NumberStatus.LOCKED,
+            Number.range_name == range_name,
+        )
+        if range_id is None:
+            stmt = stmt.where(Number.range_id.is_(None))
+        else:
+            stmt = stmt.where(Number.range_id == range_id)
+        result = await session.execute(stmt)
+        return int(result.rowcount or 0)
+
+
+async def upload_numbers(
+    session: AsyncSession,
+    *,
+    numbers: Sequence[str],
+    range_name: str,
+    service_name: str | None,
+) -> tuple[int, int]:
+    """Bulk insert admin-uploaded numbers as ``available``.
+
+    Returns ``(added, skipped_duplicates)``. Existing rows (including locked
+    numbers) are never modified because conflicts are skipped.
+    """
+    cleaned = [str(value).strip() for value in numbers if str(value).strip()]
+    unique = list(dict.fromkeys(cleaned))
+    if not unique:
+        return 0, len(cleaned)
+
+    clean_range_name = (range_name or "").strip() or "Unknown Range"
+    clean_service = (service_name or "").strip() or None
+    added = 0
+    batch_size = 500
+    async with atomic(session):
+        for start in range(0, len(unique), batch_size):
+            batch = unique[start : start + batch_size]
+            stmt = (
+                pg_insert(Number)
+                .values(
+                    [
+                        {
+                            "msisdn": msisdn,
+                            "range_name": clean_range_name,
+                            "range_id": None,
+                            "service_name": clean_service,
+                            "status": NumberStatus.AVAILABLE,
+                        }
+                        for msisdn in batch
+                    ]
+                )
+                .on_conflict_do_nothing(index_elements=[Number.msisdn])
+                .returning(Number.msisdn)
+            )
+            result = await session.execute(stmt)
+            added += len(result.scalars().all())
+    # ``cleaned`` includes duplicate entries in the admin's input, so skipped
+    # counts both in-input duplicates and numbers that already existed locally
+    # (including locked numbers, which are left untouched).
+    return added, len(cleaned) - added
 
 
 async def get_available_ranges_overview(

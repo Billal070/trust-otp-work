@@ -1,0 +1,561 @@
+"""HTML screen and card builders for every admin-bot screen."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from app.admin_bot.constants import (
+    BTN_DASHBOARD,
+    BTN_NUMBERS,
+    BTN_SETTINGS,
+    BTN_BROADCAST,
+    BTN_SUPPORT_TICKETS,
+    BTN_USERS,
+    BTN_WITHDRAWS,
+)
+from app.db.models import Number, User, WithdrawRequest
+from app.db.repositories.number_repo import RangeStock
+from app.db.repositories.stats_repo import DashboardStats
+from app.services.number_sync import SyncStatus
+from app.services.settings_service import BotSettings
+from app.user_bot.utils import method_emoji
+from app.user_bot.views import (
+    build_support_admin_card,
+    build_support_reply_prompt,
+    build_support_reply_to_user,
+    build_withdraw_admin_card,
+)
+from app.utils import (
+    esc,
+    format_bdt,
+    format_reward,
+    format_utc,
+    service_label,
+    truncate,
+)
+
+# Re-export shared admin cards so admin handlers import from one place.
+__all__ = [
+    "ADMIN_HOME_TEXT",
+    "ADMIN_START_TEXT",
+    "BROADCAST_PROMPT_TEXT",
+    "USER_SEARCH_PROMPT_TEXT",
+    "build_balance_adjusted_notification",
+    "build_broadcast_summary",
+    "build_dashboard_text",
+    "build_no_pending_withdraws_text",
+    "build_numbers_text",
+    "build_pending_withdraws_header",
+    "build_processed_withdraw_card",
+    "build_range_delete_confirm_text",
+    "build_ranges_text",
+    "build_services_manage_text",
+    "build_settings_text",
+    "build_support_admin_card",
+    "build_support_list_header",
+    "build_support_reply_prompt",
+    "build_support_reply_to_user",
+    "build_upload_numbers_prompt",
+    "build_upload_range_prompt",
+    "build_upload_result_text",
+    "build_upload_services_text",
+    "build_user_ban_notification",
+    "build_user_card",
+    "build_user_not_found_text",
+    "build_user_release_notification",
+    "build_withdraw_admin_card",
+    "build_withdraw_user_notification",
+]
+
+ADMIN_START_TEXT = (
+    "🛡️ <b>Trust OTP Admin Panel</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━\n\n"
+    "Use the menu buttons on the keyboard below to manage the bot.\n\n"
+    f"• {BTN_DASHBOARD} — live statistics\n"
+    f"• {BTN_NUMBERS} — Lamix sync, upload & ranges\n"
+    f"• {BTN_WITHDRAWS} — approve or reject requests\n"
+    f"• {BTN_USERS} — search, balance, ban & release\n"
+    f"• {BTN_SETTINGS} — dynamic bot settings\n"
+    f"• {BTN_BROADCAST} — message all users\n"
+    f"• {BTN_SUPPORT_TICKETS} — reply to open tickets"
+)
+
+ADMIN_HOME_TEXT = (
+    "🛡️ <b>Admin Panel</b>\n"
+    "━━━━━━━━━━━━━━━━━━━━\n\n"
+    "Choose a section from the keyboard below."
+)
+
+USER_SEARCH_PROMPT_TEXT = (
+    "👥 <b>Users</b>\n\n"
+    "🔍 Send the user's <b>Telegram ID</b> (e.g. <code>123456789</code>) "
+    "or <b>@username</b> to open their card."
+)
+
+BROADCAST_PROMPT_TEXT = (
+    "📢 <b>Broadcast</b>\n\n"
+    "✍️ Send the message you want to broadcast to all non-banned users.\n"
+    "You can send <b>text</b> (Telegram formatting supported) or a <b>photo</b> "
+    "with an optional caption.\n\n"
+    "You will see a preview with <b>✅ Send to All Users</b> before anything "
+    "is sent."
+)
+
+
+def _short_time(value: datetime | None) -> str:
+    if value is None:
+        return "—"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Dashboard
+# ─────────────────────────────────────────────────────────────────────────────
+def _sync_status_lines(sync: SyncStatus | None) -> list[str]:
+    if sync is None or sync.last_attempt_at is None:
+        return ["• Status: <i>No sync recorded yet</i>"]
+    ok = sync.last_result is not None and sync.last_error is None
+    status_badge = "✅ OK" if ok else "❌ Error"
+    lines = [
+        f"• Status: {status_badge}",
+        f"• Last attempt: {esc(_short_time(sync.last_attempt_at))}",
+    ]
+    if sync.last_source:
+        lines.append(f"• Source: <code>{esc(sync.last_source)}</code>")
+    if sync.last_result:
+        lines.append(f"• Result: <code>{esc(truncate(sync.last_result, 200))}</code>")
+    if sync.last_error:
+        lines.append(f"• Error: {esc(truncate(sync.last_error, 300))}")
+    if sync.paused:
+        lines.append(
+            f"• Cooldown: {sync.paused_seconds_remaining // 60} min remaining"
+        )
+    return lines
+
+
+def build_dashboard_text(
+    stats: DashboardStats, sync: SyncStatus | None = None
+) -> str:
+    lines = [
+        "📊 <b>Admin Dashboard</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"🕒 <i>{esc(format_utc(datetime.now(timezone.utc)))}</i>",
+        "",
+        "👥 <b>Users</b>",
+        f"• Total Users: <b>{stats.total_users}</b>",
+        f"• Banned Users: <b>{stats.banned_users}</b>",
+        "",
+        "📱 <b>Numbers</b>",
+        f"• Available: <b>{stats.available_numbers}</b>",
+        f"• Locked: <b>{stats.locked_numbers}</b>",
+        f"• Inactive: <b>{stats.inactive_numbers}</b>",
+        "",
+        "🔔 <b>OTPs</b>",
+        f"• Today's OTPs: <b>{stats.today_otps}</b>",
+        f"• All-Time OTPs: <b>{stats.all_time_otps}</b>",
+        f"• Total BDT Credited: <b>{format_bdt(stats.total_credited_bdt)} BDT</b>",
+        "",
+        "💸 <b>Pending Withdraws</b>",
+        f"• Count: <b>{stats.pending_withdraw_count}</b>",
+        f"• Total: <b>{format_bdt(stats.pending_withdraw_total_bdt)} BDT</b>",
+        "",
+        "🔄 <b>Last Lamix Sync</b>",
+        *_sync_status_lines(sync),
+    ]
+    return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Numbers & Sync
+# ─────────────────────────────────────────────────────────────────────────────
+def build_numbers_text(
+    settings: BotSettings, sync: SyncStatus | None = None
+) -> str:
+    lines = [
+        "📱 <b>Numbers & Sync</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"🔀 <b>Active Source:</b> <code>{esc(settings.lamix_number_source)}</code>",
+        "",
+        "🔄 <b>Last Sync</b>",
+    ]
+    if sync is None or sync.last_attempt_at is None:
+        lines.append("• <i>No sync attempt recorded in this process yet.</i>")
+    else:
+        lines.extend(_sync_status_lines(sync))
+        if sync.last_success_at is not None:
+            lines.append(
+                f"• Last success: {esc(_short_time(sync.last_success_at))}"
+            )
+    lines.extend(
+        [
+            "",
+            "<i>Tap 🔄 Sync Now to fetch ranges and numbers immediately "
+            "(bypasses the cooldown).</i>",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def build_upload_services_text(settings: BotSettings) -> str:
+    return (
+        "📤 <b>Upload Numbers</b>\n"
+        "<b>Step 1 of 3 · Choose target service</b>\n\n"
+        "Pick a service or upload generic numbers visible to every service. "
+        "Uploaded numbers are stored as <b>available</b>; existing numbers "
+        "(including locked ones) are left untouched."
+    )
+
+
+def build_upload_range_prompt(service_name: str | None) -> str:
+    target = (
+        "🌐 All Services (Generic)"
+        if service_name is None
+        else service_label(service_name)
+    )
+    return (
+        "📤 <b>Upload Numbers</b>\n"
+        "<b>Step 2 of 3 · Range name</b>\n\n"
+        f"📱 <b>Target:</b> {esc(target)}\n\n"
+        "✍️ Send the <b>range name</b> for these numbers (e.g. "
+        "<code>UK Mobile</code>)."
+    )
+
+
+def build_upload_numbers_prompt(range_name: str, service_name: str | None) -> str:
+    target = (
+        "🌐 All Services (Generic)"
+        if service_name is None
+        else service_label(service_name)
+    )
+    return (
+        "📤 <b>Upload Numbers</b>\n"
+        "<b>Step 3 of 3 · Numbers</b>\n\n"
+        f"📱 <b>Target:</b> {esc(target)}\n"
+        f"🌍 <b>Range:</b> <code>{esc(range_name)}</code>\n\n"
+        "Paste numbers <b>one per line</b> or <b>comma-separated</b>, or "
+        "upload a <b>.txt</b> file containing numbers.\n\n"
+        "<i>Example: 447700900001, 447700900002</i>"
+    )
+
+
+def build_upload_result_text(
+    *,
+    range_name: str,
+    service_name: str | None,
+    added: int,
+    skipped: int,
+) -> str:
+    target = (
+        "🌐 All Services (Generic)"
+        if service_name is None
+        else service_label(service_name)
+    )
+    return (
+        "✅ <b>Number Upload Complete</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"📱 <b>Target:</b> {esc(target)}\n"
+        f"🌍 <b>Range:</b> <code>{esc(range_name)}</code>\n"
+        f"➕ <b>Added:</b> {added}\n"
+        f"⏭️ <b>Skipped:</b> {skipped}\n\n"
+        "<i>Existing/locked numbers were not modified.</i>"
+    )
+
+
+def build_ranges_text(stocks: Sequence[RangeStock]) -> str:
+    lines = [
+        "📋 <b>Ranges & Stock</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+    ]
+    if not stocks:
+        lines.append("<i>No ranges found in the local inventory.</i>")
+        return "\n".join(lines)
+
+    total_available = sum(stock.available_count for stock in stocks)
+    total_locked = sum(stock.locked_count for stock in stocks)
+    lines.append(
+        f"📦 <b>{len(stocks)}</b> range(s) · "
+        f"✅ <b>{total_available}</b> available · 🔒 <b>{total_locked}</b> locked"
+    )
+    lines.append("")
+    for stock in stocks:
+        lines.append(
+            f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>\n"
+            f"   ✅ {stock.available_count} available · "
+            f"🔒 {stock.locked_count} locked · "
+            f"⏸ {stock.inactive_count} inactive"
+        )
+    lines.extend(
+        [
+            "",
+            "<i>Tap a range delete button to remove its unlocked numbers. "
+            "Locked numbers are always preserved.</i>",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def build_range_delete_confirm_text(stock: RangeStock) -> str:
+    unlockable = stock.available_count + stock.inactive_count
+    return (
+        "⚠️ <b>Delete Range?</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🌍 <b>Range:</b> <code>{esc(stock.range_name)}</code>\n"
+        f"🗑️ <b>Numbers to remove:</b> {unlockable} "
+        "(available + inactive)\n"
+        f"🔒 <b>Locked numbers preserved:</b> {stock.locked_count}\n\n"
+        "This action cannot be undone."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Withdraws
+# ─────────────────────────────────────────────────────────────────────────────
+def build_pending_withdraws_header(count: int, total_bdt: Decimal) -> str:
+    return (
+        "💸 <b>Pending Withdraw Requests</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"⏳ <b>Pending:</b> {count}\n"
+        f"💵 <b>Total:</b> <code>{format_bdt(total_bdt)} BDT</code>\n\n"
+        "Use the buttons on each card below to approve or reject & refund."
+    )
+
+
+def build_no_pending_withdraws_text() -> str:
+    return (
+        "💸 <b>Withdraw Requests</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "✅ <i>No pending withdrawal requests right now.</i>"
+    )
+
+
+def build_processed_withdraw_card(
+    request: WithdrawRequest,
+    *,
+    approved: bool,
+    refunded_amount: Decimal | None = None,
+    processed_at: datetime | None = None,
+) -> str:
+    if approved:
+        title = f"✅ <b>Withdraw Request #{request.id} Approved</b>"
+    else:
+        title = f"❌ <b>Withdraw Request #{request.id} Rejected &amp; Refunded</b>"
+    lines = [
+        title,
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+        f"🆔 <b>Request ID:</b> #{request.id}",
+        f"👤 <b>User ID:</b> <code>{request.user_id}</code>",
+        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}",
+        f"📝 <b>Account Info:</b> <code>{esc(request.account_info)}</code>",
+        f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>",
+    ]
+    if not approved:
+        refunded = refunded_amount if refunded_amount is not None else request.amount_bdt
+        lines.append(f"💸 <b>Refunded:</b> <b>{format_bdt(refunded)} BDT</b>")
+    lines.append(
+        f"🕒 <b>Processed:</b> {esc(format_utc(processed_at or request.processed_at))}"
+    )
+    return "\n".join(lines)
+
+
+def build_withdraw_user_notification(
+    request: WithdrawRequest,
+    *,
+    approved: bool,
+    refunded_amount: Decimal | None = None,
+    new_balance: Decimal | None = None,
+) -> str:
+    if approved:
+        return (
+            "✅ <b>Withdrawal Approved!</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🆔 <b>Request ID:</b> #{request.id}\n"
+            f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}\n"
+            f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>\n"
+            f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>\n\n"
+            "Your withdrawal has been approved and is being processed."
+        )
+    refunded = refunded_amount if refunded_amount is not None else request.amount_bdt
+    lines = [
+        "❌ <b>Withdrawal Rejected</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+        f"🆔 <b>Request ID:</b> #{request.id}",
+        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}",
+        f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>",
+        f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>",
+        "",
+        f"💸 <b>{format_bdt(refunded)} BDT</b> has been refunded to your balance.",
+    ]
+    if new_balance is not None:
+        lines.append(
+            f"💰 <b>Current Balance:</b> <code>{format_bdt(new_balance)} BDT</code>"
+        )
+    return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Support tickets
+# ─────────────────────────────────────────────────────────────────────────────
+def build_support_list_header(count: int) -> str:
+    return (
+        "💬 <b>Support Tickets</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"📬 <b>Open / unreplied:</b> {count}\n\n"
+        "Tap 💬 Reply on a ticket below to answer the user."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Users
+# ─────────────────────────────────────────────────────────────────────────────
+def build_user_card(user: User, locked_number: Number | None) -> str:
+    username = f"@{esc(user.username)}" if user.username else "—"
+    defined_name = esc(truncate(user.full_name or "Unnamed user", 64))
+    if user.is_banned:
+        status_line = "🚫 <b>Banned</b>"
+    else:
+        status_line = "✅ <b>Active</b>"
+    if locked_number is not None:
+        locked_text = (
+            f"<code>{esc(locked_number.msisdn)}</code> "
+            f"({esc(locked_number.range_name)})"
+        )
+    else:
+        locked_text = "—"
+    return "\n".join(
+        [
+            "👤 <b>User Card</b>",
+            "━━━━━━━━━━━━━━━━━━━━",
+            "",
+            f"📝 <b>Name:</b> {defined_name}",
+            f"🆔 <b>ID:</b> <code>{user.telegram_id}</code>",
+            f"🔗 <b>Username:</b> {username}",
+            f"💰 <b>Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>",
+            f"🔢 <b>Total OTPs:</b> <code>{user.total_otps}</code>",
+            f"📈 <b>Total Earned:</b> <code>{format_bdt(user.total_earned_bdt)} BDT</code>",
+            f"🚦 <b>Status:</b> {status_line}",
+            f"📱 <b>Currently Locked Number:</b> {locked_text}",
+        ]
+    )
+
+
+def build_user_not_found_text(query: str) -> str:
+    return (
+        "❌ <b>User not found.</b>\n\n"
+        f"No user matches <code>{esc(truncate(query, 64))}</code>.\n"
+        "Send another <b>Telegram ID</b> or <b>@username</b>."
+    )
+
+
+def build_balance_adjusted_notification(
+    *, added: bool, amount: Decimal, new_balance: Decimal
+) -> str:
+    if added:
+        return (
+            "💰 <b>Balance Added</b>\n\n"
+            f"➕ <b>{format_bdt(amount)} BDT</b> has been added to your balance.\n"
+            f"💵 <b>New Balance:</b> <code>{format_bdt(new_balance)} BDT</code>"
+        )
+    return (
+        "💸 <b>Balance Adjusted</b>\n\n"
+        f"➖ <b>{format_bdt(amount)} BDT</b> has been deducted from your balance.\n"
+        f"💵 <b>New Balance:</b> <code>{format_bdt(new_balance)} BDT</code>"
+    )
+
+
+def build_user_ban_notification(*, banned: bool) -> str:
+    if banned:
+        return (
+            "🚫 <b>Your account has been banned.</b>\n\n"
+            "If you believe this is a mistake, please contact support."
+        )
+    return (
+        "✅ <b>Your account has been unbanned.</b>\n\n"
+        "You can use the bot normally again."
+    )
+
+
+def build_user_release_notification(*, released_count: int) -> str:
+    return (
+        "🔓 <b>Number Released</b>\n\n"
+        f"An administrator released your held number"
+        f"{'s' if released_count != 1 else ''} ({released_count}). "
+        "You can take a new number anytime."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Settings
+# ─────────────────────────────────────────────────────────────────────────────
+def build_settings_text(
+    settings: BotSettings, raw: Mapping[str, str] | None = None
+) -> str:
+    credit_state = "ON" if settings.credit_on_pending else "OFF"
+    maintenance_state = "ON" if settings.maintenance_mode else "OFF"
+    services = ", ".join(settings.enabled_services) or "—"
+    group_id = str(settings.otp_group_id) if settings.otp_group_id is not None else "—"
+    lines = [
+        "⚙️ <b>Bot Settings</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+        f"💰 <b>OTP Reward (BDT):</b> <code>{format_reward(settings.otp_reward_bdt)}</code>",
+        f"💸 <b>Min Withdraw (BDT):</b> <code>{format_bdt(settings.min_withdraw_bdt)}</code>",
+        f"🧩 <b>Enabled Services:</b> {esc(services)}",
+        f"📢 <b>OTP Group ID:</b> <code>{esc(group_id)}</code>",
+        f"⏳ <b>Credit on Pending:</b> {credit_state}",
+        f"🛠️ <b>Maintenance Mode:</b> {maintenance_state}",
+        f"🔀 <b>Lamix Number Source:</b> <code>{esc(settings.lamix_number_source)}</code>",
+        "",
+        "📝 <b>Welcome Message:</b>",
+        f"<i>{esc(truncate(settings.welcome_message, 300))}</i>",
+    ]
+    if raw:
+        lines.extend(["", "🗂️ <b>All bot_settings rows</b>"])
+        for key in sorted(raw.keys()):
+            value = truncate(str(raw[key]).replace("\n", " "), 80)
+            lines.append(f"• <code>{esc(key)}</code> = {esc(value)}")
+    return "\n".join(lines)
+
+
+def build_services_manage_text(settings: BotSettings) -> str:
+    lines = [
+        "🧩 <b>Manage Services</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+    ]
+    if settings.enabled_services:
+        lines.append("Active services:")
+        for index, name in enumerate(settings.enabled_services):
+            lines.append(f"{index + 1}. {esc(service_label(name))}")
+    else:
+        lines.append("<i>No services are enabled right now.</i>")
+    lines.extend(
+        [
+            "",
+            "<i>Tap ➖ Remove Service below to delete one, or ➕ Add Service "
+            "to add a new one. Duplicate names are ignored.</i>",
+        ]
+    )
+    return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Broadcast
+# ─────────────────────────────────────────────────────────────────────────────
+def build_broadcast_summary(
+    *, total: int, sent: int, blocked: int, failed: int
+) -> str:
+    return (
+        "📢 <b>Broadcast Finished</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"👥 <b>Recipients:</b> {total}\n"
+        f"✅ <b>Sent:</b> {sent}\n"
+        f"🚫 <b>Blocked:</b> {blocked}\n"
+        f"❌ <b>Failed:</b> {failed}"
+    )

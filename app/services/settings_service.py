@@ -28,6 +28,8 @@ DEFAULT_WELCOME_MESSAGE = (
 DEFAULT_OTP_REWARD_BDT = "2.00"
 DEFAULT_MIN_WITHDRAW_BDT = "50.00"
 DEFAULT_ENABLED_SERVICES = ("Facebook", "WhatsApp", "Telegram")
+DEFAULT_NUMBER_SOURCE = "cdrs"
+NUMBER_SOURCES: tuple[str, ...] = ("cdrs", "generated")
 
 # Every key the bot reads. Values are stored as text in bot_settings.
 DEFAULT_DB_VALUES: dict[str, str] = {
@@ -38,6 +40,7 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "maintenance_mode": "false",
     "credit_on_pending": "true",
     "enabled_services": json.dumps(list(DEFAULT_ENABLED_SERVICES)),
+    "lamix_number_source": DEFAULT_NUMBER_SOURCE,
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -55,6 +58,7 @@ class BotSettings:
     credit_on_pending: bool
     enabled_services: tuple[str, ...]
     admin_ids: tuple[int, ...]
+    lamix_number_source: str = DEFAULT_NUMBER_SOURCE
 
     @property
     def admin_id_set(self) -> frozenset[int]:
@@ -116,6 +120,20 @@ def _parse_services(raw: str | None) -> tuple[str, ...]:
     return tuple(services)
 
 
+def parse_number_source(raw: str | None) -> str:
+    """Return a valid Lamix number source (``cdrs`` or ``generated``)."""
+    if raw is None:
+        return DEFAULT_NUMBER_SOURCE
+    value = raw.strip().lower()
+    if value in NUMBER_SOURCES:
+        return value
+    if value:
+        logger.warning(
+            "Invalid lamix_number_source %r; using %s", raw, DEFAULT_NUMBER_SOURCE
+        )
+    return DEFAULT_NUMBER_SOURCE
+
+
 def _parse_group_id(raw: str | None, env_fallback: int | None) -> int | None:
     if raw is not None and raw.strip():
         try:
@@ -153,6 +171,7 @@ def parse_settings(
         credit_on_pending=_parse_bool(raw.get("credit_on_pending"), True),
         enabled_services=_parse_services(raw.get("enabled_services")),
         admin_ids=tuple(app_settings.admin_ids),
+        lamix_number_source=parse_number_source(raw.get("lamix_number_source")),
     )
 
 
@@ -170,3 +189,23 @@ async def seed_default_settings(
     """Ensure every default key exists; never overwrites existing values."""
     async with atomic(session):
         await settings_repo.ensure_defaults(session, DEFAULT_DB_VALUES)
+
+
+async def update_settings(session: AsyncSession, values: dict[str, str]) -> None:
+    """Upsert one or more dynamic settings atomically (admin bot writes)."""
+    if not values:
+        return
+    async with atomic(session):
+        for key, value in values.items():
+            await settings_repo.upsert(session, key, value)
+
+
+async def update_setting(session: AsyncSession, key: str, value: str) -> None:
+    """Upsert a single dynamic setting atomically."""
+    await update_settings(session, {key: value})
+
+
+async def load_number_source(session: AsyncSession) -> str:
+    """Read the current ``lamix_number_source`` setting from the database."""
+    raw = await settings_repo.get_all(session)
+    return parse_number_source(raw.get("lamix_number_source"))

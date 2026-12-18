@@ -31,6 +31,7 @@ class FakeClient:
         self.numbers = numbers or []
         self.error = error
         self.calls = 0
+        self.sources: list[str] = []
 
     async def get_ranges(self):
         self.calls += 1
@@ -38,10 +39,19 @@ class FakeClient:
             raise self.error
         return self.ranges
 
-    async def get_all_numbers(self, limit: int = 500):
+    async def get_all_numbers(self, limit: int = 500, *, source: str = "cdrs"):
+        self.sources.append(source)
         if self.error is not None:
             raise self.error
         return self.numbers
+
+
+class FakeScalars:
+    def __init__(self, rows) -> None:
+        self._rows = list(rows)
+
+    def all(self):
+        return list(self._rows)
 
 
 class FakeSession:
@@ -55,6 +65,11 @@ class FakeSession:
     async def __aexit__(self, *exc_info):
         self.closed = True
         return False
+
+    async def scalars(self, stmt):
+        # Used by _resolve_source() -> settings_repo.get_all(); an empty
+        # setting table resolves to the default "cdrs" source.
+        return FakeScalars([])
 
     def in_transaction(self) -> bool:
         return False
@@ -142,9 +157,12 @@ async def test_sync_once_persists_records_in_one_transaction(monkeypatch) -> Non
     assert await service.sync_once() is True
     assert len(captured) == 1
     assert captured[0][0]["msisdn"] == "447700900001"
-    assert len(factory.sessions) == 1
-    assert factory.sessions[0].transactions == 1
-    assert factory.sessions[0].closed is True
+    # One session resolves the dynamic source setting, the next persists.
+    assert len(factory.sessions) == 2
+    assert all(session.closed is True for session in factory.sessions)
+    persist_session = factory.sessions[-1]
+    assert persist_session.transactions == 1
+    assert client.sources == ["cdrs"]
 
 
 @pytest.mark.asyncio
@@ -159,7 +177,7 @@ async def test_sync_once_skips_writes_when_api_returns_no_numbers(monkeypatch) -
     service = NumberSyncService(client=client, session_factory=factory)
 
     assert await service.sync_once() is True
-    assert factory.sessions == []
+    assert all(session.transactions == 0 for session in factory.sessions)
 
 
 @pytest.mark.asyncio
@@ -186,7 +204,7 @@ async def test_extended_api_disabled_logs_once_and_cools_down(
         assert await service.sync_once() is False  # paused, no client call
 
     assert client.calls == 1
-    assert factory.sessions == []
+    assert all(session.transactions == 0 for session in factory.sessions)
     warnings = [r for r in caplog.records if "Extended API is disabled" in r.getMessage()]
     assert len(warnings) == 1
     assert code in warnings[0].getMessage()
@@ -212,7 +230,7 @@ async def test_sync_once_never_raises_for_api_errors(error, monkeypatch) -> None
     service = NumberSyncService(client=client, session_factory=factory)
 
     assert await service.sync_once() is False
-    assert factory.sessions == []
+    assert all(session.transactions == 0 for session in factory.sessions)
 
 
 @pytest.mark.asyncio

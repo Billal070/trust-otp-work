@@ -40,11 +40,13 @@ def test_default_db_values_seed_all_required_keys() -> None:
         "maintenance_mode",
         "credit_on_pending",
         "enabled_services",
+        "lamix_number_source",
     }
     assert DEFAULT_DB_VALUES["otp_reward_bdt"] == "2.00"
     assert DEFAULT_DB_VALUES["min_withdraw_bdt"] == "50.00"
     assert DEFAULT_DB_VALUES["maintenance_mode"] == "false"
     assert DEFAULT_DB_VALUES["credit_on_pending"] == "true"
+    assert DEFAULT_DB_VALUES["lamix_number_source"] == "cdrs"
 
 
 def test_parse_settings_custom_values(app_settings: Settings) -> None:

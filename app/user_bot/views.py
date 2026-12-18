@@ -396,16 +396,22 @@ def build_support_reply_to_user(ticket_id: int, reply_text: str) -> str:
 
 def build_withdraw_admin_card(request: WithdrawRequest, user: User | None) -> str:
     if user is not None:
-        handle = f" (@{user.username})" if user.username else ""
-        who = f"{esc(user.full_name or 'Unnamed user')}{esc(handle)} · <code>{request.user_id}</code>"
+        full_name = esc(user.full_name or "Unnamed user")
+        handle = f" (@{esc(user.username)})" if user.username else ""
+        username = f"@{esc(user.username)}" if user.username else "—"
+        who = f"{full_name}{handle}"
     else:
-        who = f"<code>{request.user_id}</code>"
+        username = "—"
+        who = "Unnamed user"
     return (
         f"💸 <b>New Withdraw Request #{request.id}</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🆔 <b>Request ID:</b> #{request.id}\n"
         f"👤 <b>User:</b> {who}\n"
+        f"🪪 <b>User ID:</b> <code>{request.user_id}</code>\n"
+        f"🔗 <b>Username:</b> {username}\n"
         f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}\n"
-        f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>\n"
+        f"📝 <b>Account Info:</b> <code>{esc(request.account_info)}</code>\n"
         f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>\n"
         f"🕒 <b>Requested:</b> {esc(format_utc(request.created_at))}\n\n"
         "<i>The amount has already been deducted from the user's balance. "

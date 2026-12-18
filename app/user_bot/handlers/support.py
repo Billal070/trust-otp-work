@@ -10,6 +10,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_bot.keyboards.inline import (
+    admin_ticket_keyboard as admin_panel_ticket_keyboard,
+)
 from app.db.models import SupportTicket, TicketStatus, User as DBUser
 from app.db.repositories import support_repo
 from app.services.settings_service import BotSettings
@@ -140,6 +143,7 @@ async def support_message_input(
     user: DBUser,
     settings: BotSettings,
     bot: Bot,
+    admin_bot: Bot | None = None,
 ) -> None:
     if not message.text or not message.text.strip():
         await message.answer(
@@ -166,12 +170,21 @@ async def support_message_input(
     )
 
     card = build_support_admin_card(ticket, user)
-    delivered = await send_admin_message(
-        bot,
-        settings.admin_ids,
-        card,
-        admin_ticket_keyboard(ticket.id, ticket.user_id),
-    )
+    if admin_bot is not None:
+        # Prefer the dedicated admin bot and its Reply callback prefix.
+        delivered = await send_admin_message(
+            admin_bot,
+            settings.admin_ids,
+            card,
+            admin_panel_ticket_keyboard(ticket.id, ticket.user_id),
+        )
+    else:
+        delivered = await send_admin_message(
+            bot,
+            settings.admin_ids,
+            card,
+            admin_ticket_keyboard(ticket.id, ticket.user_id),
+        )
     if delivered:
         await support_repo.set_admin_message_id(session, ticket.id, delivered[0][1])
     else:

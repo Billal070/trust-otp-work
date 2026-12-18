@@ -1,0 +1,151 @@
+"""Admin menu: commands, persistent reply buttons and shared navigation.
+
+Included before every FSM router so pressing a persistent menu button always
+exits any active FSM flow instead of being treated as text input.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from aiogram import F, Router
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.admin_bot.constants import (
+    BTN_BROADCAST,
+    BTN_DASHBOARD,
+    BTN_NUMBERS,
+    BTN_SETTINGS,
+    BTN_SUPPORT_TICKETS,
+    BTN_USERS,
+    BTN_WITHDRAWS,
+    CB_ADMIN_HOME,
+    CB_CANCEL,
+)
+from app.admin_bot.handlers.broadcast import begin_broadcast_message
+from app.admin_bot.handlers.dashboard import show_dashboard_message
+from app.admin_bot.handlers.numbers_sync import show_numbers_message
+from app.admin_bot.handlers.settings import show_settings_message
+from app.admin_bot.handlers.support import show_support_tickets_message
+from app.admin_bot.handlers.users import begin_user_search_message
+from app.admin_bot.handlers.withdraws import show_withdraws_message
+from app.admin_bot.keyboards.inline import home_keyboard
+from app.admin_bot.keyboards.reply import admin_main_menu_keyboard
+from app.admin_bot.views import ADMIN_HOME_TEXT, ADMIN_START_TEXT
+from app.config import Settings
+from app.services.settings_service import BotSettings
+from app.user_bot.utils import answer_callback, safe_edit
+
+router = Router(name="admin_menu")
+
+
+@router.message(CommandStart())
+async def cmd_start(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer(
+        ADMIN_START_TEXT,
+        reply_markup=admin_main_menu_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer(
+        "✅ <b>Action cancelled.</b>\n\nUse the admin menu below to continue.",
+        reply_markup=admin_main_menu_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == BTN_DASHBOARD)
+async def menu_dashboard(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    number_sync: Any = None,
+) -> None:
+    await state.clear()
+    await show_dashboard_message(message, session=session, number_sync=number_sync)
+
+
+@router.message(F.text == BTN_NUMBERS)
+async def menu_numbers(
+    message: Message,
+    state: FSMContext,
+    settings: BotSettings,
+    number_sync: Any = None,
+) -> None:
+    await state.clear()
+    await show_numbers_message(message, settings=settings, number_sync=number_sync)
+
+
+@router.message(F.text == BTN_WITHDRAWS)
+async def menu_withdraws(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    await show_withdraws_message(message, session=session)
+
+
+@router.message(F.text == BTN_USERS)
+async def menu_users(
+    message: Message,
+    state: FSMContext,
+) -> None:
+    await begin_user_search_message(message, state)
+
+
+@router.message(F.text == BTN_SETTINGS)
+async def menu_settings(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    await state.clear()
+    await show_settings_message(
+        message, session=session, app_settings=app_settings
+    )
+
+
+@router.message(F.text == BTN_BROADCAST)
+async def menu_broadcast(
+    message: Message,
+    state: FSMContext,
+) -> None:
+    await begin_broadcast_message(message, state)
+
+
+@router.message(F.text == BTN_SUPPORT_TICKETS)
+async def menu_support_tickets(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    await show_support_tickets_message(message, session=session)
+
+
+@router.callback_query(F.data == CB_ADMIN_HOME)
+async def cb_admin_home(call: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await safe_edit(call, ADMIN_HOME_TEXT, home_keyboard())
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_CANCEL)
+async def cb_cancel(call: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await safe_edit(
+        call,
+        "❌ <b>Action cancelled.</b>\n\nUse the admin menu below to continue.",
+        home_keyboard(),
+    )
+    await answer_callback(call, "Cancelled.")

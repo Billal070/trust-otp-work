@@ -1,0 +1,81 @@
+"""Admin bot reply-button labels and callback-data constants."""
+
+from __future__ import annotations
+
+# Persistent reply keyboard buttons (exact layout required).
+BTN_DASHBOARD = "📊 Dashboard"
+BTN_NUMBERS = "📱 Numbers & Sync"
+BTN_WITHDRAWS = "💸 Withdraws"
+BTN_USERS = "👥 Users"
+BTN_SETTINGS = "⚙️ Settings"
+BTN_BROADCAST = "📢 Broadcast"
+BTN_SUPPORT_TICKETS = "💬 Support Tickets"
+
+ADMIN_MENU_ROWS: tuple[tuple[str, ...], ...] = (
+    (BTN_DASHBOARD, BTN_NUMBERS),
+    (BTN_WITHDRAWS, BTN_USERS),
+    (BTN_SETTINGS, BTN_BROADCAST),
+    (BTN_SUPPORT_TICKETS,),
+)
+
+# Shared labels
+BTN_BACK = "🔙 Back"
+BTN_CANCEL = "❌ Cancel"
+BTN_REPLY = "💬 Reply"
+BTN_REFRESH = "🔄 Refresh"
+
+# Navigation / shared callbacks
+CB_ADMIN_HOME = "adm:home"
+CB_CANCEL = "adm:cancel"
+
+# Dashboard
+CB_DASHBOARD = "adm:dashboard"
+CB_DASH_REFRESH = "adm:dash:refresh"
+
+# Numbers & sync
+CB_NUMBERS = "adm:numbers"
+CB_SYNC_NOW = "adm:sync:now"
+CB_SOURCE_TOGGLE = "adm:source:toggle"
+CB_UPLOAD = "adm:upload"
+CB_UPLOAD_SERVICE_PREFIX = "adm:up:svc:"  # + index | "all"
+CB_UPLOAD_ALL = "adm:up:svc:all"
+CB_RANGES = "adm:ranges"
+CB_RANGE_DELETE_PREFIX = "adm:rng:del:"  # + range_key
+CB_RANGE_CONFIRM_PREFIX = "adm:rng:ok:"  # + range_key
+
+# Withdraws (exact callback prefixes required)
+CB_WITHDRAW_LIST = "adm:withdraws"
+CB_WD_APPROVE_PREFIX = "wd_approve:"  # wd_approve:{request_id}
+CB_WD_REJECT_PREFIX = "wd_reject:"  # wd_reject:{request_id}
+
+# Support tickets
+CB_SUPPORT_LIST = "adm:support"
+CB_SUPPORT_REPLY_PREFIX = "adm_support_reply:"  # adm_support_reply:{ticket_id}:{user_id}
+CB_SUPPORT_REPLY_CANCEL = "adm_support_cancel"
+
+# Users
+CB_USERS_SEARCH = "adm:usr:search"
+CB_USER_VIEW_PREFIX = "adm:usr:view:"  # + telegram_id
+CB_USER_ADD_PREFIX = "adm:usr:add:"  # + telegram_id
+CB_USER_CUT_PREFIX = "adm:usr:cut:"  # + telegram_id
+CB_USER_BAN_PREFIX = "adm:usr:ban:"  # + telegram_id (toggles)
+CB_USER_RELEASE_PREFIX = "adm:usr:release:"  # + telegram_id
+
+# Settings
+CB_SETTINGS = "adm:settings"
+CB_SET_REWARD = "adm:set:reward"
+CB_SET_MIN_WITHDRAW = "adm:set:minwd"
+CB_SET_SERVICES = "adm:set:svc"
+CB_SET_SERVICE_ADD = "adm:set:svc:add"
+CB_SET_SERVICE_DELETE_PREFIX = "adm:set:svc:del:"  # + index
+CB_SET_WELCOME = "adm:set:welcome"
+CB_SET_GROUP = "adm:set:group"
+CB_TOGGLE_CREDIT = "adm:set:toggle:credit"
+CB_TOGGLE_MAINTENANCE = "adm:set:toggle:maint"
+
+# Broadcast
+CB_BROADCAST_START = "adm:bc:start"
+CB_BROADCAST_SEND = "adm:bc:send"
+CB_BROADCAST_CANCEL = "adm:bc:cancel"
+
+MAX_BUTTON_TEXT = 48

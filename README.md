@@ -1,12 +1,14 @@
-# Trust OTP — Virtual Number & OTP Earning Bot (Phase 1)
+# Trust OTP — Virtual Number & OTP Earning Bot (Phase 1 + Phase 2 Admin Panel)
 
 A production-ready Telegram bot that gives users virtual numbers from the
 **Lamix SMS API**, forwards incoming OTPs to a Telegram group and to the user
 holding the number, credits a BDT reward for every earning OTP, and lets users
 withdraw via bKash, Nagad or Binance.
 
-Phase 1 delivers the **core architecture + user bot**. The database schema and
-service layer are shared and ready for a Phase 2 admin bot.
+Phase 1 delivers the **core architecture + user bot**. Phase 2 adds the
+**Admin Panel Bot** (`app/admin_bot/`) and a **unified single-process runner**
+(`app/main.py`) that starts both bots, the OTP poller, the number sync worker
+and the health server inside one Railway service.
 
 ---
 
@@ -39,6 +41,42 @@ service layer are shared and ready for a Phase 2 admin bot.
   error taxonomy.
 - **Production plumbing**: auto-run Alembic migrations on startup, default
   settings seeding, `/health` HTTP server for Railway, graceful shutdown.
+- **Admin Panel Bot (Phase 2)** — runs in the same process when
+  `ADMIN_BOT_TOKEN` is configured; otherwise the user bot keeps running
+  normally with a clear startup warning.
+  - Strict `AdminOnlyMiddleware`: only numeric IDs in `ADMIN_IDS` can use any
+    command, button or callback. Unauthorized updates are rejected before a
+    DB session is opened.
+  - Persistent menu: `📊 Dashboard` | `📱 Numbers & Sync`, `💸 Withdraws` |
+    `👥 Users`, `⚙️ Settings` | `📢 Broadcast`, `💬 Support Tickets`.
+  - **Dashboard**: live PostgreSQL summary (users, banned users, number
+    stock by status, today's / all-time OTPs, total BDT credited, pending
+    withdraws count + total, last Lamix sync status) with `🔄 Refresh`.
+  - **Numbers & Sync**: last sync time/result/error, active number source
+    (`cdrs` / `generated`), forced `🔄 Sync Now` (bypasses interval and
+    cooldown), source toggle, `📤 Upload Numbers` FSM (service → range name →
+    paste or `.txt` file; bulk upsert `available`, skip duplicates, preserve
+    locked numbers), `📋 Ranges & Stock` with confirmed range deletion that
+    preserves locked numbers.
+  - **Withdraws**: instant admin-bot cards with `✅ Approve` /
+    `❌ Reject & Refund`; atomic processing only while `pending`; reject
+    refunds `amount_bdt`; user notified via the user bot.
+  - **Support Tickets**: instant forward of user tickets with `💬 Reply`;
+    admin reply FSM delivered to the user via the user bot; ticket marked
+    `replied` only after delivery.
+  - **Users**: search by Telegram ID or `@username`; card with balance,
+    OTP totals, ban status and locked number; atomic add/cut balance
+    (clamped at 0), ban/unban toggle, force release number.
+  - **Settings**: edit reward, minimum withdraw, services, welcome message,
+    OTP group ID, `credit_on_pending`, maintenance mode; all take effect
+    immediately.
+  - **Broadcast**: text or photo preview → send to all non-banned users via
+    the user bot at ~20 messages/sec, handling blocked/failed chats and
+    reporting a `Sent` / `Blocked` / `Failed` summary.
+  - **Cross-bot bridge**: new withdrawals and support tickets from the user
+    bot are delivered to admins via the admin bot (with the action buttons),
+    falling back to the user bot when no admin bot is configured; admin
+    actions notify users through the user bot.
 
 ---
 
@@ -62,19 +100,32 @@ service layer are shared and ready for a Phase 2 admin bot.
 │   │   ├── otp_formatting.py      # OTP extraction + Telegram HTML cards
 │   │   ├── otp_poller.py          # background polling / forwarding / crediting
 │   │   └── settings_service.py    # typed bot_settings access
-│   └── user_bot/
-│       ├── main.py                # entrypoint (migrations, bot, workers, health)
-│       ├── handlers/              # menu, numbers, traffic, balance,
-│       │                          # leaderboard, support, fallback
-│       ├── keyboards/             # persistent reply + inline keyboards
-│       ├── middlewares/access.py  # user upsert, ban/maintenance guard
-│       ├── views.py               # all screen/card HTML builders
-│       ├── notifications.py       # admin fan-out helper
-│       ├── health.py              # tiny /health server on $PORT
-│       └── ...
+│   ├── main.py                    # unified runner: migrations, health, workers,
+│   │                              # user bot + optional admin bot polling
+│   ├── user_bot/
+│   │   ├── main.py                # Phase 1 user-bot-only entrypoint (kept)
+│   │   ├── handlers/              # menu, numbers, traffic, balance,
+│   │   │                          # leaderboard, support, fallback
+│   │   ├── keyboards/             # persistent reply + inline keyboards
+│   │   ├── middlewares/access.py  # user upsert, ban/maintenance guard
+│   │   ├── views.py               # all screen/card HTML builders
+│   │   ├── notifications.py       # admin fan-out helper (admin-bot aware)
+│   │   ├── health.py              # tiny /health server on $PORT
+│   │   └── ...
+│   └── admin_bot/
+│       ├── main.py                # admin dispatcher + commands + polling kwargs
+│       ├── constants.py           # menu labels / callback prefixes
+│       ├── states.py              # FSM states for all admin forms
+│       ├── middlewares.py         # AdminOnlyMiddleware (ADMIN_IDS guard)
+│       ├── actions.py             # withdraw processing + safe user notify
+│       ├── broadcast.py           # paced broadcast with error handling
+│       ├── views.py               # HTML builders for admin screens/cards
+│       ├── keyboards/             # reply + inline keyboards
+│       └── handlers/              # menu, dashboard, numbers_sync, withdraws,
+│                                  # support, users, settings, broadcast, fallback
 ├── alembic/                       # env.py + versions/0001_initial_schema.py
 ├── tests/                         # offline unit tests (no external services)
-├── Procfile                       # web: python -m app.user_bot.main
+├── Procfile                       # web: python -m app.main
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── .env.example
@@ -83,8 +134,11 @@ service layer are shared and ready for a Phase 2 admin bot.
 
 Stack: Python 3.11+, aiogram 3 (async), PostgreSQL, SQLAlchemy 2 async +
 asyncpg, Alembic, httpx, Pydantic Settings. Deployed as a single Railway web
-process; the OTP poller and number sync run as background `asyncio` tasks in
-the same process.
+process (`python -m app.main`): the health server, OTP poller, number sync,
+user bot polling and (when configured) admin bot polling all run in that one
+process. Shared notification/service helpers cross the bot bridge so withdraw
+and support alerts go to admins through the admin bot and admin actions reach
+users through the user bot.
 
 ---
 
@@ -95,8 +149,8 @@ Copy `.env.example` to `.env` for local development.
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `USER_BOT_TOKEN` | yes | — | Token from @BotFather for the user bot. |
-| `ADMIN_BOT_TOKEN` | no | — | Reserved for Phase 2 admin bot. |
-| `ADMIN_IDS` | recommended | — | Comma/space separated numeric Telegram IDs that receive withdraw + support alerts. |
+| `ADMIN_BOT_TOKEN` | no | — | Token from @BotFather for the admin panel bot. When empty/unset, admin polling is disabled with a warning and the user bot runs normally. |
+| `ADMIN_IDS` | recommended | — | Comma/space separated numeric Telegram IDs allowed to use the admin bot and to receive withdraw + support alerts. |
 | `OTP_GROUP_ID` | recommended | — | Group/channel ID (negative, e.g. `-100...`) for OTP cards. Add the bot to the group (admin recommended). |
 | `DATABASE_URL` | yes | — | PostgreSQL URL. `postgres://` and `postgresql://` are converted to `postgresql+asyncpg://` automatically. |
 | `LAMIX_API_BASE_URL` | no | `https://panel.lamix.org` | Lamix panel base URL. |
@@ -119,16 +173,21 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env   # fill in real values
-python -m app.user_bot.main
+python -m app.main
 ```
 
-On startup the process:
+On startup the unified process (`app/main.py`):
 
 1. Runs `alembic upgrade head` (with connection retries) and seeds the default
    `bot_settings` rows (never overwriting existing values).
-2. Starts the number sync and OTP poller background tasks.
-3. Starts the `/health` server if `PORT` is set.
-4. Long-polls Telegram until stopped.
+2. Creates the user bot and, if `ADMIN_BOT_TOKEN` is configured, the admin
+   bot (a warning is logged and the user bot continues if it is missing/invalid).
+3. Starts the number sync and OTP poller background tasks and the `/health`
+   server if `PORT` is set.
+4. Long-polls the user bot and (when configured) the admin bot concurrently,
+   injecting the shared services so the bots can notify each other, until
+   stopped. Shutdown cancels workers, closes bot sessions and disposes the DB
+   engine cleanly.
 
 Useful commands:
 
@@ -150,7 +209,7 @@ alembic upgrade head --sql
    committed; only `.env.example` is tracked).
 2. In **Railway → New Project → Deploy from GitHub repo**, pick the repository.
    Railway detects Python via `requirements.txt` and uses the `Procfile`:
-   `web: python -m app.user_bot.main`.
+   `web: python -m app.main`.
 3. Add a **PostgreSQL** database to the project (Railway → Add Service →
    Database). In the **bot service's** Variables (Raw Editor) add:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (replace `Postgres` with
@@ -162,8 +221,9 @@ alembic upgrade head --sql
      variables, startup fails with
      `ValidationError: database_url Field required`.
 4. Add the remaining variables from the table above: `USER_BOT_TOKEN`,
-   `LAMIX_API_TOKEN`, `OTP_GROUP_ID`, `ADMIN_IDS` (and optionally
-   `LAMIX_API_BASE_URL`, `LOG_LEVEL`, poll tuning).
+   `LAMIX_API_TOKEN`, `OTP_GROUP_ID`, `ADMIN_IDS`, optionally
+   `ADMIN_BOT_TOKEN` (for the admin panel bot; the user bot still runs
+   without it), and optionally `LAMIX_API_BASE_URL`, `LOG_LEVEL`, poll tuning.
 5. **Networking → Generate Domain** (or set health check path `/health`).
    Railway injects `PORT`; the bot answers `GET /` and `GET /health` with
    `200 {"status":"ok"}`, so the web service passes Railway's health check
@@ -174,10 +234,12 @@ alembic upgrade head --sql
 7. **Telegram setup**:
    - Add the user bot to your `OTP_GROUP_ID` group (as an admin or with
      permission to send messages) so OTP cards can be posted.
-   - Press `/start` in the bot to create your user row.
-   - Have each admin start the bot once; Telegram only lets bots message users
-     who have started them, so withdraw/support alerts reach admins after they
-     press `/start`.
+   - Press `/start` in the user bot to create your user row.
+   - If `ADMIN_BOT_TOKEN` is set, press `/start` in the **admin bot** from each
+     admin account (IDs listed in `ADMIN_IDS`); Telegram only lets bots message
+     users who have started them, so withdraw/support alerts with action
+     buttons reach admins through the admin bot. Without an admin bot token,
+     alerts fall back to the user bot's plain cards.
 
 No separate release command is needed: migrations run programmatically before
 the bot starts, and are safe to re-run (Alembic revision tracking).
@@ -209,10 +271,47 @@ the bot starts, and are safe to re-run (Alembic revision tracking).
 - **Leaderboard**: top 10 by `total_otps` / `total_earned_bdt` with
   🥇🥈🥉 medals, own rank and stats; `🔄 Refresh` and `🔙 Back`.
 - **Support**: describe the issue → ticket created → all admins receive the
-  ticket with `💬 Reply` (`support_reply:{ticket_id}:{user_id}`). An admin
-  clicks Reply, sends the reply text, and it is delivered to the user. The
-  ticket is marked `replied` only if Telegram accepted the delivery; if the
-  user blocked the bot, the admin is told and the ticket stays open.
+  ticket with `💬 Reply` (`adm_support_reply:{ticket_id}:{user_id}` when the
+  admin bot is configured, otherwise `support_reply:{ticket_id}:{user_id}`
+  through the user bot). An admin clicks Reply, sends the reply text, and it
+  is delivered to the user. The ticket is marked `replied` only if Telegram
+  accepted the delivery; if the user blocked the bot, the admin is told and
+  the ticket stays open.
+
+### Admin Panel Bot (Phase 2)
+
+Only Telegram IDs in `ADMIN_IDS` can use the admin bot; every command, reply
+keyboard button and callback is guarded by `AdminOnlyMiddleware`.
+
+- `/start` — admin main menu; `/cancel` — clears any FSM and returns to menu.
+- **📊 Dashboard** — live totals and pending withdraw summary, `🔄 Refresh`.
+- **📱 Numbers & Sync** — last sync time/result/error and active
+  `lamix_number_source`; `🔄 Sync Now` forces `number_sync.sync_once(force=True)`
+  and reports the exact result/error; `🔀 Source: cdrs / generated` toggles
+  and offers an immediate re-sync; `📤 Upload Numbers` picks a service (or
+  `🌐 All Services (Generic)`), asks for a range name, then accepts pasted
+  numbers or a `.txt` document (bulk upsert `available`, duplicates skipped,
+  locked numbers preserved); `📋 Ranges & Stock` lists ranges with
+  available/locked/inactive counts and offers confirmed `🗑️ Delete Range`
+  (removes unlocked numbers only).
+- **💸 Withdraws** — all pending requests as cards with `✅ Approve`
+  (`wd_approve:{id}`) and `❌ Reject & Refund` (`wd_reject:{id}`). Processing
+  is atomic and only succeeds while the request is still `pending`; reject
+  refunds `amount_bdt`; the admin card is updated and the user notified via
+  the user bot.
+- **💬 Support Tickets** — open/unreplied tickets with `💬 Reply`; admin reply
+  FSM delivers the answer to the user via the user bot and marks the ticket
+  `replied`.
+- **👥 Users** — search by Telegram ID or `@username`; card with name, ID,
+  username, balance, total OTPs, total earned, ban status and currently
+  locked number; `➕ Add Balance` / `➖ Cut Balance` (atomic, cut clamped at 0,
+  user notified), `🚫 Ban` / `✅ Unban`, `🔓 Release Number`.
+- **⚙️ Settings** — edit `OTP Reward (BDT)`, `Min Withdraw (BDT)`, manage
+  `enabled_services`, `Welcome Message`, `OTP Group ID`, toggle
+  `Credit on Pending` and `Maintenance Mode`; changes apply immediately.
+- **📢 Broadcast** — send text or photo with formatting → preview → send via
+  the user bot to all non-banned users at ~20 messages/sec, with a
+  `Sent` / `Blocked` / `Failed` summary.
 
 ---
 
@@ -230,6 +329,7 @@ change them via SQL or a future admin bot):
 | `maintenance_mode` | `false` | `true` blocks non-admin users; admins bypass. |
 | `credit_on_pending` | `true` | See OTP credit semantics below. |
 | `enabled_services` | `["Facebook", "WhatsApp", "Telegram"]` | JSON list; order defines `svc:{index}` callback mapping. |
+| `lamix_number_source` | `cdrs` | Number sync source: `cdrs` (default) or `generated` (`/numbers?source=`); toggled from the admin Numbers & Sync screen. |
 
 Money values are stored as text, parsed to `Decimal`, quantized to 4 places
 and validated; invalid values log a warning and fall back to defaults.
@@ -372,45 +472,54 @@ Coverage areas:
   sequences (`get_available_ranges` → `request_number`, `cb_select_range`,
   `cb_change_number`, withdraw read → `create_withdraw_request`) and
   `atomic()` commit/rollback semantics.
+- `tests/test_admin_bot.py` — admin middleware auth (message + callback,
+  session injection/cleanup), exact menu layout and callback safety,
+  dashboard live stats, forced sync / source toggle, number upload via text
+  and `.txt` (duplicates/locked preservation), range stock + delete, withdraw
+  approve/reject/refund/double-processing, support list/reply via user bot,
+  user search/balance/ban/release, all settings updates, broadcast preview/
+  pacing/errors, and cross-bot routing vs. fallback.
+- `tests/test_unified_runner.py` — `app.main` startup with/without
+  `ADMIN_BOT_TOKEN`, invalid admin token handling, shared workers, both
+  dispatchers polled with injected bot/service kwargs, cleanup, `Procfile`
+  and `.env.example` checks.
 
 ---
 
-## Phase 2 (Admin Bot) extension notes
+## Phase 2 architecture notes
 
-- **Architecture decision:** in Phase 2 the Admin Panel Bot will live in this
-  **same repository** and run inside the **same Railway service/process**
-  alongside the User Bot (two aiogram bots / dispatchers started as tasks in
-  one process, sharing the database and service layer) to keep hosting costs
-  minimal. Phase 1 code is intentionally unchanged for now; the structure is
-  ready for this.
-- Reuse `app/db/*`, `app/services/*`, `app/config.py` unchanged.
-  `ADMIN_BOT_TOKEN` is already read by `Settings` and reserved for the admin
-  bot. Phase 2 should add `app/admin_bot/` (handlers, keyboards, views,
-  middlewares) and start it from the existing entrypoint using the shared
-  services, without adding a new Railway service.
-- Pending withdraw requests and open tickets are persisted with statuses and
-  admin message ids (`withdraw_requests.status`, `support_tickets.status`,
-  `admin_message_id`); the shared `users` / `withdraw_requests` schema and
-  `FOR UPDATE` transaction patterns are ready for an admin bot to
-  approve/reject and refund or finalize balances atomically.
-- All settings in `bot_settings` (reward, minimum withdraw, maintenance mode,
-  enabled services, group id, welcome message, `credit_on_pending`) can be
-  edited by the admin bot and take effect immediately for the user bot and
-  poller without a restart.
-- Keeping both bots in one process also keeps the in-memory Lamix rate
-  limiter and `MemoryStorage` FSM simple (no extra Redis or worker service is
-  required for the initial admin bot).
+- The Admin Panel Bot lives in `app/admin_bot/` in this repository and runs
+  inside the same Railway service/process as the User Bot (`app/main.py`),
+  sharing the PostgreSQL database, service layer, Lamix rate limiter, and
+  background workers. No extra Railway service, Redis, or worker process is
+  required.
+- Cross-bot bridge: `user_bot` handlers receive an optional `admin_bot`
+  keyword from polling and pass it to shared notification helpers; withdraw
+  and support alerts are sent through `admin_bot` with admin-panel callback
+  buttons when available, otherwise they fall back to the user bot's Phase 1
+  plain cards. Admin handlers receive `user_bot` and use it for all user
+  notifications, so users receive replies, balance changes and withdraw
+  updates from the bot they already started.
+- Data changes performed by admin actions go through shared repository
+  helpers (e.g. `withdraw_repo.process_withdraw_request`,
+  `number_repo.upload_numbers`, `stats_repo.get_dashboard_stats`) using
+  `atomic(session)` transactions. Forced syncs reuse the same
+  `NumberSyncService` instance as the background worker, and the source is
+  read from `bot_settings` on every sync.
 
 ---
 
 ## Operational notes
 
 - FSM state is stored in aiogram `MemoryStorage`; a restart/redeploy clears
-  in-progress withdraw/support/admin-reply dialogs (no money is lost — only
-  unfinished form input). Use Redis storage in Phase 2 if multi-instance
-  deployments are needed.
+  in-progress withdraw/support/admin dialogs (no money is lost — only
+  unfinished form input). Use Redis storage if multi-instance deployments are
+  needed.
 - Lamix rate limiting is in-process. Run a single bot worker process (the
   provided `Procfile` does this) so the poller, number sync, and 1/s / 40/min
   budgets are enforced globally.
-- `app/user_bot/main.py` logs warnings when `ADMIN_IDS` or `OTP_GROUP_ID` are
-  missing so misconfiguration is visible in Railway logs.
+- `app/main.py` logs warnings when `ADMIN_IDS` or `OTP_GROUP_ID` are missing
+  and when `ADMIN_BOT_TOKEN` is not configured (admin bot disabled, user bot
+  continues normally), so misconfiguration is visible in Railway logs.
+- `app/user_bot/main.py` remains available as a Phase 1 user-bot-only
+  entrypoint for debugging; production uses `python -m app.main`.

@@ -3,6 +3,11 @@
 When the Extended API is not enabled on the panel/account the service logs a
 single clean warning, pauses itself for a cooldown and lets the bot continue
 using the existing ``numbers`` rows (local fallback) without interruption.
+
+The Lamix number source (``cdrs`` or ``generated``) is read dynamically from
+``bot_settings.lamix_number_source`` on every sync. The last attempt result
+and error are tracked in memory so the Phase 2 admin panel can display the
+live sync state and trigger an immediate forced sync.
 """
 
 from __future__ import annotations
@@ -11,11 +16,14 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.repositories import number_repo
+from app.db.models import utcnow
+from app.db.repositories import number_repo, settings_repo
 from app.db.transaction import atomic
 from app.services.lamix_client import (
     LamixAuthError,
@@ -24,8 +32,37 @@ from app.services.lamix_client import (
     LamixExtendedAPIDisabledError,
     LamixRateLimitError,
 )
+from app.services.settings_service import (
+    DEFAULT_NUMBER_SOURCE,
+    parse_number_source,
+)
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class SyncStatus:
+    """In-memory snapshot of the number sync worker state."""
+
+    last_attempt_at: datetime | None = None
+    last_success_at: datetime | None = None
+    last_result: str | None = None
+    last_error: str | None = None
+    last_source: str | None = None
+    synced_count: int | None = None
+    paused_seconds_remaining: int = 0
+    in_progress: bool = False
+
+    @property
+    def last_attempt_ok(self) -> bool | None:
+        """``True``/``False`` for the last finished attempt, else ``None``."""
+        if self.last_attempt_at is None:
+            return None
+        return self.last_error is None
+
+    @property
+    def paused(self) -> bool:
+        return self.paused_seconds_remaining > 0
 
 
 class NumberSyncService:
@@ -44,6 +81,44 @@ class NumberSyncService:
         self._disabled_cooldown = max(60, int(extended_disabled_cooldown_seconds))
         self._clock = clock
         self._extended_disabled_until = 0.0
+        self._lock = asyncio.Lock()
+        self._last_attempt_at: datetime | None = None
+        self._last_success_at: datetime | None = None
+        self._last_result: str | None = None
+        self._last_error: str | None = None
+        self._last_source: str | None = None
+        self._synced_count: int | None = None
+        self._in_progress = False
+
+    # ─────────────────────────────────────────────────────────────────────
+    # Status
+    # ─────────────────────────────────────────────────────────────────────
+    @property
+    def status(self) -> SyncStatus:
+        remaining = 0
+        now = self._clock()
+        if now < self._extended_disabled_until:
+            remaining = max(1, int(self._extended_disabled_until - now))
+        return SyncStatus(
+            last_attempt_at=self._last_attempt_at,
+            last_success_at=self._last_success_at,
+            last_result=self._last_result,
+            last_error=self._last_error,
+            last_source=self._last_source,
+            synced_count=self._synced_count,
+            paused_seconds_remaining=remaining,
+            in_progress=self._in_progress,
+        )
+
+    @staticmethod
+    def _status_code(exc: LamixError, default: int) -> int:
+        code = getattr(exc, "status_code", None)
+        return int(code) if code else default
+
+    @staticmethod
+    def _error_code(exc: LamixError, default: str) -> str:
+        code = getattr(exc, "error_code", None)
+        return str(code) if code else default
 
     @staticmethod
     def _build_records(
@@ -80,68 +155,155 @@ class NumberSyncService:
             )
         return records
 
-    async def sync_once(self) -> bool:
-        """Fetch from Lamix and upsert locally. Never raises for normal errors."""
-        now = self._clock()
-        if now < self._extended_disabled_until:
-            logger.debug("Lamix number sync paused (Extended API unavailable)")
-            return False
-
-        try:
-            ranges = await self._client.get_ranges()
-            numbers = await self._client.get_all_numbers(limit=500)
-        except LamixExtendedAPIDisabledError as exc:
-            self._extended_disabled_until = self._clock() + self._disabled_cooldown
-            logger.warning(
-                "Lamix Extended API is disabled (%s). Number sync is paused for "
-                "%d minutes and the bot will use numbers stored in the local "
-                "database instead.",
-                exc.error_code,
-                self._disabled_cooldown // 60,
-            )
-            return False
-        except LamixAuthError as exc:
-            logger.error(
-                "Lamix rejected the API token during number sync (%s). "
-                "Check LAMIX_API_TOKEN; using local numbers for now.",
-                exc.error_code,
-            )
-            return False
-        except LamixRateLimitError as exc:
-            logger.warning(
-                "Lamix rate-limited number sync; retrying in %.1fs. "
-                "Using local numbers meanwhile.",
-                exc.retry_after or 5.0,
-            )
-            return False
-        except LamixError as exc:
-            logger.warning(
-                "Lamix number sync failed (%s); using local numbers.", exc
-            )
-            return False
-        except Exception:  # noqa: BLE001 - background task must survive
-            logger.exception("Unexpected error while fetching Lamix numbers")
-            return False
-
-        records = self._build_records(numbers, ranges)
-        if not records:
-            logger.info("Lamix returned no numbers to sync")
-            return True
-
+    async def _resolve_source(self) -> str:
+        """Read ``lamix_number_source`` from bot_settings before each sync."""
         try:
             async with self._session_factory() as session:
-                async with atomic(session):
-                    synced = await number_repo.upsert_synced_numbers(session, records)
-        except Exception:  # noqa: BLE001 - keep local data untouched
-            logger.exception("Failed to persist synced Lamix numbers")
-            return False
+                raw = await settings_repo.get_all(session)
+            return parse_number_source(raw.get("lamix_number_source"))
+        except Exception:  # noqa: BLE001 - fall back to the safe default
+            logger.warning(
+                "Could not read lamix_number_source from bot_settings; "
+                "using %r for this sync",
+                DEFAULT_NUMBER_SOURCE,
+                exc_info=True,
+            )
+            return DEFAULT_NUMBER_SOURCE
 
-        logger.info(
-            "Synced %d Lamix numbers across %d ranges",
-            synced,
-            len({record["range_id"] or record["range_name"] for record in records}),
-        )
-        return True
+    # ─────────────────────────────────────────────────────────────────────
+    # Sync
+    # ─────────────────────────────────────────────────────────────────────
+    async def sync_once(self, *, force: bool = False) -> bool:
+        """Fetch from Lamix and upsert locally. Never raises for normal errors.
+
+        ``force=True`` bypasses the Extended API cooldown (used by the admin
+        panel's "Sync Now" button). Synchronisation is serialized with a lock
+        so a manual trigger cannot overlap the periodic worker.
+        """
+        async with self._lock:
+            now = self._clock()
+            if not force and now < self._extended_disabled_until:
+                logger.debug("Lamix number sync paused (Extended API unavailable)")
+                return False
+
+            self._in_progress = True
+            attempt_at = utcnow()
+            self._last_attempt_at = attempt_at
+            self._last_error = None
+            self._last_result = None
+            self._synced_count = None
+            try:
+                source = await self._resolve_source()
+                self._last_source = source
+
+                try:
+                    ranges = await self._client.get_ranges()
+                    numbers = await self._client.get_all_numbers(
+                        limit=500, source=source
+                    )
+                except LamixExtendedAPIDisabledError as exc:
+                    self._extended_disabled_until = (
+                        self._clock() + self._disabled_cooldown
+                    )
+                    status_code = self._status_code(exc, 403)
+                    error_code = self._error_code(exc, "extended_api_disabled")
+                    self._last_result = f"{status_code} {error_code}"
+                    self._last_error = (
+                        f"{status_code} {error_code} — Lamix Extended API is disabled. "
+                        f"Sync paused for {self._disabled_cooldown // 60} minutes; "
+                        "using local numbers."
+                    )
+                    logger.warning(
+                        "Lamix Extended API is disabled (%s). Number sync is paused for "
+                        "%d minutes and the bot will use numbers stored in the local "
+                        "database instead.",
+                        exc.error_code,
+                        self._disabled_cooldown // 60,
+                    )
+                    return False
+                except LamixAuthError as exc:
+                    status_code = self._status_code(exc, 401)
+                    error_code = self._error_code(exc, "unauthorized")
+                    self._last_result = f"{status_code} {error_code}"
+                    self._last_error = (
+                        f"{status_code} {error_code} — Lamix rejected the API token"
+                    )
+                    logger.error(
+                        "Lamix rejected the API token during number sync (%s). "
+                        "Check LAMIX_API_TOKEN; using local numbers for now.",
+                        exc.error_code,
+                    )
+                    return False
+                except LamixRateLimitError as exc:
+                    retry_after = float(exc.retry_after or 5.0)
+                    self._last_result = f"429 rate_limited (retry in {retry_after:.1f}s)"
+                    self._last_error = (
+                        f"429 rate_limited — retry in {retry_after:.1f}s"
+                    )
+                    logger.warning(
+                        "Lamix rate-limited number sync; retrying in %.1fs. "
+                        "Using local numbers meanwhile.",
+                        retry_after,
+                    )
+                    return False
+                except LamixError as exc:
+                    self._last_result = str(exc)
+                    self._last_error = str(exc)
+                    logger.warning(
+                        "Lamix number sync failed (%s); using local numbers.", exc
+                    )
+                    return False
+                except Exception as exc:  # noqa: BLE001 - background task must survive
+                    self._last_result = f"Unexpected error: {exc}"
+                    self._last_error = f"Unexpected error: {exc}"
+                    logger.exception("Unexpected error while fetching Lamix numbers")
+                    return False
+
+                # A successful API call means the Extended API is reachable
+                # again, regardless of whether this run was forced.
+                self._extended_disabled_until = 0.0
+
+                records = self._build_records(numbers, ranges)
+                if not records:
+                    self._last_result = "Lamix returned no numbers to sync"
+                    self._last_error = None
+                    self._synced_count = 0
+                    self._last_success_at = utcnow()
+                    logger.info("Lamix returned no numbers to sync")
+                    return True
+
+                try:
+                    async with self._session_factory() as session:
+                        async with atomic(session):
+                            synced = await number_repo.upsert_synced_numbers(
+                                session, records
+                            )
+                except Exception as exc:  # noqa: BLE001 - keep local data untouched
+                    self._last_result = f"Failed to persist synced numbers: {exc}"
+                    self._last_error = f"Failed to persist synced numbers: {exc}"
+                    logger.exception("Failed to persist synced Lamix numbers")
+                    return False
+
+                range_count = len(
+                    {
+                        record["range_id"] or record["range_name"]
+                        for record in records
+                    }
+                )
+                self._synced_count = synced
+                self._last_result = (
+                    f"Synced {synced} Lamix numbers across {range_count} ranges"
+                )
+                self._last_error = None
+                self._last_success_at = utcnow()
+                logger.info(
+                    "Synced %d Lamix numbers across %d ranges",
+                    synced,
+                    range_count,
+                )
+                return True
+            finally:
+                self._in_progress = False
 
     async def run(self) -> None:
         """Background loop: sync on start, then every configured interval."""

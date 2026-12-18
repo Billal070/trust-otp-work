@@ -1,0 +1,424 @@
+"""📱 Numbers & Sync: forced sync, source toggle, uploads and ranges."""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from aiogram import Bot, F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.admin_bot.constants import (
+    CB_NUMBERS,
+    CB_RANGES,
+    CB_RANGE_CONFIRM_PREFIX,
+    CB_RANGE_DELETE_PREFIX,
+    CB_SOURCE_TOGGLE,
+    CB_SYNC_NOW,
+    CB_UPLOAD,
+    CB_UPLOAD_SERVICE_PREFIX,
+)
+from app.admin_bot.keyboards.inline import (
+    numbers_keyboard,
+    numbers_result_keyboard,
+    range_delete_confirm_keyboard,
+    ranges_keyboard,
+    upload_cancel_keyboard,
+    upload_services_keyboard,
+)
+from app.admin_bot.states import NumberUploadStates
+from app.admin_bot.views import (
+    build_numbers_text,
+    build_range_delete_confirm_text,
+    build_ranges_text,
+    build_upload_numbers_prompt,
+    build_upload_range_prompt,
+    build_upload_result_text,
+    build_upload_services_text,
+)
+from app.config import Settings
+from app.db.repositories import number_repo
+from app.services import settings_service
+from app.services.settings_service import BotSettings, load_settings
+from app.user_bot.utils import answer_callback, safe_edit
+from app.utils import esc, truncate
+
+logger = logging.getLogger(__name__)
+router = Router(name="admin_numbers")
+
+MAX_UPLOAD_FILE_BYTES = 5 * 1024 * 1024
+_NUMBER_SPLIT_RE = re.compile(r"[,\n\r]+")
+
+
+def parse_numbers_text(text: str) -> list[str]:
+    """Parse pasted/uploaded numbers: one per line or comma-separated."""
+    if not text:
+        return []
+    numbers: list[str] = []
+    for token in _NUMBER_SPLIT_RE.split(text):
+        cleaned = token.strip()
+        if cleaned:
+            numbers.append(cleaned)
+    return numbers
+
+
+def _sync_status(number_sync: Any) -> Any:
+    return getattr(number_sync, "status", None) if number_sync is not None else None
+
+
+async def show_numbers_message(
+    message: Message,
+    *,
+    settings: BotSettings,
+    number_sync: Any = None,
+) -> None:
+    await message.answer(
+        build_numbers_text(settings, _sync_status(number_sync)),
+        reply_markup=numbers_keyboard(settings),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == CB_NUMBERS)
+async def cb_numbers(
+    call: CallbackQuery,
+    state: FSMContext,
+    settings: BotSettings,
+    number_sync: Any = None,
+) -> None:
+    await state.clear()
+    await safe_edit(
+        call,
+        build_numbers_text(settings, _sync_status(number_sync)),
+        numbers_keyboard(settings),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_SYNC_NOW)
+async def cb_sync_now(
+    call: CallbackQuery,
+    state: FSMContext,
+    settings: BotSettings,
+    number_sync: Any = None,
+) -> None:
+    await state.clear()
+    if number_sync is None:
+        await answer_callback(
+            call, "⚠️ Sync service is not available right now.", show_alert=True
+        )
+        return
+
+    try:
+        await number_sync.sync_once(force=True)
+    except Exception as exc:  # noqa: BLE001 - surface the exact failure to the admin
+        logger.exception("Manual Lamix sync failed unexpectedly")
+        await safe_edit(
+            call,
+            f"❌ <b>Sync error</b>\n\n<code>{esc(truncate(str(exc), 500))}</code>",
+            numbers_keyboard(settings),
+        )
+        await answer_callback(call, f"❌ Sync error: {exc}", show_alert=True)
+        return
+
+    status = _sync_status(number_sync)
+    await safe_edit(
+        call,
+        build_numbers_text(settings, status),
+        numbers_keyboard(settings),
+    )
+    last_result = getattr(status, "last_result", None)
+    last_error = getattr(status, "last_error", None)
+    if last_error:
+        alert = last_result or last_error
+        await answer_callback(call, f"❌ Sync failed: {alert}", show_alert=True)
+    elif last_result:
+        await answer_callback(call, f"✅ {last_result}")
+    else:
+        await answer_callback(call, "✅ Sync finished.")
+
+
+@router.callback_query(F.data == CB_SOURCE_TOGGLE)
+async def cb_source_toggle(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: BotSettings,
+    app_settings: Settings,
+    number_sync: Any = None,
+) -> None:
+    await state.clear()
+    current = settings.lamix_number_source
+    new_source = "generated" if current == "cdrs" else "cdrs"
+    await settings_service.update_setting(session, "lamix_number_source", new_source)
+    updated = await load_settings(session, app_settings)
+    banner = (
+        f"🔀 <b>Number source switched to</b> <code>{esc(new_source)}</code>\n"
+        "Tap <b>🔄 Sync Now</b> below to re-sync numbers immediately using "
+        "the new source.\n\n"
+    )
+    await safe_edit(
+        call,
+        banner + build_numbers_text(updated, _sync_status(number_sync)),
+        numbers_keyboard(updated),
+    )
+    await answer_callback(
+        call, f"🔀 Source set to {new_source}. Tap 🔄 Sync Now to re-sync."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Upload numbers FSM
+# ─────────────────────────────────────────────────────────────────────────────
+@router.callback_query(F.data == CB_UPLOAD)
+async def cb_upload(
+    call: CallbackQuery,
+    state: FSMContext,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    await safe_edit(
+        call,
+        build_upload_services_text(settings),
+        upload_services_keyboard(settings.enabled_services),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_UPLOAD_SERVICE_PREFIX))
+async def cb_upload_choose_service(
+    call: CallbackQuery,
+    state: FSMContext,
+    settings: BotSettings,
+) -> None:
+    suffix = (call.data or "")[len(CB_UPLOAD_SERVICE_PREFIX) :]
+    service_name: str | None
+    if suffix == "all":
+        service_name = None
+    else:
+        if not suffix.isdigit():
+            await answer_callback(call, "⚠️ Invalid service button.", show_alert=True)
+            return
+        index = int(suffix)
+        if index < 0 or index >= len(settings.enabled_services):
+            await answer_callback(
+                call,
+                "⚠️ The service list changed. Please open 📤 Upload Numbers again.",
+                show_alert=True,
+            )
+            return
+        service_name = settings.enabled_services[index]
+
+    await state.clear()
+    await state.set_state(NumberUploadStates.waiting_range)
+    await state.update_data(upload_service=service_name)
+    await safe_edit(
+        call,
+        build_upload_range_prompt(service_name),
+        upload_cancel_keyboard(CB_UPLOAD),
+    )
+    await answer_callback(call)
+
+
+@router.message(NumberUploadStates.waiting_range, ~F.text.startswith("/"))
+async def upload_range_input(
+    message: Message,
+    state: FSMContext,
+) -> None:
+    text = (message.text or "").strip()
+    if not text:
+        await message.answer(
+            "✍️ Please send a range name as text.",
+            reply_markup=upload_cancel_keyboard(CB_UPLOAD),
+            parse_mode="HTML",
+        )
+        return
+    if len(text) > 128:
+        await message.answer(
+            "❌ Range name is too long (maximum 128 characters). Please send a shorter name.",
+            reply_markup=upload_cancel_keyboard(CB_UPLOAD),
+            parse_mode="HTML",
+        )
+        return
+
+    data = await state.get_data()
+    service_name = data.get("upload_service")
+    await state.update_data(upload_range_name=text)
+    await state.set_state(NumberUploadStates.waiting_numbers)
+    await message.answer(
+        build_upload_numbers_prompt(text, service_name),
+        reply_markup=upload_cancel_keyboard(CB_UPLOAD),
+        parse_mode="HTML",
+    )
+
+
+async def _read_upload_text(message: Message, bot: Bot) -> tuple[str | None, str | None]:
+    """Return ``(text, error_message)`` from a pasted message or .txt upload."""
+    document = message.document
+    if document is not None:
+        filename = (document.file_name or "").strip()
+        if not filename.lower().endswith(".txt"):
+            return None, "❌ Please upload a <b>.txt</b> file containing numbers."
+        if document.file_size and document.file_size > MAX_UPLOAD_FILE_BYTES:
+            return None, "❌ The file is too large (maximum 5 MB)."
+        try:
+            stream = await bot.download(document.file_id)
+            if stream is None:
+                raise RuntimeError("Telegram returned no file content")
+            raw = stream.read()
+            if isinstance(raw, bytes):
+                content = raw.decode("utf-8-sig", errors="replace")
+            else:  # pragma: no cover - defensive for unusual download streams
+                content = str(raw)
+        except Exception:  # noqa: BLE001 - report download failure to the admin
+            logger.exception("Could not download uploaded numbers file")
+            return None, "❌ Could not download the file. Please try again."
+        return content, None
+
+    if message.text is None:
+        return None, (
+            "✍️ Please paste numbers as text (one per line or comma-separated) "
+            "or upload a <b>.txt</b> file."
+        )
+    return message.text, None
+
+
+@router.message(NumberUploadStates.waiting_numbers, ~F.text.startswith("/"))
+async def upload_numbers_input(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    bot: Bot,
+) -> None:
+    data = await state.get_data()
+    range_name = data.get("upload_range_name")
+    service_name = data.get("upload_service")
+    if not range_name:
+        await state.clear()
+        await message.answer(
+            "⚠️ <b>Upload session expired.</b> Please open 📤 Upload Numbers again.",
+            reply_markup=numbers_result_keyboard(),
+            parse_mode="HTML",
+        )
+        return
+
+    content, error = await _read_upload_text(message, bot)
+    if error is not None or content is None:
+        await message.answer(
+            error or "❌ Invalid upload. Please send numbers as text or a .txt file.",
+            reply_markup=upload_cancel_keyboard(CB_UPLOAD),
+            parse_mode="HTML",
+        )
+        return
+
+    numbers = parse_numbers_text(content)
+    if not numbers:
+        await message.answer(
+            "❌ <b>No numbers found.</b> Paste numbers one per line or "
+            "comma-separated, or upload a .txt file with one number per line.",
+            reply_markup=upload_cancel_keyboard(CB_UPLOAD),
+            parse_mode="HTML",
+        )
+        return
+
+    added, skipped = await number_repo.upload_numbers(
+        session,
+        numbers=numbers,
+        range_name=str(range_name),
+        service_name=service_name,
+    )
+    await state.clear()
+    await message.answer(
+        build_upload_result_text(
+            range_name=str(range_name),
+            service_name=service_name,
+            added=added,
+            skipped=skipped,
+        ),
+        reply_markup=numbers_result_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Ranges & stock
+# ─────────────────────────────────────────────────────────────────────────────
+@router.callback_query(F.data == CB_RANGES)
+async def cb_ranges(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    stocks = await number_repo.get_range_stock(session)
+    await safe_edit(
+        call, build_ranges_text(stocks), ranges_keyboard(stocks)
+    )
+    await answer_callback(call)
+
+
+async def _find_stock(session: AsyncSession, range_key: str):
+    stocks = await number_repo.get_range_stock(session)
+    for stock in stocks:
+        if stock.key == range_key:
+            return stock, stocks
+    return None, stocks
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_DELETE_PREFIX))
+async def cb_range_delete(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    range_key = (call.data or "")[len(CB_RANGE_DELETE_PREFIX) :]
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+    await safe_edit(
+        call,
+        build_range_delete_confirm_text(stock),
+        range_delete_confirm_keyboard(stock.key),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_CONFIRM_PREFIX))
+async def cb_range_delete_confirm(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    range_key = (call.data or "")[len(CB_RANGE_CONFIRM_PREFIX) :]
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+
+    deleted = await number_repo.delete_unlocked_numbers_in_range(
+        session, range_id=stock.range_id, range_name=stock.range_name
+    )
+    stocks = await number_repo.get_range_stock(session)
+    banner = (
+        f"🗑️ <b>Deleted {deleted} unlocked number(s)</b> from "
+        f"<code>{esc(truncate(stock.range_name, 60))}</code>. "
+        f"🔒 {stock.locked_count} locked number(s) preserved.\n\n"
+    )
+    await safe_edit(
+        call, banner + build_ranges_text(stocks), ranges_keyboard(stocks)
+    )
+    await answer_callback(
+        call,
+        f"🗑️ Deleted {deleted} number(s). Locked numbers preserved.",
+        show_alert=False,
+    )

@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_bot.keyboards.inline import withdraw_action_keyboard
 from app.db.models import User, WithdrawMethod
 from app.db.repositories import withdraw_repo
 from app.db.repositories.withdraw_repo import (
@@ -307,6 +308,7 @@ async def withdraw_amount_input(
     user: User,
     settings: BotSettings,
     bot: Bot,
+    admin_bot: Bot | None = None,
 ) -> None:
     data = await state.get_data()
     method = data.get("method")
@@ -391,4 +393,16 @@ async def withdraw_amount_input(
     )
 
     fresh_user = await _fresh_user(session, user.telegram_id) or user
-    await notify_admins_withdraw(bot, settings.admin_ids, request, fresh_user)
+    if admin_bot is not None:
+        await notify_admins_withdraw(
+            admin_bot,
+            settings.admin_ids,
+            request,
+            fresh_user,
+            action_keyboard=withdraw_action_keyboard(request.id),
+            fallback_bot=bot,
+        )
+    else:
+        # No admin bot configured: deliver through the user bot with the
+        # Phase 1 notification format (no admin-panel callback buttons).
+        await notify_admins_withdraw(bot, settings.admin_ids, request, fresh_user)
