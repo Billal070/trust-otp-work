@@ -312,6 +312,27 @@ async def set_service_for_range(
     return int(result.rowcount or 0)
 
 
+async def delete_all_numbers_in_range(
+    session: AsyncSession,
+    *,
+    range_id: str | None,
+    range_name: str,
+) -> int:
+    """Delete every local row of one range (available, inactive and used).
+
+    ``numbers`` has no inbound foreign keys other than its own ``user_id``
+    reference (historical ``otp_logs`` keep the MSISDN as text), so deleting
+    rows never violates an FK constraint. The caller owns the transaction.
+    """
+    stmt = delete(Number).where(Number.range_name == range_name)
+    if range_id is None:
+        stmt = stmt.where(Number.range_id.is_(None))
+    else:
+        stmt = stmt.where(Number.range_id == range_id)
+    result = await session.execute(stmt)
+    return int(result.rowcount or 0)
+
+
 async def delete_unlocked_numbers_in_range(
     session: AsyncSession,
     *,

@@ -1172,6 +1172,13 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
                 status=NumberStatus.AVAILABLE,
             ),
         )
+        await seed_settings(
+            factory,
+            {
+                "range_display_labels": json.dumps({"UK": "🇬🇧 United Kingdom"}),
+                "range_service_map": json.dumps({"UK": "Facebook"}),
+            },
+        )
         async with factory() as session:
             msg, edits = make_editable_message(chat_id=111)
             callback, answered = make_callback(CB_RANGES, user_id=111, message=msg)
@@ -1185,7 +1192,10 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             assert f"{CB_RANGE_DETAIL_PREFIX}r1" in callbacks
             assert f"{CB_RANGE_DETAIL_PREFIX}r2" in callbacks
             labels = _labels(edits[-1]["reply_markup"])
-            assert any("UK (1 avail / 1 used)" in label for label in labels)
+            assert any(
+                "🇬🇧 United Kingdom (1 avail / 1 used)" in label
+                for label in labels
+            )
             assert any("PK (1 avail / 0 used)" in label for label in labels)
 
             # Range Detail Card: only Edit Label / Delete / Back.
@@ -1204,6 +1214,7 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             assert "Available:</b> 1" in detail_text
             assert "Used:</b> 1" in detail_text
             assert "Inactive:</b> 1" in detail_text
+            assert "Service:</b> Facebook" in detail_text
             detail_callbacks = _callback_data(detail_edits[-1]["reply_markup"])
             assert f"{CB_RANGE_LABEL_PREFIX}r1" in detail_callbacks
             assert f"{CB_RANGE_DELETE_PREFIX}r1" in detail_callbacks
@@ -1219,9 +1230,13 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
                 confirm_cb, state=FakeState(), session=session
             )
             confirm_text = confirm_edits[-1]["text"]
-            assert "Delete Range?" in confirm_text
-            assert "Numbers to remove:</b> 2" in confirm_text
-            assert "Used numbers preserved:</b> 1" in confirm_text
+            assert "Delete Entire Range?" in confirm_text
+            assert "Total local numbers:</b> 3" in confirm_text
+            assert "1 available" in confirm_text
+            assert "1 used" in confirm_text
+            assert "1 inactive" in confirm_text
+            assert "Lamix is NOT touched" in confirm_text
+            assert "Sync Now" in confirm_text
             assert f"{CB_RANGE_CONFIRM_PREFIX}r1" in _callback_data(
                 confirm_edits[-1]["reply_markup"]
             )
@@ -1242,17 +1257,18 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             await numbers_handler.cb_range_delete_confirm(
                 done_cb, state=FakeState(), session=session
             )
-            assert "Deleted 2 unlocked number(s)" in done_edits[-1]["text"]
-            assert "Used numbers preserved" in done_answered[-1]["text"]
+            assert "Deleted the entire range locally" in done_edits[-1]["text"]
+            assert "Lamix was not modified" in done_edits[-1]["text"]
+            assert "Deleted the entire range locally (3 numbers)" in done_answered[-1]["text"]
 
             stocks = await number_repo.get_range_stock(session)
             by_name = {stock.range_name: stock for stock in stocks}
-            assert by_name["UK"].available_count == 0
-            assert by_name["UK"].inactive_count == 0
-            assert by_name["UK"].locked_count == 1
+            assert "UK" not in by_name
             assert by_name["PK"].available_count == 1
-            remaining = await number_repo.get_locked_number(session, 555)
-            assert remaining is not None and remaining.msisdn == "1003"
+            assert await number_repo.get_locked_number(session, 555) is None
+            raw_settings = await settings_repo.get_all(session)
+            assert json.loads(raw_settings["range_display_labels"]) == {}
+            assert json.loads(raw_settings["range_service_map"]) == {}
 
             missing_msg, missing_edits = make_editable_message(chat_id=111)
             missing_cb, missing_answered = make_callback(

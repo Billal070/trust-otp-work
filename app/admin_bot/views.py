@@ -346,15 +346,19 @@ def build_range_detail_text(
 
 
 def build_range_delete_confirm_text(stock: RangeStock) -> str:
-    unlockable = stock.available_count + stock.inactive_count
     return (
-        "⚠️ <b>Delete Range?</b>\n"
+        "⚠️ <b>Delete Entire Range?</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"🌍 <b>Range:</b> <code>{esc(stock.range_name)}</code>\n"
-        f"🗑️ <b>Numbers to remove:</b> {unlockable} "
-        "(available + inactive)\n"
-        f"🔑 <b>Used numbers preserved:</b> {stock.locked_count}\n\n"
-        "This action cannot be undone."
+        f"📦 <b>Total local numbers:</b> {stock.total_count} "
+        f"(✅ {stock.available_count} available · "
+        f"🔑 {stock.locked_count} used · "
+        f"⏸ {stock.inactive_count} inactive)\n\n"
+        "🗑️ This removes the <b>entire range from the bot's local "
+        "database</b>, including used numbers, and clears its custom label "
+        "and service assignment.\n"
+        "🌐 <b>Lamix is NOT touched.</b> If the range still exists on Lamix, "
+        "clicking 🔄 <b>Sync Now</b> later will re-fetch it."
     )
 
 

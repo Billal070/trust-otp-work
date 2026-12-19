@@ -8,9 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.repositories import number_repo, settings_repo
 from app.db.transaction import atomic
-from app.services.settings_service import parse_range_service_map
+from app.services.settings_service import (
+    parse_range_display_labels,
+    parse_range_service_map,
+)
 
 RANGE_SERVICE_MAP_KEY = "range_service_map"
+RANGE_LABELS_KEY = "range_display_labels"
 
 
 async def assign_range_service(
@@ -39,6 +43,39 @@ async def assign_range_service(
             json.dumps(mapping, ensure_ascii=False),
         )
     return updated, mapping
+
+
+async def delete_range_completely(
+    session: AsyncSession, *, range_id: str | None, range_name: str
+) -> int:
+    """Delete a whole range locally and forget its label/service mapping.
+
+    One :func:`atomic` transaction removes every ``numbers`` row of the range
+    (available, inactive and used) and prunes ``range_display_labels`` /
+    ``range_service_map``. No Lamix API call is made; a later sync re-creates
+    the range if Lamix still returns it.
+    """
+    raw = await settings_repo.get_all(session)
+    labels = parse_range_display_labels(raw.get(RANGE_LABELS_KEY))
+    mapping = parse_range_service_map(raw.get(RANGE_SERVICE_MAP_KEY))
+    labels.pop(range_name, None)
+    mapping.pop(range_name, None)
+
+    async with atomic(session):
+        deleted = await number_repo.delete_all_numbers_in_range(
+            session, range_id=range_id, range_name=range_name
+        )
+        await settings_repo.upsert(
+            session,
+            RANGE_LABELS_KEY,
+            json.dumps(labels, ensure_ascii=False),
+        )
+        await settings_repo.upsert(
+            session,
+            RANGE_SERVICE_MAP_KEY,
+            json.dumps(mapping, ensure_ascii=False),
+        )
+    return deleted
 
 
 async def unassign_service_everywhere(

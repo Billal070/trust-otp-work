@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -9,10 +10,13 @@ import pytest
 from sqlalchemy import select
 
 from app.db.models import Number, NumberStatus, User
-from app.db.repositories import number_repo, otp_repo
+from app.db.repositories import number_repo, otp_repo, settings_repo
 from app.services.number_sync import NumberSyncService
 from app.services.otp_poller import OTPPoller
-from app.services.range_assignment import assign_range_service
+from app.services.range_assignment import (
+    assign_range_service,
+    delete_range_completely,
+)
 from app.utils import normalize_msisdn
 from tests.admin_helpers import seed_rows, seed_settings, sqlite_factory
 
@@ -32,11 +36,14 @@ class StubLamix:
     def __init__(self, numbers: list[dict], ranges: list[dict] | None = None) -> None:
         self.numbers = numbers
         self.ranges = ranges or [{"id": "dz", "name": "Algeria", "active": True}]
+        self.calls = 0
 
     async def get_ranges(self):
+        self.calls += 1
         return list(self.ranges)
 
     async def get_all_numbers(self, limit: int = 500, *, source: str = "cdrs"):
+        self.calls += 1
         return list(self.numbers)
 
 
@@ -409,6 +416,59 @@ async def test_resync_preserves_assignments_and_new_range_stays_hidden() -> None
             assert preserved.service_name == "Legacy"
             facebook = await number_repo.get_available_ranges(session, "Facebook")
             assert [item.range_name for item in facebook] == ["Algeria 1"]
+
+
+@pytest.mark.asyncio
+async def test_delete_range_removes_entire_range_locally_and_resync_restores() -> None:
+    numbers, ranges = _range_numbers()
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        await seed_settings(
+            factory,
+            {"range_display_labels": '{"Algeria 1": "🇩🇿 Algeria"}'},
+        )
+        client = StubLamix(numbers, ranges)
+        service = NumberSyncService(
+            client=client, session_factory=factory, interval_seconds=900
+        )
+        assert await service.sync_once(force=True) is True
+        async with factory() as session:
+            await assign_range_service(
+                session, range_name="Algeria 1", service_name="Facebook"
+            )
+
+        calls_before = client.calls
+        async with factory() as session:
+            deleted = await delete_range_completely(
+                session, range_id="dz1", range_name="Algeria 1"
+            )
+        assert deleted == 10
+        # Purely local deletion: the Lamix client was never called.
+        assert client.calls == calls_before
+
+        async with factory() as session:
+            stocks = await number_repo.get_range_stock(session)
+            assert "Algeria 1" not in {stock.range_name for stock in stocks}
+            remaining = (
+                await session.scalars(
+                    select(Number).where(Number.range_name == "Algeria 1")
+                )
+            ).all()
+            assert remaining == []
+            raw = await settings_repo.get_all(session)
+            assert "Algeria 1" not in json.loads(raw["range_display_labels"])
+            assert "Algeria 1" not in json.loads(raw["range_service_map"])
+
+        # Sync Now re-fetches the range from Lamix, unassigned/hidden again.
+        assert await service.sync_once(force=True) is True
+        async with factory() as session:
+            stocks = await number_repo.get_range_stock(session)
+            algeria = next(
+                stock for stock in stocks if stock.range_name == "Algeria 1"
+            )
+            assert algeria.available_count == 10
+            assert algeria.locked_count == 0
+            assert await number_repo.get_available_ranges(session, "Facebook") == []
 
 
 @pytest.mark.asyncio

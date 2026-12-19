@@ -53,7 +53,10 @@ from app.admin_bot.views import (
 from app.config import Settings
 from app.db.repositories import number_repo, settings_repo
 from app.services import settings_service
-from app.services.range_assignment import assign_range_service
+from app.services.range_assignment import (
+    assign_range_service,
+    delete_range_completely,
+)
 from app.services.settings_service import BotSettings, load_settings
 from app.user_bot.utils import answer_callback, safe_edit
 from app.utils import esc, truncate
@@ -593,16 +596,18 @@ async def cb_range_delete_confirm(
         )
         return
 
-    deleted = await number_repo.delete_unlocked_numbers_in_range(
+    deleted = await delete_range_completely(
         session, range_id=stock.range_id, range_name=stock.range_name
     )
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
     service_map = await _load_service_map(session)
     banner = (
-        f"🗑️ <b>Deleted {deleted} unlocked number(s)</b> from "
-        f"<code>{esc(truncate(stock.range_name, 60))}</code>. "
-        f"🔑 {stock.locked_count} used number(s) preserved.\n\n"
+        f"🗑️ <b>Deleted the entire range locally</b>: "
+        f"<code>{esc(truncate(stock.range_name, 60))}</code> "
+        f"({deleted} number(s), including used ones).\n"
+        "🌐 <b>Lamix was not modified.</b> Tap 🔄 Sync Now to re-fetch it "
+        "if it still exists there.\n\n"
     )
     await safe_edit(
         call,
@@ -611,7 +616,7 @@ async def cb_range_delete_confirm(
     )
     await answer_callback(
         call,
-        f"🗑️ Deleted {deleted} number(s). Used numbers preserved.",
+        f"🗑️ Deleted the entire range locally ({deleted} numbers).",
         show_alert=False,
     )
 
