@@ -23,8 +23,8 @@ ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
 
 
 def test_registry_loads_all_ui_icons_and_country_flags() -> None:
-    assert len(PREMIUM_EMOJI_ROWS) == 232
-    assert len(PREMIUM_EMOJI_MAP) >= 232
+    assert len(PREMIUM_EMOJI_ROWS) == 233
+    assert len(PREMIUM_EMOJI_MAP) >= 233
 
     for emoji in ["🔥", "⚙️", "✅", "✔️", "❌", "🔔", "⭐", "⚠️", "💬", "💎", "🌐", "📊", "❗️", "💵", "📌", "➕", "✉️", "🥇", "🥈", "🥉"]:
         assert emoji in PREMIUM_EMOJI_MAP, emoji
@@ -234,7 +234,7 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
     ).inline_keyboard
     assert allocated[0][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇧🇩"]
     assert allocated[1][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🌐"]
-    assert allocated[2][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["⚙️"]
+    assert allocated[2][0].icon_custom_emoji_id == "6219501618321173646"
 
     dashboard = admin_kb.dashboard_keyboard().inline_keyboard[0][0]
     assert dashboard.text == "Refresh"
