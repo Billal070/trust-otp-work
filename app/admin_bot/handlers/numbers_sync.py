@@ -16,8 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin_bot.constants import (
     CB_NUMBERS,
     CB_RANGES,
+    CB_RANGES_PAGE_PREFIX,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
+    CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
     CB_SOURCE_TOGGLE,
     CB_SYNC_NOW,
@@ -29,6 +31,7 @@ from app.admin_bot.keyboards.inline import (
     numbers_keyboard,
     numbers_result_keyboard,
     range_delete_confirm_keyboard,
+    range_detail_keyboard,
     ranges_keyboard,
     upload_cancel_keyboard,
     upload_services_keyboard,
@@ -37,6 +40,7 @@ from app.admin_bot.states import NumberUploadStates
 from app.admin_bot.views import (
     build_numbers_text,
     build_range_delete_confirm_text,
+    build_range_detail_text,
     build_ranges_text,
     build_upload_numbers_prompt,
     build_upload_range_prompt,
@@ -368,6 +372,48 @@ async def cb_ranges(
     labels = await _load_labels(session)
     await safe_edit(
         call, build_ranges_text(stocks, labels), ranges_keyboard(stocks, labels)
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_RANGES_PAGE_PREFIX))
+async def cb_ranges_page(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    raw = (call.data or "")[len(CB_RANGES_PAGE_PREFIX) :]
+    page = int(raw) if raw.isdigit() else 0
+    stocks = await number_repo.get_range_stock(session)
+    labels = await _load_labels(session)
+    await safe_edit(
+        call,
+        build_ranges_text(stocks, labels),
+        ranges_keyboard(stocks, labels, page=page),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_DETAIL_PREFIX))
+async def cb_range_detail(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    range_key = (call.data or "")[len(CB_RANGE_DETAIL_PREFIX) :]
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+    labels = await _load_labels(session)
+    await safe_edit(
+        call,
+        build_range_detail_text(stock, labels.get(stock.range_name)),
+        range_detail_keyboard(stock),
     )
     await answer_callback(call)
 

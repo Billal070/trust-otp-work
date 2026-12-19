@@ -30,11 +30,15 @@ from app.admin_bot.constants import (
     CB_RANGES,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
+    CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
     CB_SET_MIN_WITHDRAW,
     CB_SET_NUMBERS_PER_ALLOC,
     CB_SET_OTP_GROUP_URL,
     CB_SET_REWARD,
+    CB_SETTINGS_ALLOCATION,
+    CB_SETTINGS_ECONOMY,
+    CB_SETTINGS_GENERAL,
     CB_SET_SERVICE_DELETE_PREFIX,
     CB_SET_SERVICES,
     CB_SET_WELCOME,
@@ -55,6 +59,9 @@ from app.admin_bot.constants import (
     CB_USERS_SEARCH,
     CB_WD_APPROVE_PREFIX,
     CB_WD_REJECT_PREFIX,
+    CB_WITHDRAW_LIST,
+    CB_WITHDRAW_PAGE_PREFIX,
+    CB_SUPPORT_PAGE_PREFIX,
 )
 from app.admin_bot.handlers import (
     broadcast as broadcast_handler,
@@ -66,11 +73,15 @@ from app.admin_bot.handlers import (
     users as users_handler,
     withdraws as withdraws_handler,
 )
+from app.admin_bot.keyboards import inline as admin_kb
 from app.admin_bot.keyboards import (
     admin_main_menu_keyboard,
     admin_ticket_keyboard,
     dashboard_keyboard,
     numbers_keyboard,
+    settings_allocation_keyboard,
+    settings_economy_keyboard,
+    settings_general_keyboard,
     settings_keyboard,
     upload_services_keyboard,
     user_card_keyboard,
@@ -109,6 +120,7 @@ from app.db.repositories import (
     support_repo,
     withdraw_repo,
 )
+from app.db.repositories.number_repo import RangeStock
 from app.services import settings_service
 from app.services.lamix_client import LamixExtendedAPIDisabledError
 from app.services.number_sync import NumberSyncService, SyncStatus
@@ -368,7 +380,7 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     labels = _labels(numbers)
     for expected in [
         "🔄 Sync Now",
-        "🔀 Source: cdrs / generated",
+        "🔀 Source: cdrs/generated",
         "📤 Upload Numbers",
         "📋 Ranges & Stock",
         "🔙 Back",
@@ -385,7 +397,16 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert f"{CB_UPLOAD_SERVICE_PREFIX}0" in _callback_data(upload)
 
     settings_markup = settings_keyboard(bot_settings)
-    setting_labels = _labels(settings_markup)
+    setting_labels = [
+        label
+        for keyboard in [
+            settings_markup,
+            settings_economy_keyboard(bot_settings),
+            settings_allocation_keyboard(bot_settings),
+            settings_general_keyboard(bot_settings),
+        ]
+        for label in _labels(keyboard)
+    ]
     for expected in [
         "💰 OTP Reward (BDT)",
         "💸 Min Withdraw (BDT)",
@@ -442,6 +463,135 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert card_styles["➕ Add Balance"] == "success"
     assert card_styles["➖ Cut Balance"] == "danger"
     assert card_styles["🚫 Ban"] == "danger"
+
+
+def _markup_buttons(markup):
+    if hasattr(markup, "inline_keyboard"):
+        return [button for row in markup.inline_keyboard for button in row]
+    return [button for row in markup.keyboard for button in row]
+
+
+def test_every_admin_keyboard_button_is_styled(bot_settings) -> None:
+    """Standing rule: no admin button may ever have style=None."""
+    stock = RangeStock(
+        key="r1",
+        range_id="r1",
+        range_name="BD Robi",
+        available_count=4,
+        locked_count=1,
+        inactive_count=0,
+        total_count=5,
+    )
+    request = _withdraw(1)
+    ticket = SupportTicket(
+        id=1,
+        user_id=555,
+        message_text="Help",
+        status=TicketStatus.OPEN,
+        created_at=NOW,
+    )
+    markups = {
+        "reply_menu": admin_main_menu_keyboard(),
+        "home": admin_kb.home_keyboard(),
+        "back_home": admin_kb.back_home_keyboard(),
+        "dashboard": admin_kb.dashboard_keyboard(),
+        "numbers": admin_kb.numbers_keyboard(bot_settings),
+        "upload_services": admin_kb.upload_services_keyboard(
+            bot_settings.enabled_services
+        ),
+        "upload_cancel": admin_kb.upload_cancel_keyboard(),
+        "numbers_result": admin_kb.numbers_result_keyboard(),
+        "ranges": admin_kb.ranges_keyboard(
+            [stock], {"BD Robi": "🇧🇩 Bangladesh"}
+        ),
+        "range_detail": admin_kb.range_detail_keyboard(stock),
+        "range_confirm": admin_kb.range_delete_confirm_keyboard("r1"),
+        "withdraw_action": admin_kb.withdraw_action_keyboard(1),
+        "withdraw_page": admin_kb.withdraw_page_keyboard(0, 2, [request]),
+        "withdraw_back": admin_kb.withdraw_list_back_keyboard(),
+        "ticket": admin_kb.admin_ticket_keyboard(1, 555),
+        "support_page": admin_kb.support_page_keyboard(0, 2, [ticket]),
+        "support_back": admin_kb.support_list_back_keyboard(),
+        "support_cancel": admin_kb.support_reply_cancel_keyboard(),
+        "user_search": admin_kb.user_search_keyboard(),
+        "user_card": admin_kb.user_card_keyboard(
+            555, is_banned=False, has_locked=True
+        ),
+        "user_card_banned": admin_kb.user_card_keyboard(
+            555, is_banned=True, has_locked=False
+        ),
+        "balance_input": admin_kb.balance_input_keyboard("adm:home"),
+        "fsm_cancel": admin_kb.fsm_cancel_keyboard("adm:settings"),
+        "fsm_cancel_plain": admin_kb.fsm_cancel_keyboard(),
+        "settings": admin_kb.settings_keyboard(bot_settings),
+        "settings_economy": admin_kb.settings_economy_keyboard(bot_settings),
+        "settings_allocation": admin_kb.settings_allocation_keyboard(
+            bot_settings
+        ),
+        "settings_general": admin_kb.settings_general_keyboard(bot_settings),
+        "services_manage": admin_kb.services_manage_keyboard(["Facebook"]),
+        "broadcast_prompt": admin_kb.broadcast_prompt_keyboard(),
+        "broadcast_preview": admin_kb.broadcast_preview_keyboard(),
+        "broadcast_done": admin_kb.broadcast_done_keyboard(),
+    }
+    allowed = {"primary", "success", "danger"}
+    for name, markup in markups.items():
+        buttons = _markup_buttons(markup)
+        assert buttons, f"{name} has no buttons"
+        for button in buttons:
+            assert button.style in allowed, (
+                f"{name}: button {button.text!r} has style {button.style!r}"
+            )
+
+
+@pytest.mark.asyncio
+async def test_settings_three_submenus_cover_every_setting(app_settings) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {})
+        async with factory() as session:
+            seen: set[str] = set()
+            screens = [
+                (
+                    CB_SETTINGS_ECONOMY,
+                    settings_handler.cb_settings_economy,
+                    "Economy &amp; Rewards",
+                ),
+                (
+                    CB_SETTINGS_ALLOCATION,
+                    settings_handler.cb_settings_allocation,
+                    "Allocation &amp; Services",
+                ),
+                (
+                    CB_SETTINGS_GENERAL,
+                    settings_handler.cb_settings_general,
+                    "Bot &amp; General",
+                ),
+            ]
+            for data, handler, expected in screens:
+                msg, edits = make_editable_message(chat_id=111)
+                callback, _ = make_callback(
+                    data, user_id=111, message=msg
+                )
+                await handler(
+                    callback,
+                    state=FakeState(),
+                    session=session,
+                    app_settings=app_settings,
+                )
+                assert expected in edits[-1]["text"]
+                seen.update(_callback_data(edits[-1]["reply_markup"]))
+
+    assert {
+        CB_SET_REWARD,
+        CB_SET_MIN_WITHDRAW,
+        CB_TOGGLE_CREDIT,
+        CB_SET_NUMBERS_PER_ALLOC,
+        CB_SET_SERVICES,
+        CB_SET_GROUP,
+        CB_SET_OTP_GROUP_URL,
+        CB_SET_WELCOME,
+        CB_TOGGLE_MAINTENANCE,
+    } <= seen
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -998,8 +1148,29 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             assert "1 locked" in text
             assert "1 inactive" in text
             callbacks = _callback_data(edits[-1]["reply_markup"])
-            assert f"{CB_RANGE_DELETE_PREFIX}r1" in callbacks
-            assert f"{CB_RANGE_DELETE_PREFIX}r2" in callbacks
+            assert f"{CB_RANGE_DETAIL_PREFIX}r1" in callbacks
+            assert f"{CB_RANGE_DETAIL_PREFIX}r2" in callbacks
+
+            # Range Detail Card: only Edit Label / Delete / Back.
+            detail_msg, detail_edits = make_editable_message(chat_id=111)
+            detail_cb, _ = make_callback(
+                f"{CB_RANGE_DETAIL_PREFIX}r1",
+                user_id=111,
+                message=detail_msg,
+            )
+            await numbers_handler.cb_range_detail(
+                detail_cb, state=FakeState(), session=session
+            )
+            detail_text = detail_edits[-1]["text"]
+            assert "Range Detail" in detail_text
+            assert "UK" in detail_text
+            assert "Available:</b> 1" in detail_text
+            assert "Locked:</b> 1" in detail_text
+            assert "Inactive:</b> 1" in detail_text
+            detail_callbacks = _callback_data(detail_edits[-1]["reply_markup"])
+            assert f"{CB_RANGE_LABEL_PREFIX}r1" in detail_callbacks
+            assert f"{CB_RANGE_DELETE_PREFIX}r1" in detail_callbacks
+            assert CB_RANGES in detail_callbacks
 
             confirm_msg, confirm_edits = make_editable_message(chat_id=111)
             confirm_cb, _ = make_callback(
@@ -1259,26 +1430,27 @@ async def test_withdraw_menu_lists_pending_cards_with_action_buttons() -> None:
         async with factory() as session:
             message, sent = make_message(BTN_WITHDRAWS, user_id=111)
             await withdraws_handler.show_withdraws_message(message, session=session)
-            assert "Pending Withdraw Requests" in sent[0]["text"]
-            assert "Pending:</b> 2" in sent[0]["text"]
-            assert "125.00 BDT" in sent[0]["text"]
-            assert len(sent) == 3
-            card_callbacks = {
-                tuple(_callback_data(item["reply_markup"])) for item in sent[1:]
-            }
-            assert card_callbacks == {
-                ("wd_approve:11", "wd_reject:11"),
-                ("wd_approve:12", "wd_reject:12"),
-            }
-            for card in sent[1:]:
-                for field in [
-                    "User ID:",
-                    "Method:",
-                    "Account Info:",
-                    "Amount:",
-                    "Request ID:",
-                ]:
-                    assert field in card["text"]
+            assert len(sent) == 1
+            text = sent[0]["text"]
+            assert "Pending Withdraw Requests" in text
+            assert "Pending:</b> 2" in text
+            assert "125.00 BDT" in text
+            callbacks = _callback_data(sent[0]["reply_markup"])
+            assert "wd_approve:11" in callbacks
+            assert "wd_reject:11" in callbacks
+            assert "wd_approve:12" in callbacks
+            assert "wd_reject:12" in callbacks
+            assert "wd_approve:13" not in callbacks
+            assert CB_WITHDRAW_LIST in callbacks
+            assert CB_ADMIN_HOME in callbacks
+            for field in [
+                "User ID:",
+                "Method:",
+                "Account Info:",
+                "Amount:",
+                "Request ID:",
+            ]:
+                assert field in text
 
     async with sqlite_factory() as factory:
         await seed_rows(factory, _user(balance="0.00"))
@@ -1288,6 +1460,78 @@ async def test_withdraw_menu_lists_pending_cards_with_action_buttons() -> None:
             assert len(sent) == 1
             assert "No pending withdrawal requests" in sent[0]["text"]
             assert CB_ADMIN_HOME in _callback_data(sent[0]["reply_markup"])
+
+
+@pytest.mark.asyncio
+async def test_withdraw_and_support_views_paginate() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            *(_withdraw(i, amount="10.00") for i in range(1, 7)),
+            *(
+                SupportTicket(
+                    id=i,
+                    user_id=555,
+                    message_text=f"Ticket {i}",
+                    status=TicketStatus.OPEN,
+                    created_at=NOW,
+                )
+                for i in range(1, 7)
+            ),
+        )
+        async with factory() as session:
+            message, sent = make_message(BTN_WITHDRAWS, user_id=111)
+            await withdraws_handler.show_withdraws_message(message, session=session)
+            text = sent[0]["text"]
+            assert "Page:</b> 1/2" in text
+            callbacks = _callback_data(sent[0]["reply_markup"])
+            assert "wd_approve:1" in callbacks
+            assert "wd_approve:5" in callbacks
+            assert "wd_approve:6" not in callbacks
+            assert f"{CB_WITHDRAW_PAGE_PREFIX}1" in callbacks
+
+            page_msg, page_edits = make_editable_message(chat_id=111)
+            page_cb, _ = make_callback(
+                f"{CB_WITHDRAW_PAGE_PREFIX}1",
+                user_id=111,
+                message=page_msg,
+            )
+            await withdraws_handler.cb_withdraw_page(
+                page_cb, state=FakeState(), session=session
+            )
+            assert "Page:</b> 2/2" in page_edits[-1]["text"]
+            page_callbacks = _callback_data(page_edits[-1]["reply_markup"])
+            assert "wd_approve:6" in page_callbacks
+            assert f"{CB_WITHDRAW_PAGE_PREFIX}0" in page_callbacks
+
+            support_msg, support_sent = make_message(
+                BTN_SUPPORT_TICKETS, user_id=111
+            )
+            await support_handler.show_support_tickets_message(
+                support_msg, session=session
+            )
+            assert "Page:</b> 1/2" in support_sent[0]["text"]
+            support_callbacks = _callback_data(
+                support_sent[0]["reply_markup"]
+            )
+            assert f"{CB_SUPPORT_REPLY_PREFIX}1:555" in support_callbacks
+            assert f"{CB_SUPPORT_REPLY_PREFIX}6:555" not in support_callbacks
+            assert f"{CB_SUPPORT_PAGE_PREFIX}1" in support_callbacks
+
+            sup_msg, sup_edits = make_editable_message(chat_id=111)
+            sup_cb, _ = make_callback(
+                f"{CB_SUPPORT_PAGE_PREFIX}1",
+                user_id=111,
+                message=sup_msg,
+            )
+            await support_handler.cb_support_page(
+                sup_cb, state=FakeState(), session=session
+            )
+            assert "Page:</b> 2/2" in sup_edits[-1]["text"]
+            assert f"{CB_SUPPORT_REPLY_PREFIX}6:555" in _callback_data(
+                sup_edits[-1]["reply_markup"]
+            )
 
 
 def test_processed_withdraw_card_and_user_notification_formatting() -> None:
@@ -1498,11 +1742,12 @@ async def test_support_tickets_list_and_admin_reply_delivered_via_user_bot() -> 
             await support_handler.show_support_tickets_message(
                 message, session=session
             )
+            assert len(sent) == 1
             assert "Open / unreplied:</b> 1" in sent[0]["text"]
-            assert len(sent) == 2
-            assert _callback_data(sent[1]["reply_markup"]) == [
-                f"{CB_SUPPORT_REPLY_PREFIX}1:555"
-            ]
+            assert "Already handled" not in sent[0]["text"]
+            callbacks = _callback_data(sent[0]["reply_markup"])
+            assert f"{CB_SUPPORT_REPLY_PREFIX}1:555" in callbacks
+            assert CB_ADMIN_HOME in callbacks
 
             # Start reply: prompt is sent to the admin via the callback bot.
             admin_cb_bot = FakeBot()
@@ -2093,9 +2338,35 @@ async def test_settings_instant_toggles_update_and_refresh_keyboard(
                     "OFF" if expected_initial else "ON"
                 )
                 assert f": {new_label}" in answered[-1]["text"]
+
+                # The overview only shows categories; the stateful toggle
+                # lives in its category sub-menu.
+                category = (
+                    CB_SETTINGS_ECONOMY
+                    if key == "credit_on_pending"
+                    else CB_SETTINGS_GENERAL
+                )
+                cat_msg, cat_edits = make_editable_message(chat_id=111)
+                cat_cb, _ = make_callback(
+                    category, user_id=111, message=cat_msg
+                )
+                if key == "credit_on_pending":
+                    await settings_handler.cb_settings_economy(
+                        cat_cb,
+                        state=FakeState(),
+                        session=session,
+                        app_settings=app_settings,
+                    )
+                else:
+                    await settings_handler.cb_settings_general(
+                        cat_cb,
+                        state=FakeState(),
+                        session=session,
+                        app_settings=app_settings,
+                    )
                 assert any(
                     f": {new_label}" in label
-                    for label in _labels(edits[-1]["reply_markup"])
+                    for label in _labels(cat_edits[-1]["reply_markup"])
                 )
 
 
@@ -2438,9 +2709,21 @@ async def test_ranges_edit_custom_country_label_and_reset() -> None:
             assert labels == {"BD Robi": "🇧🇩 Bangladesh"}
             assert "Label saved" in good_sent[0]["text"]
             assert "🇧🇩 Bangladesh" in good_sent[0]["text"]
-            assert f"{CB_RANGE_LABEL_PREFIX}r1" in _callback_data(
+            assert f"{CB_RANGE_DETAIL_PREFIX}r1" in _callback_data(
                 good_sent[0]["reply_markup"]
             )
+
+            # The detail card reflects the saved custom label.
+            detail_msg, detail_edits = make_editable_message(chat_id=111)
+            detail_cb, _ = make_callback(
+                f"{CB_RANGE_DETAIL_PREFIX}r1",
+                user_id=111,
+                message=detail_msg,
+            )
+            await numbers_handler.cb_range_detail(
+                detail_cb, state=FakeState(), session=session
+            )
+            assert "🇧🇩 Bangladesh" in detail_edits[-1]["text"]
 
             # /reset reverts to the raw range name.
             reset_msg, reset_edits = make_editable_message(chat_id=111)

@@ -40,17 +40,21 @@ CB_UPLOAD = "adm:upload"
 CB_UPLOAD_SERVICE_PREFIX = "adm:up:svc:"  # + index | "all"
 CB_UPLOAD_ALL = "adm:up:svc:all"
 CB_RANGES = "adm:ranges"
+CB_RANGES_PAGE_PREFIX = "adm:rng:page:"  # + page index
+CB_RANGE_DETAIL_PREFIX = "adm:rng:view:"  # + range_key
 CB_RANGE_DELETE_PREFIX = "adm:rng:del:"  # + range_key
 CB_RANGE_CONFIRM_PREFIX = "adm:rng:ok:"  # + range_key
 CB_RANGE_LABEL_PREFIX = "adm_edit_range_label:"  # + range_key
 
 # Withdraws (exact callback prefixes required)
 CB_WITHDRAW_LIST = "adm:withdraws"
+CB_WITHDRAW_PAGE_PREFIX = "adm:wd:page:"  # + page index
 CB_WD_APPROVE_PREFIX = "wd_approve:"  # wd_approve:{request_id}
 CB_WD_REJECT_PREFIX = "wd_reject:"  # wd_reject:{request_id}
 
 # Support tickets
 CB_SUPPORT_LIST = "adm:support"
+CB_SUPPORT_PAGE_PREFIX = "adm:sup:page:"  # + page index
 CB_SUPPORT_REPLY_PREFIX = "adm_support_reply:"  # adm_support_reply:{ticket_id}:{user_id}
 CB_SUPPORT_REPLY_CANCEL = "adm_support_cancel"
 
@@ -64,6 +68,9 @@ CB_USER_RELEASE_PREFIX = "adm:usr:release:"  # + telegram_id
 
 # Settings
 CB_SETTINGS = "adm:settings"
+CB_SETTINGS_ECONOMY = "adm:set:cat:economy"
+CB_SETTINGS_ALLOCATION = "adm:set:cat:allocation"
+CB_SETTINGS_GENERAL = "adm:set:cat:general"
 CB_SET_REWARD = "adm:set:reward"
 CB_SET_MIN_WITHDRAW = "adm:set:minwd"
 CB_SET_SERVICES = "adm:set:svc"

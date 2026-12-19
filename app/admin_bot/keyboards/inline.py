@@ -1,8 +1,14 @@
-"""Inline keyboards for the admin panel (every sub-menu has 🔙 Back)."""
+"""Inline keyboards for the admin panel.
+
+Every button carries an explicit Bot API 9.4 ``style`` (primary/success/
+danger) and every sub-menu has a Back button. Menus are grouped and paginated
+so a single screen never dumps an unbounded wall of buttons.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from math import ceil
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -20,8 +26,10 @@ from app.admin_bot.constants import (
     CB_DASHBOARD,
     CB_NUMBERS,
     CB_RANGES,
+    CB_RANGES_PAGE_PREFIX,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
+    CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
@@ -33,7 +41,12 @@ from app.admin_bot.constants import (
     CB_SET_SERVICE_DELETE_PREFIX,
     CB_SET_WELCOME,
     CB_SETTINGS,
+    CB_SETTINGS_ALLOCATION,
+    CB_SETTINGS_ECONOMY,
+    CB_SETTINGS_GENERAL,
     CB_SOURCE_TOGGLE,
+    CB_SUPPORT_LIST,
+    CB_SUPPORT_PAGE_PREFIX,
     CB_SUPPORT_REPLY_CANCEL,
     CB_SUPPORT_REPLY_PREFIX,
     CB_SYNC_NOW,
@@ -50,25 +63,40 @@ from app.admin_bot.constants import (
     CB_USER_VIEW_PREFIX,
     CB_WD_APPROVE_PREFIX,
     CB_WD_REJECT_PREFIX,
+    CB_WITHDRAW_LIST,
+    CB_WITHDRAW_PAGE_PREFIX,
     MAX_BUTTON_TEXT,
 )
+from app.button_styles import styled_inline_btn
+from app.db.models import SupportTicket, WithdrawRequest
 from app.db.repositories.number_repo import RangeStock
 from app.services.settings_service import BotSettings
 from app.utils import service_label, truncate
 
+RANGES_PER_PAGE = 8
+WITHDRAWS_PER_PAGE = 5
+SUPPORT_PER_PAGE = 5
+
 
 def _button(
-    text: str, callback_data: str, style: str | None = None
+    text: str, callback_data: str, style: str
 ) -> InlineKeyboardButton:
-    if style is None:
-        return InlineKeyboardButton(text=text, callback_data=callback_data)
-    return InlineKeyboardButton(
-        text=text, callback_data=callback_data, style=style
-    )
+    return styled_inline_btn(text, style, callback_data=callback_data)
 
 
 def back_button(callback_data: str = CB_ADMIN_HOME) -> InlineKeyboardButton:
     return _button(BTN_BACK, callback_data, "danger")
+
+
+def _pagination_rows(
+    prefix: str, page: int, total_pages: int
+) -> list[list[InlineKeyboardButton]]:
+    row: list[InlineKeyboardButton] = []
+    if page > 0:
+        row.append(_button("⬅️ Prev", f"{prefix}{page - 1}", "primary"))
+    if page < total_pages - 1:
+        row.append(_button("➡️ Next", f"{prefix}{page + 1}", "primary"))
+    return [row] if row else []
 
 
 def home_keyboard() -> InlineKeyboardMarkup:
@@ -90,30 +118,37 @@ def dashboard_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Numbers & sync
+# ─────────────────────────────────────────────────────────────────────────────
 def numbers_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button("🔄 Sync Now", CB_SYNC_NOW, "success")],
-            [_button("🔀 Source: cdrs / generated", CB_SOURCE_TOGGLE, "primary")],
-            [_button("📤 Upload Numbers", CB_UPLOAD, "primary")],
-            [_button("📋 Ranges & Stock", CB_RANGES, "primary")],
+            [
+                _button("🔄 Sync Now", CB_SYNC_NOW, "success"),
+                _button("🔀 Source: cdrs/generated", CB_SOURCE_TOGGLE, "primary"),
+            ],
+            [
+                _button("📤 Upload Numbers", CB_UPLOAD, "success"),
+                _button("📋 Ranges & Stock", CB_RANGES, "primary"),
+            ],
             [back_button(CB_ADMIN_HOME)],
         ]
     )
 
 
 def upload_services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for index, name in enumerate(services):
-        rows.append(
-            [
-                _button(
-                    truncate(service_label(name), MAX_BUTTON_TEXT),
-                    f"{CB_UPLOAD_SERVICE_PREFIX}{index}",
-                    "primary",
-                )
-            ]
+    buttons = [
+        _button(
+            truncate(service_label(name), MAX_BUTTON_TEXT),
+            f"{CB_UPLOAD_SERVICE_PREFIX}{index}",
+            "primary",
         )
+        for index, name in enumerate(services)
+    ]
+    rows: list[list[InlineKeyboardButton]] = [
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    ]
     rows.append([_button("🌐 All Services (Generic)", CB_UPLOAD_ALL, "primary")])
     rows.append([back_button(CB_NUMBERS)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -140,28 +175,55 @@ def numbers_result_keyboard() -> InlineKeyboardMarkup:
 
 
 def ranges_keyboard(
-    stocks: Sequence[RangeStock], labels: Mapping[str, str] | None = None
+    stocks: Sequence[RangeStock],
+    labels: Mapping[str, str] | None = None,
+    page: int = 0,
+    per_page: int = RANGES_PER_PAGE,
 ) -> InlineKeyboardMarkup:
+    """Paginated 2-column grid of ranges (display label + available count)."""
     custom = labels or {}
-    rows: list[list[InlineKeyboardButton]] = []
-    for stock in stocks:
-        display = custom.get(stock.range_name, stock.range_name)
-        rows.append(
+    total_pages = max(1, ceil(len(stocks) / per_page))
+    page = min(max(page, 0), total_pages - 1)
+    window = stocks[page * per_page : (page + 1) * per_page]
+
+    buttons = [
+        _button(
+            truncate(
+                f"{custom.get(stock.range_name, stock.range_name)} "
+                f"({stock.available_count})",
+                MAX_BUTTON_TEXT,
+            ),
+            f"{CB_RANGE_DETAIL_PREFIX}{stock.key}",
+            "primary",
+        )
+        for stock in window
+    ]
+    rows: list[list[InlineKeyboardButton]] = [
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    ]
+    rows.extend(_pagination_rows(CB_RANGES_PAGE_PREFIX, page, total_pages))
+    rows.append([back_button(CB_NUMBERS)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def range_detail_keyboard(stock: RangeStock) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
             [
                 _button(
-                    truncate(f"✏️ Edit Label · {display}", MAX_BUTTON_TEXT),
+                    "✏️ Edit Label",
                     f"{CB_RANGE_LABEL_PREFIX}{stock.key}",
                     "primary",
                 ),
                 _button(
-                    truncate(f"🗑️ Delete · {stock.range_name}", MAX_BUTTON_TEXT),
+                    "🗑️ Delete Range",
                     f"{CB_RANGE_DELETE_PREFIX}{stock.key}",
                     "danger",
                 ),
-            ]
-        )
-    rows.append([back_button(CB_NUMBERS)])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+            ],
+            [back_button(CB_RANGES)],
+        ]
+    )
 
 
 def range_delete_confirm_keyboard(range_key: str) -> InlineKeyboardMarkup:
@@ -182,6 +244,9 @@ def range_delete_confirm_keyboard(range_key: str) -> InlineKeyboardMarkup:
     )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Withdraws / support (paginated combined views)
+# ─────────────────────────────────────────────────────────────────────────────
 def withdraw_action_keyboard(request_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -197,6 +262,32 @@ def withdraw_action_keyboard(request_id: int) -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+def withdraw_page_keyboard(
+    page: int,
+    total_pages: int,
+    requests: Sequence[WithdrawRequest] = (),
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            _button(
+                f"✅ Approve #{request.id}",
+                f"{CB_WD_APPROVE_PREFIX}{request.id}",
+                "success",
+            ),
+            _button(
+                f"❌ Reject #{request.id}",
+                f"{CB_WD_REJECT_PREFIX}{request.id}",
+                "danger",
+            ),
+        ]
+        for request in requests
+    ]
+    rows.extend(_pagination_rows(CB_WITHDRAW_PAGE_PREFIX, page, total_pages))
+    rows.append([_button(BTN_REFRESH, CB_WITHDRAW_LIST, "success")])
+    rows.append([back_button(CB_ADMIN_HOME)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def withdraw_list_back_keyboard() -> InlineKeyboardMarkup:
@@ -217,6 +308,27 @@ def admin_ticket_keyboard(ticket_id: int, user_id: int) -> InlineKeyboardMarkup:
     )
 
 
+def support_page_keyboard(
+    page: int,
+    total_pages: int,
+    tickets: Sequence[SupportTicket] = (),
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            _button(
+                f"💬 Reply #{ticket.id}",
+                f"{CB_SUPPORT_REPLY_PREFIX}{ticket.id}:{ticket.user_id}",
+                "primary",
+            )
+        ]
+        for ticket in tickets
+    ]
+    rows.extend(_pagination_rows(CB_SUPPORT_PAGE_PREFIX, page, total_pages))
+    rows.append([_button(BTN_REFRESH, CB_SUPPORT_LIST, "success")])
+    rows.append([back_button(CB_ADMIN_HOME)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def support_list_back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[back_button(CB_ADMIN_HOME)]])
 
@@ -229,6 +341,9 @@ def support_reply_cancel_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Users
+# ─────────────────────────────────────────────────────────────────────────────
 def user_search_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -241,30 +356,25 @@ def user_card_keyboard(
     user_id: int, *, is_banned: bool, has_locked: bool
 ) -> InlineKeyboardMarkup:
     ban_label = "✅ Unban" if is_banned else "🚫 Ban"
+    ban_style = "success" if is_banned else "danger"
     rows: list[list[InlineKeyboardButton]] = [
         [
             _button("➕ Add Balance", f"{CB_USER_ADD_PREFIX}{user_id}", "success"),
             _button("➖ Cut Balance", f"{CB_USER_CUT_PREFIX}{user_id}", "danger"),
         ],
         [
-            _button(
-                ban_label,
-                f"{CB_USER_BAN_PREFIX}{user_id}",
-                "success" if is_banned else "danger",
-            )
-        ],
-        [
+            _button(ban_label, f"{CB_USER_BAN_PREFIX}{user_id}", ban_style),
             _button(
                 "🔓 Release Number",
                 f"{CB_USER_RELEASE_PREFIX}{user_id}",
                 "primary",
-            )
+            ),
         ],
-        [_button(BTN_REFRESH, f"{CB_USER_VIEW_PREFIX}{user_id}", "primary")],
         [
-            _button("🔍 Search Again", CB_USERS_SEARCH, "primary"),
-            back_button(CB_ADMIN_HOME),
+            _button("🔍 Search Another", CB_USERS_SEARCH, "primary"),
+            _button(BTN_REFRESH, f"{CB_USER_VIEW_PREFIX}{user_id}", "primary"),
         ],
+        [back_button(CB_ADMIN_HOME)],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -288,41 +398,83 @@ def fsm_cancel_keyboard(back_callback: str | None = None) -> InlineKeyboardMarku
     return InlineKeyboardMarkup(inline_keyboard=[row])
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Settings (overview + three grouped sub-menus)
+# ─────────────────────────────────────────────────────────────────────────────
 def settings_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    "💰 Economy & Rewards", CB_SETTINGS_ECONOMY, "primary"
+                ),
+                _button(
+                    "📱 Allocation & Services",
+                    CB_SETTINGS_ALLOCATION,
+                    "primary",
+                ),
+            ],
+            [_button("🛠️ Bot & General", CB_SETTINGS_GENERAL, "primary")],
+            [back_button(CB_ADMIN_HOME)],
+        ]
+    )
+
+
+def settings_economy_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
+    credit_style = "success" if settings.credit_on_pending else "danger"
     credit_state = "ON" if settings.credit_on_pending else "OFF"
-    maintenance_state = "ON" if settings.maintenance_mode else "OFF"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 _button("💰 OTP Reward (BDT)", CB_SET_REWARD, "primary"),
                 _button("💸 Min Withdraw (BDT)", CB_SET_MIN_WITHDRAW, "primary"),
             ],
-            [_button("🧩 Manage Services", CB_SET_SERVICES, "primary")],
+            [
+                _button(
+                    f"⏳ Credit on Pending: {credit_state}",
+                    CB_TOGGLE_CREDIT,
+                    credit_style,
+                )
+            ],
+            [back_button(CB_SETTINGS)],
+        ]
+    )
+
+
+def settings_allocation_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
             [
                 _button(
                     "🔢 Numbers Per Allocation",
                     CB_SET_NUMBERS_PER_ALLOC,
                     "primary",
-                )
+                ),
+                _button("🧩 Manage Services", CB_SET_SERVICES, "primary"),
             ],
-            [_button("📝 Welcome Message", CB_SET_WELCOME, "primary")],
-            [_button("📢 OTP Group ID", CB_SET_GROUP, "primary")],
-            [_button("🔗 OTP Group Link", CB_SET_OTP_GROUP_URL, "primary")],
             [
-                _button(
-                    f"⏳ Credit on Pending: {credit_state}",
-                    CB_TOGGLE_CREDIT,
-                    "success",
-                )
+                _button("📢 OTP Group ID", CB_SET_GROUP, "primary"),
+                _button("🔗 OTP Group Link", CB_SET_OTP_GROUP_URL, "primary"),
             ],
+            [back_button(CB_SETTINGS)],
+        ]
+    )
+
+
+def settings_general_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
+    maintenance_style = "danger" if settings.maintenance_mode else "success"
+    maintenance_state = "ON" if settings.maintenance_mode else "OFF"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button("📝 Welcome Message", CB_SET_WELCOME, "primary")],
             [
                 _button(
                     f"🛠️ Maintenance Mode: {maintenance_state}",
                     CB_TOGGLE_MAINTENANCE,
-                    "success",
+                    maintenance_style,
                 )
             ],
-            [back_button(CB_ADMIN_HOME)],
+            [back_button(CB_SETTINGS)],
         ]
     )
 
@@ -344,6 +496,9 @@ def services_manage_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Broadcast
+# ─────────────────────────────────────────────────────────────────────────────
 def broadcast_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[_button(BTN_CANCEL, CB_BROADCAST_CANCEL, "danger")]]

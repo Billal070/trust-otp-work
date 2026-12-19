@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import logging
+from math import ceil
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.constants import (
+    CB_SUPPORT_LIST,
+    CB_SUPPORT_PAGE_PREFIX,
     CB_SUPPORT_REPLY_CANCEL,
     CB_SUPPORT_REPLY_PREFIX,
 )
 from app.admin_bot.keyboards.inline import (
-    admin_ticket_keyboard,
+    SUPPORT_PER_PAGE,
     support_list_back_keyboard,
+    support_page_keyboard,
     support_reply_cancel_keyboard,
 )
 from app.admin_bot.states import AdminSupportReplyStates
@@ -35,22 +39,58 @@ logger = logging.getLogger(__name__)
 router = Router(name="admin_support")
 
 
-async def show_support_tickets_message(
-    message: Message, *, session: AsyncSession
-) -> None:
-    tickets = await support_repo.get_open_tickets(session, limit=25)
-    await message.answer(
-        build_support_list_header(len(tickets)),
-        reply_markup=support_list_back_keyboard(),
-        parse_mode="HTML",
+async def _render_support_page(
+    session: AsyncSession, page: int = 0
+) -> tuple[str, InlineKeyboardMarkup]:
+    tickets = await support_repo.get_open_tickets(session, limit=1000)
+    total_pages = max(1, ceil(len(tickets) / SUPPORT_PER_PAGE))
+    page = min(max(page, 0), total_pages - 1)
+    window = tickets[
+        page * SUPPORT_PER_PAGE : (page + 1) * SUPPORT_PER_PAGE
+    ]
+    text = build_support_list_header(
+        len(tickets), page=page, total_pages=total_pages
     )
-    for ticket in tickets:
+    cards: list[str] = []
+    for ticket in window:
         target = await session.get(DBUser, ticket.user_id)
-        await message.answer(
-            build_support_admin_card(ticket, target),
-            reply_markup=admin_ticket_keyboard(ticket.id, ticket.user_id),
-            parse_mode="HTML",
-        )
+        cards.append(build_support_admin_card(ticket, target))
+    if cards:
+        text += "\n\n" + "\n\n".join(cards)
+    return text, support_page_keyboard(page, total_pages, window)
+
+
+async def show_support_tickets_message(
+    message: Message, *, session: AsyncSession, page: int = 0
+) -> None:
+    text, keyboard = await _render_support_page(session, page)
+    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+
+
+@router.callback_query(F.data == CB_SUPPORT_LIST)
+async def cb_support_refresh(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    text, keyboard = await _render_support_page(session, 0)
+    await safe_edit(call, text, keyboard)
+    await answer_callback(call, "🔄 Updated!")
+
+
+@router.callback_query(F.data.startswith(CB_SUPPORT_PAGE_PREFIX))
+async def cb_support_page(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    raw = (call.data or "")[len(CB_SUPPORT_PAGE_PREFIX) :]
+    page = int(raw) if raw.isdigit() else 0
+    text, keyboard = await _render_support_page(session, page)
+    await safe_edit(call, text, keyboard)
+    await answer_callback(call)
 
 
 @router.callback_query(F.data.startswith(CB_SUPPORT_REPLY_PREFIX))

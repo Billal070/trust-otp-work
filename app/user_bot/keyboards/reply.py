@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import ReplyKeyboardMarkup
 
+from app.button_styles import styled_reply_btn
 from app.user_bot.constants import (
     BTN_BALANCE,
     BTN_GET_NUMBER,
@@ -14,16 +15,18 @@ from app.user_bot.constants import (
 
 
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
+    # is_persistent=False lets Telegram clients show the hide/show toggle so
+    # users can collapse the keyboard and slide it back up.
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text=BTN_GET_NUMBER, style="primary")],
+            [styled_reply_btn(BTN_GET_NUMBER, "primary")],
             [
-                KeyboardButton(text=BTN_LIVE_TRAFFIC, style="primary"),
-                KeyboardButton(text=BTN_BALANCE, style="success"),
+                styled_reply_btn(BTN_LIVE_TRAFFIC, "primary"),
+                styled_reply_btn(BTN_BALANCE, "success"),
             ],
             [
-                KeyboardButton(text=BTN_LEADERBOARD, style="primary"),
-                KeyboardButton(text=BTN_SUPPORT, style="success"),
+                styled_reply_btn(BTN_LEADERBOARD, "primary"),
+                styled_reply_btn(BTN_SUPPORT, "success"),
             ],
         ],
         resize_keyboard=True,

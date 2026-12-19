@@ -137,6 +137,18 @@ and the health server inside one Railway service.
 └── README.md
 ```
 
+### Standing rule: every button must be styled
+
+Telegram Bot API 9.4 supports button colors via `style`. **Every button added
+to either bot in the future MUST declare an explicit `style`: `primary`,
+`success` or `danger`.** Use the shared helpers in `app/button_styles.py`
+(`styled_inline_btn` / `styled_reply_btn`) instead of constructing bare
+`InlineKeyboardButton` / `KeyboardButton` objects. The admin test suite walks
+every keyboard builder and fails if any button has `style=None`.
+
+The main reply keyboards set `is_persistent=False` so clients show the
+hide/show keyboard toggle.
+
 Stack: Python 3.11+, aiogram 3 (async), PostgreSQL, SQLAlchemy 2 async +
 asyncpg, Alembic, httpx, Pydantic Settings. Deployed as a single Railway web
 process (`python -m app.main`): the health server, OTP poller, number sync,

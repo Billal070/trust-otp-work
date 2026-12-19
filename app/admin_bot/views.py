@@ -308,6 +308,21 @@ def build_ranges_text(
     return "\n".join(lines)
 
 
+def build_range_detail_text(stock: RangeStock, label: str | None = None) -> str:
+    display = label or stock.range_name
+    return (
+        "🌍 <b>Range Detail</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🏷️ <b>Display Label:</b> {esc(truncate(display, 60))}\n"
+        f"📛 <b>Raw Name:</b> <code>{esc(truncate(stock.range_name, 60))}</code>\n"
+        f"🔑 <b>Range Key:</b> <code>{esc(truncate(stock.key, 48))}</code>\n\n"
+        f"✅ <b>Available:</b> {stock.available_count}\n"
+        f"🔒 <b>Locked:</b> {stock.locked_count}\n"
+        f"⏸ <b>Inactive:</b> {stock.inactive_count}\n"
+        f"📦 <b>Total:</b> {stock.total_count}"
+    )
+
+
 def build_range_delete_confirm_text(stock: RangeStock) -> str:
     unlockable = stock.available_count + stock.inactive_count
     return (
@@ -324,13 +339,17 @@ def build_range_delete_confirm_text(stock: RangeStock) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 # Withdraws
 # ─────────────────────────────────────────────────────────────────────────────
-def build_pending_withdraws_header(count: int, total_bdt: Decimal) -> str:
+def build_pending_withdraws_header(
+    count: int, total_bdt: Decimal, *, page: int = 0, total_pages: int = 1
+) -> str:
+    page_line = f"\n📄 <b>Page:</b> {page + 1}/{total_pages}" if total_pages > 1 else ""
     return (
         "💸 <b>Pending Withdraw Requests</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"⏳ <b>Pending:</b> {count}\n"
-        f"💵 <b>Total:</b> <code>{format_bdt(total_bdt)} BDT</code>\n\n"
-        "Use the buttons on each card below to approve or reject & refund."
+        f"💵 <b>Total:</b> <code>{format_bdt(total_bdt)} BDT</code>"
+        f"{page_line}\n\n"
+        "Use the buttons below to approve or reject & refund."
     )
 
 
@@ -411,12 +430,16 @@ def build_withdraw_user_notification(
 # ─────────────────────────────────────────────────────────────────────────────
 # Support tickets
 # ─────────────────────────────────────────────────────────────────────────────
-def build_support_list_header(count: int) -> str:
+def build_support_list_header(
+    count: int, *, page: int = 0, total_pages: int = 1
+) -> str:
+    page_line = f"\n📄 <b>Page:</b> {page + 1}/{total_pages}" if total_pages > 1 else ""
     return (
         "💬 <b>Support Tickets</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"📬 <b>Open / unreplied:</b> {count}\n\n"
-        "Tap 💬 Reply on a ticket below to answer the user."
+        f"📬 <b>Open / unreplied:</b> {count}"
+        f"{page_line}\n\n"
+        "Tap 💬 Reply below to answer the user."
     )
 
 
@@ -533,6 +556,45 @@ def build_settings_text(
             value = truncate(str(raw[key]).replace("\n", " "), 80)
             lines.append(f"• <code>{esc(key)}</code> = {esc(value)}")
     return "\n".join(lines)
+
+
+def build_settings_economy_text(settings: BotSettings) -> str:
+    credit_state = "ON" if settings.credit_on_pending else "OFF"
+    return (
+        "💰 <b>Economy &amp; Rewards</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"💰 <b>OTP Reward:</b> <code>{format_reward(settings.otp_reward_bdt)} BDT</code>\n"
+        f"💸 <b>Min Withdraw:</b> <code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>\n"
+        f"⏳ <b>Credit on Pending:</b> {credit_state}\n\n"
+        "<i>Changes apply immediately to the user bot and OTP poller.</i>"
+    )
+
+
+def build_settings_allocation_text(settings: BotSettings) -> str:
+    services = ", ".join(settings.enabled_services) or "—"
+    group_id = str(settings.otp_group_id) if settings.otp_group_id is not None else "—"
+    group_url = settings.otp_group_url or "—"
+    return (
+        "📱 <b>Allocation &amp; Services</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🔢 <b>Numbers Per Allocation:</b> <code>{settings.numbers_per_allocation}</code>\n"
+        f"🧩 <b>Enabled Services:</b> {esc(services)}\n"
+        f"📢 <b>OTP Group ID:</b> <code>{esc(group_id)}</code>\n"
+        f"🔗 <b>OTP Group Link:</b> <code>{esc(truncate(group_url, 120))}</code>\n\n"
+        "<i>These settings control number locking and OTP delivery.</i>"
+    )
+
+
+def build_settings_general_text(settings: BotSettings) -> str:
+    maintenance_state = "ON" if settings.maintenance_mode else "OFF"
+    return (
+        "🛠️ <b>Bot &amp; General</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🛠️ <b>Maintenance Mode:</b> {maintenance_state}\n"
+        f"🔀 <b>Lamix Number Source:</b> <code>{esc(settings.lamix_number_source)}</code>\n\n"
+        "📝 <b>Welcome Message:</b>\n"
+        f"<i>{esc(truncate(settings.welcome_message, 300))}</i>"
+    )
 
 
 def build_services_manage_text(settings: BotSettings) -> str:

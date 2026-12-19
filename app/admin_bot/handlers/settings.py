@@ -22,17 +22,26 @@ from app.admin_bot.constants import (
     CB_SET_SERVICE_DELETE_PREFIX,
     CB_SET_WELCOME,
     CB_SETTINGS,
+    CB_SETTINGS_ALLOCATION,
+    CB_SETTINGS_ECONOMY,
+    CB_SETTINGS_GENERAL,
     CB_TOGGLE_CREDIT,
     CB_TOGGLE_MAINTENANCE,
 )
 from app.admin_bot.keyboards.inline import (
     fsm_cancel_keyboard,
     services_manage_keyboard,
+    settings_allocation_keyboard,
+    settings_economy_keyboard,
+    settings_general_keyboard,
     settings_keyboard,
 )
 from app.admin_bot.states import AdminSettingsStates
 from app.admin_bot.views import (
     build_services_manage_text,
+    build_settings_allocation_text,
+    build_settings_economy_text,
+    build_settings_general_text,
     build_settings_text,
 )
 from app.config import Settings
@@ -104,6 +113,57 @@ async def cb_settings(
         call,
         build_settings_text(current, raw),
         settings_keyboard(current),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_SETTINGS_ECONOMY)
+async def cb_settings_economy(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    await state.clear()
+    current = await load_settings(session, app_settings)
+    await safe_edit(
+        call,
+        build_settings_economy_text(current),
+        settings_economy_keyboard(current),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_SETTINGS_ALLOCATION)
+async def cb_settings_allocation(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    await state.clear()
+    current = await load_settings(session, app_settings)
+    await safe_edit(
+        call,
+        build_settings_allocation_text(current),
+        settings_allocation_keyboard(current),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_SETTINGS_GENERAL)
+async def cb_settings_general(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    await state.clear()
+    current = await load_settings(session, app_settings)
+    await safe_edit(
+        call,
+        build_settings_general_text(current),
+        settings_general_keyboard(current),
     )
     await answer_callback(call)
 

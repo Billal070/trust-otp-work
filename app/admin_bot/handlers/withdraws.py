@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from math import ceil
+
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.actions import (
@@ -15,10 +17,13 @@ from app.admin_bot.actions import (
 from app.admin_bot.constants import (
     CB_WD_APPROVE_PREFIX,
     CB_WD_REJECT_PREFIX,
+    CB_WITHDRAW_LIST,
+    CB_WITHDRAW_PAGE_PREFIX,
 )
 from app.admin_bot.keyboards.inline import (
-    withdraw_action_keyboard,
+    WITHDRAWS_PER_PAGE,
     withdraw_list_back_keyboard,
+    withdraw_page_keyboard,
 )
 from app.admin_bot.views import (
     build_no_pending_withdraws_text,
@@ -38,31 +43,82 @@ from app.user_bot.utils import answer_callback, safe_edit
 router = Router(name="admin_withdraws")
 
 
-async def show_withdraws_message(
-    message: Message, *, session: AsyncSession
-) -> None:
+async def _render_withdraws_page(
+    session: AsyncSession, page: int = 0
+) -> tuple[str, InlineKeyboardMarkup] | None:
+    """Return ``(text, keyboard)`` for one withdraw page, or None if empty."""
     count, total = await withdraw_repo.get_pending_totals(session)
     if count == 0:
+        return None
+    total_pages = max(1, ceil(count / WITHDRAWS_PER_PAGE))
+    page = min(max(page, 0), total_pages - 1)
+    requests = await withdraw_repo.get_pending_requests(session, limit=count)
+    window = requests[
+        page * WITHDRAWS_PER_PAGE : (page + 1) * WITHDRAWS_PER_PAGE
+    ]
+    cards: list[str] = []
+    for request in window:
+        user = await session.get(User, request.user_id)
+        cards.append(build_withdraw_admin_card(request, user))
+    text = build_pending_withdraws_header(
+        count, total, page=page, total_pages=total_pages
+    )
+    if cards:
+        text += "\n\n" + "\n\n".join(cards)
+    return text, withdraw_page_keyboard(page, total_pages, window)
+
+
+async def show_withdraws_message(
+    message: Message, *, session: AsyncSession, page: int = 0
+) -> None:
+    rendered = await _render_withdraws_page(session, page)
+    if rendered is None:
         await message.answer(
             build_no_pending_withdraws_text(),
             reply_markup=withdraw_list_back_keyboard(),
             parse_mode="HTML",
         )
         return
+    text, keyboard = rendered
+    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
 
-    requests = await withdraw_repo.get_pending_requests(session, limit=25)
-    await message.answer(
-        build_pending_withdraws_header(len(requests), total),
-        reply_markup=withdraw_list_back_keyboard(),
-        parse_mode="HTML",
-    )
-    for request in requests:
-        user = await session.get(User, request.user_id)
-        await message.answer(
-            build_withdraw_admin_card(request, user),
-            reply_markup=withdraw_action_keyboard(request.id),
-            parse_mode="HTML",
+
+@router.callback_query(F.data == CB_WITHDRAW_LIST)
+async def cb_withdraw_refresh(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    rendered = await _render_withdraws_page(session, 0)
+    if rendered is None:
+        await safe_edit(
+            call, build_no_pending_withdraws_text(), withdraw_list_back_keyboard()
         )
+    else:
+        text, keyboard = rendered
+        await safe_edit(call, text, keyboard)
+    await answer_callback(call, "🔄 Updated!")
+
+
+@router.callback_query(F.data.startswith(CB_WITHDRAW_PAGE_PREFIX))
+async def cb_withdraw_page(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    raw = (call.data or "")[len(CB_WITHDRAW_PAGE_PREFIX) :]
+    page = int(raw) if raw.isdigit() else 0
+    rendered = await _render_withdraws_page(session, page)
+    if rendered is None:
+        await safe_edit(
+            call, build_no_pending_withdraws_text(), withdraw_list_back_keyboard()
+        )
+    else:
+        text, keyboard = rendered
+        await safe_edit(call, text, keyboard)
+    await answer_callback(call)
 
 
 def _parse_request_id(data: str | None, prefix: str) -> int | None:

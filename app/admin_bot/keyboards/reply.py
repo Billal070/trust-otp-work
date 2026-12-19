@@ -1,16 +1,40 @@
-"""Admin persistent main-menu reply keyboard."""
+"""Admin main-menu reply keyboard (every button is explicitly styled)."""
 
 from __future__ import annotations
 
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import ReplyKeyboardMarkup
 
-from app.admin_bot.constants import ADMIN_MENU_ROWS
+from app.admin_bot.constants import (
+    ADMIN_MENU_ROWS,
+    BTN_BROADCAST,
+    BTN_DASHBOARD,
+    BTN_NUMBERS,
+    BTN_SETTINGS,
+    BTN_SUPPORT_TICKETS,
+    BTN_USERS,
+    BTN_WITHDRAWS,
+)
+from app.button_styles import styled_reply_btn
+
+ADMIN_MENU_STYLES: dict[str, str] = {
+    BTN_DASHBOARD: "primary",
+    BTN_NUMBERS: "primary",
+    BTN_WITHDRAWS: "success",
+    BTN_USERS: "primary",
+    BTN_SETTINGS: "primary",
+    BTN_BROADCAST: "success",
+    BTN_SUPPORT_TICKETS: "danger",
+}
 
 
 def admin_main_menu_keyboard() -> ReplyKeyboardMarkup:
+    # is_persistent=False enables the client's hide/show keyboard toggle.
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text=label) for label in row]
+            [
+                styled_reply_btn(label, ADMIN_MENU_STYLES.get(label, "primary"))
+                for label in row
+            ]
             for row in ADMIN_MENU_ROWS
         ],
         resize_keyboard=True,
