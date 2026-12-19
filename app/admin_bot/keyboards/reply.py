@@ -14,6 +14,7 @@ def admin_main_menu_keyboard() -> ReplyKeyboardMarkup:
             for row in ADMIN_MENU_ROWS
         ],
         resize_keyboard=True,
-        is_persistent=True,
+        is_persistent=False,
+        one_time_keyboard=False,
         input_field_placeholder="Choose an admin option…",
     )

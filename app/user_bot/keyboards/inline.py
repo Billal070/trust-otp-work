@@ -52,17 +52,23 @@ from app.user_bot.constants import (
 from app.utils import format_msisdn, service_label, split_leading_flag, truncate
 
 
-def _button(text: str, callback_data: str) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=callback_data)
+def _button(
+    text: str, callback_data: str, style: str | None = None
+) -> InlineKeyboardButton:
+    if style is None:
+        return InlineKeyboardButton(text=text, callback_data=callback_data)
+    return InlineKeyboardButton(
+        text=text, callback_data=callback_data, style=style
+    )
 
 
 def back_button(callback_data: str = CB_HOME) -> InlineKeyboardButton:
-    return _button(BTN_BACK, callback_data)
+    return _button(BTN_BACK, callback_data, "danger")
 
 
 def home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[_button(BTN_SELECT_SERVICE, CB_SERVICES)]]
+        inline_keyboard=[[_button(BTN_SELECT_SERVICE, CB_SERVICES, "primary")]]
     )
 
 
@@ -74,6 +80,7 @@ def services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
                 _button(
                     truncate(service_label(service_name), MAX_BUTTON_TEXT),
                     f"{CB_SERVICE_PREFIX}{index}",
+                    "primary",
                 )
             ]
         )
@@ -94,13 +101,14 @@ def ranges_keyboard(
                 custom.get(option.range_name, option.range_name), MAX_BUTTON_TEXT
             ),
             f"{CB_RANGE_PREFIX}{service_index}:{option.key}",
+            "primary",
         )
         for option in ranges
     ]
     rows: list[list[InlineKeyboardButton]] = [
         buttons[index : index + 2] for index in range(0, len(buttons), 2)
     ]
-    rows.append([_button(BTN_BACK_COUNTRY, CB_SERVICES)])
+    rows.append([_button(BTN_BACK_COUNTRY, CB_SERVICES, "danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -111,9 +119,10 @@ def number_keyboard(service_index: int, range_key: str) -> InlineKeyboardMarkup:
                 _button(
                     BTN_CHANGE_NUMBER,
                     f"{CB_CHANGE_PREFIX}{service_index}:{range_key}",
+                    "danger",
                 )
             ],
-            [_button(BTN_RELEASE_NUMBER, CB_RELEASE)],
+            [_button(BTN_RELEASE_NUMBER, CB_RELEASE, "primary")],
             [back_button(CB_SERVICES)],
         ]
     )
@@ -143,23 +152,32 @@ def numbers_keyboard(
                 InlineKeyboardButton(
                     text=truncate(label, 64),
                     copy_text=CopyTextButton(text=text),
+                    style="success",
                 )
             ]
         )
 
     otp_button = (
-        InlineKeyboardButton(text=BTN_VIEW_OTP, url=settings.otp_group_url)
+        InlineKeyboardButton(
+            text=BTN_VIEW_OTP, url=settings.otp_group_url, style="primary"
+        )
         if settings.otp_group_url
-        else _button(BTN_VIEW_OTP, CB_VIEW_OTP)
+        else _button(BTN_VIEW_OTP, CB_VIEW_OTP, "primary")
     )
     rows.append(
         [
-            _button(BTN_COUNTRY, f"{CB_COUNTRY_PREFIX}{service_index}"),
+            _button(BTN_COUNTRY, f"{CB_COUNTRY_PREFIX}{service_index}", "primary"),
             otp_button,
         ]
     )
     rows.append(
-        [_button(BTN_CHANGE_NUMBER, f"{CB_CHANGE_PREFIX}{service_index}:{range_key}")]
+        [
+            _button(
+                BTN_CHANGE_NUMBER,
+                f"{CB_CHANGE_PREFIX}{service_index}:{range_key}",
+                "danger",
+            )
+        ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -167,7 +185,7 @@ def numbers_keyboard(
 def released_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_SELECT_SERVICE, CB_SERVICES)],
+            [_button(BTN_SELECT_SERVICE, CB_SERVICES, "primary")],
             [back_button(CB_HOME)],
         ]
     )
@@ -176,7 +194,7 @@ def released_keyboard() -> InlineKeyboardMarkup:
 def traffic_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_REFRESH, CB_REFRESH_TRAFFIC)],
+            [_button(BTN_REFRESH, CB_REFRESH_TRAFFIC, "success")],
             [back_button(CB_HOME)],
         ]
     )
@@ -185,8 +203,8 @@ def traffic_keyboard() -> InlineKeyboardMarkup:
 def balance_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_WITHDRAW, CB_WITHDRAW_START)],
-            [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY)],
+            [_button(BTN_WITHDRAW, CB_WITHDRAW_START, "success")],
+            [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY, "primary")],
             [back_button(CB_HOME)],
         ]
     )
@@ -196,10 +214,14 @@ def withdraw_methods_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button("🩷 bKash", f"{CB_WITHDRAW_METHOD_PREFIX}bkash"),
-                _button("🧡 Nagad", f"{CB_WITHDRAW_METHOD_PREFIX}nagad"),
+                _button("🩷 bKash", f"{CB_WITHDRAW_METHOD_PREFIX}bkash", "primary"),
+                _button("🧡 Nagad", f"{CB_WITHDRAW_METHOD_PREFIX}nagad", "primary"),
             ],
-            [_button("💛 Binance", f"{CB_WITHDRAW_METHOD_PREFIX}binance")],
+            [
+                _button(
+                    "💛 Binance", f"{CB_WITHDRAW_METHOD_PREFIX}binance", "primary"
+                )
+            ],
             [back_button(CB_NAV_BALANCE)],
         ]
     )
@@ -209,8 +231,8 @@ def withdraw_input_keyboard(back_callback: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button(BTN_BACK, back_callback),
-                _button(BTN_CANCEL, CB_WITHDRAW_CANCEL),
+                _button(BTN_BACK, back_callback, "danger"),
+                _button(BTN_CANCEL, CB_WITHDRAW_CANCEL, "danger"),
             ]
         ]
     )
@@ -219,7 +241,7 @@ def withdraw_input_keyboard(back_callback: str) -> InlineKeyboardMarkup:
 def withdraw_history_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_REFRESH, CB_WITHDRAW_HISTORY_REFRESH)],
+            [_button(BTN_REFRESH, CB_WITHDRAW_HISTORY_REFRESH, "success")],
             [back_button(CB_NAV_BALANCE)],
         ]
     )
@@ -228,7 +250,7 @@ def withdraw_history_keyboard() -> InlineKeyboardMarkup:
 def withdraw_submitted_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY)],
+            [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY, "primary")],
             [back_button(CB_NAV_BALANCE)],
         ]
     )
@@ -237,7 +259,7 @@ def withdraw_submitted_keyboard() -> InlineKeyboardMarkup:
 def leaderboard_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_REFRESH, CB_REFRESH_LEADERBOARD)],
+            [_button(BTN_REFRESH, CB_REFRESH_LEADERBOARD, "success")],
             [back_button(CB_HOME)],
         ]
     )
@@ -247,8 +269,8 @@ def support_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button(BTN_BACK, CB_HOME),
-                _button(BTN_CANCEL, CB_SUPPORT_CANCEL),
+                _button(BTN_BACK, CB_HOME, "danger"),
+                _button(BTN_CANCEL, CB_SUPPORT_CANCEL, "danger"),
             ]
         ]
     )
@@ -256,7 +278,9 @@ def support_prompt_keyboard() -> InlineKeyboardMarkup:
 
 def admin_reply_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[_button(BTN_CANCEL, CB_SUPPORT_REPLY_CANCEL)]]
+        inline_keyboard=[
+            [_button(BTN_CANCEL, CB_SUPPORT_REPLY_CANCEL, "danger")]
+        ]
     )
 
 
@@ -267,6 +291,7 @@ def admin_ticket_keyboard(ticket_id: int, user_id: int) -> InlineKeyboardMarkup:
                 _button(
                     BTN_REPLY,
                     f"{CB_SUPPORT_REPLY_PREFIX}{ticket_id}:{user_id}",
+                    "primary",
                 )
             ]
         ]

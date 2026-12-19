@@ -295,7 +295,8 @@ def test_admin_main_menu_exact_rows() -> None:
         (BTN_SUPPORT_TICKETS,),
     )
     assert markup.resize_keyboard is True
-    assert markup.is_persistent is True
+    assert markup.is_persistent is False
+    assert markup.one_time_keyboard is False
 
 
 @pytest.mark.asyncio
@@ -425,6 +426,22 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert CB_USERS_SEARCH in card_callbacks
     banned_card = user_card_keyboard(555, is_banned=True, has_locked=False)
     assert "✅ Unban" in _labels(banned_card)
+
+    # Semantic Bot API 9.4 styles across admin actions.
+    assert dashboard.inline_keyboard[0][0].style == "success"
+    assert dashboard.inline_keyboard[-1][0].style == "danger"
+    assert numbers.inline_keyboard[0][0].style == "success"
+    assert withdraw.inline_keyboard[0][0].style == "success"
+    assert withdraw.inline_keyboard[0][1].style == "danger"
+    assert ticket.inline_keyboard[0][0].style == "primary"
+    card_styles = {
+        button.text: button.style
+        for row in card.inline_keyboard
+        for button in row
+    }
+    assert card_styles["➕ Add Balance"] == "success"
+    assert card_styles["➖ Cut Balance"] == "danger"
+    assert card_styles["🚫 Ban"] == "danger"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

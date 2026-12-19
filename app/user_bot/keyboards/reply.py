@@ -16,17 +16,18 @@ from app.user_bot.constants import (
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text=BTN_GET_NUMBER)],
+            [KeyboardButton(text=BTN_GET_NUMBER, style="primary")],
             [
-                KeyboardButton(text=BTN_LIVE_TRAFFIC),
-                KeyboardButton(text=BTN_BALANCE),
+                KeyboardButton(text=BTN_LIVE_TRAFFIC, style="primary"),
+                KeyboardButton(text=BTN_BALANCE, style="success"),
             ],
             [
-                KeyboardButton(text=BTN_LEADERBOARD),
-                KeyboardButton(text=BTN_SUPPORT),
+                KeyboardButton(text=BTN_LEADERBOARD, style="primary"),
+                KeyboardButton(text=BTN_SUPPORT, style="success"),
             ],
         ],
         resize_keyboard=True,
-        is_persistent=True,
+        is_persistent=False,
+        one_time_keyboard=False,
         input_field_placeholder="Choose an option from the menu…",
     )

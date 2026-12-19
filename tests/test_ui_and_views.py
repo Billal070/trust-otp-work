@@ -71,8 +71,21 @@ def test_main_menu_keyboard_matches_required_layout() -> None:
         ["📊 Live Traffic", "💰 Balance"],
         ["🏆 Leaderboard", "🔴 Support"],
     ]
-    assert markup.is_persistent is True
+    assert markup.is_persistent is False
     assert markup.resize_keyboard is True
+    assert markup.one_time_keyboard is False
+    styles = {
+        button.text: button.style
+        for row in markup.keyboard
+        for button in row
+    }
+    assert styles == {
+        BTN_GET_NUMBER: "primary",
+        BTN_LIVE_TRAFFIC: "primary",
+        BTN_BALANCE: "success",
+        BTN_SUPPORT: "success",
+        BTN_LEADERBOARD: "primary",
+    }
     flat = [text for row in labels for text in row]
     assert not any("2FA" in text or "Bulk" in text for text in flat)
 
@@ -89,6 +102,8 @@ def test_home_and_services_keyboards() -> None:
     assert rows[1][0][1] == "svc:1"
     assert rows[2][0][1] == "svc:2"
     assert rows[-1] == [(BTN_BACK, CB_HOME)]
+    assert markup.inline_keyboard[0][0].style == "primary"
+    assert markup.inline_keyboard[-1][0].style == "danger"
     assert max(len(c.encode()) for c in _all_callbacks(markup)) <= 64
 
 
@@ -117,6 +132,9 @@ def test_ranges_keyboard_supports_uuid_and_local_range_keys() -> None:
     assert rows[0][1][0] == "🇺🇸 USA"
     assert len(rows[0][1][0]) <= 48
     assert rows[-1] == [("⏮️ BACK", CB_SERVICES)]
+    assert markup.inline_keyboard[0][0].style == "primary"
+    assert markup.inline_keyboard[0][1].style == "primary"
+    assert markup.inline_keyboard[-1][0].style == "danger"
     assert max(len(c.encode()) for c in _all_callbacks(markup)) <= 64
 
 
@@ -146,14 +164,19 @@ def test_numbers_keyboard_tap_to_copy_flag_and_otp_url(bot_settings) -> None:
     assert rows[0][0].text == "🇧🇩 +8801496610532"
     assert rows[0][0].copy_text.text == "+8801496610532"
     assert rows[0][0].callback_data is None
+    assert rows[0][0].style == "success"
     assert rows[1][0].text == "🇧🇩 +8801712345678"
     assert rows[1][0].copy_text.text == "+8801712345678"
+    assert rows[1][0].style == "success"
     assert (rows[2][0].text, rows[2][0].callback_data) == (BTN_COUNTRY, "ctry:1")
+    assert rows[2][0].style == "primary"
     assert (rows[2][1].text, rows[2][1].callback_data) == (BTN_VIEW_OTP, "otp:view")
+    assert rows[2][1].style == "primary"
     assert (rows[3][0].text, rows[3][0].callback_data) == (
         BTN_CHANGE_NUMBER,
         "chg:1:n:abc",
     )
+    assert rows[3][0].style == "danger"
 
     with_url = replace(bot_settings, otp_group_url="https://t.me/otp_group")
     markup_url = kb.numbers_keyboard(
@@ -164,6 +187,7 @@ def test_numbers_keyboard_tap_to_copy_flag_and_otp_url(bot_settings) -> None:
     assert nav[1].text == BTN_VIEW_OTP
     assert nav[1].url == "https://t.me/otp_group"
     assert nav[1].callback_data is None
+    assert nav[1].style == "primary"
     # No flag in the label -> no flag prefix on the number button.
     assert markup_url.inline_keyboard[0][0].text == "+8801496610532"
 
