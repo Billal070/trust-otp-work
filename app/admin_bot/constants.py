@@ -42,6 +42,7 @@ CB_UPLOAD_ALL = "adm:up:svc:all"
 CB_RANGES = "adm:ranges"
 CB_RANGE_DELETE_PREFIX = "adm:rng:del:"  # + range_key
 CB_RANGE_CONFIRM_PREFIX = "adm:rng:ok:"  # + range_key
+CB_RANGE_LABEL_PREFIX = "adm_edit_range_label:"  # + range_key
 
 # Withdraws (exact callback prefixes required)
 CB_WITHDRAW_LIST = "adm:withdraws"
@@ -70,6 +71,8 @@ CB_SET_SERVICE_ADD = "adm:set:svc:add"
 CB_SET_SERVICE_DELETE_PREFIX = "adm:set:svc:del:"  # + index
 CB_SET_WELCOME = "adm:set:welcome"
 CB_SET_GROUP = "adm:set:group"
+CB_SET_NUMBERS_PER_ALLOC = "adm:set:npalloc"
+CB_SET_OTP_GROUP_URL = "adm:set:groupurl"
 CB_TOGGLE_CREDIT = "adm:set:toggle:credit"
 CB_TOGGLE_MAINTENANCE = "adm:set:toggle:maint"
 

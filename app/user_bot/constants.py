@@ -19,10 +19,13 @@ MENU_BUTTONS: tuple[str, ...] = (
 
 # Shared inline buttons
 BTN_BACK = "🔙 Back"
+BTN_BACK_COUNTRY = "⏮️ BACK"
 BTN_SELECT_SERVICE = "✅ Select Service"
 BTN_REFRESH = "🔄 Refresh"
-BTN_CHANGE_NUMBER = "🔄 Change Number"
+BTN_CHANGE_NUMBER = "🔄 CHANGE NUMBER"
 BTN_RELEASE_NUMBER = "🔓 Release Number"
+BTN_COUNTRY = "🌐 COUNTRY"
+BTN_VIEW_OTP = "📩 VIEW OTP"
 BTN_WITHDRAW = "💸 Withdraw"
 BTN_WITHDRAW_HISTORY = "📜 Withdraw History"
 BTN_CANCEL = "❌ Cancel"
@@ -34,6 +37,8 @@ CB_SERVICES = "svc:list"
 CB_SERVICE_PREFIX = "svc:"  # svc:{service_index}
 CB_RANGE_PREFIX = "rng:"  # rng:{service_index}:{range_key}
 CB_CHANGE_PREFIX = "chg:"  # chg:{service_index}:{range_key}
+CB_COUNTRY_PREFIX = "ctry:"  # ctry:{service_index}
+CB_VIEW_OTP = "otp:view"  # fallback when otp_group_url is not configured
 CB_RELEASE = "rel:num"
 
 CB_REFRESH_TRAFFIC = "refresh:traffic"

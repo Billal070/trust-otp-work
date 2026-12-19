@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -22,8 +22,11 @@ from app.admin_bot.constants import (
     CB_RANGES,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
+    CB_RANGE_LABEL_PREFIX,
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
+    CB_SET_NUMBERS_PER_ALLOC,
+    CB_SET_OTP_GROUP_URL,
     CB_SET_REWARD,
     CB_SET_SERVICES,
     CB_SET_SERVICE_ADD,
@@ -126,16 +129,23 @@ def numbers_result_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def ranges_keyboard(stocks: Sequence[RangeStock]) -> InlineKeyboardMarkup:
+def ranges_keyboard(
+    stocks: Sequence[RangeStock], labels: Mapping[str, str] | None = None
+) -> InlineKeyboardMarkup:
+    custom = labels or {}
     rows: list[list[InlineKeyboardButton]] = []
     for stock in stocks:
-        label = f"🗑️ Delete Range · {stock.range_name}"
+        display = custom.get(stock.range_name, stock.range_name)
         rows.append(
             [
                 _button(
-                    truncate(label, MAX_BUTTON_TEXT),
+                    truncate(f"✏️ Edit Label · {display}", MAX_BUTTON_TEXT),
+                    f"{CB_RANGE_LABEL_PREFIX}{stock.key}",
+                ),
+                _button(
+                    truncate(f"🗑️ Delete · {stock.range_name}", MAX_BUTTON_TEXT),
                     f"{CB_RANGE_DELETE_PREFIX}{stock.key}",
-                )
+                ),
             ]
         )
     rows.append([back_button(CB_NUMBERS)])
@@ -243,8 +253,10 @@ def settings_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
                 _button("💸 Min Withdraw (BDT)", CB_SET_MIN_WITHDRAW),
             ],
             [_button("🧩 Manage Services", CB_SET_SERVICES)],
+            [_button("🔢 Numbers Per Allocation", CB_SET_NUMBERS_PER_ALLOC)],
             [_button("📝 Welcome Message", CB_SET_WELCOME)],
             [_button("📢 OTP Group ID", CB_SET_GROUP)],
+            [_button("🔗 OTP Group Link", CB_SET_OTP_GROUP_URL)],
             [_button(f"⏳ Credit on Pending: {credit_state}", CB_TOGGLE_CREDIT)],
             [
                 _button(

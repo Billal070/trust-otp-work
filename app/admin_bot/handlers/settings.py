@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin_bot.constants import (
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
+    CB_SET_NUMBERS_PER_ALLOC,
+    CB_SET_OTP_GROUP_URL,
     CB_SET_REWARD,
     CB_SET_SERVICES,
     CB_SET_SERVICE_ADD,
@@ -37,12 +39,14 @@ from app.config import Settings
 from app.db.repositories import settings_repo
 from app.services import settings_service
 from app.services.settings_service import (
+    MAX_NUMBERS_PER_ALLOCATION,
+    MIN_NUMBERS_PER_ALLOCATION,
     BotSettings,
     load_settings,
     update_setting,
 )
 from app.user_bot.utils import answer_callback, safe_edit
-from app.utils import format_bdt, format_reward, quantize_money
+from app.utils import esc, format_bdt, format_reward, quantize_money
 
 router = Router(name="admin_settings")
 
@@ -405,6 +409,110 @@ async def group_id_input(
     await message.answer(
         f"✅ <b>OTP Group ID updated</b> to <code>{chat_id}</code>.\n\n"
         + build_settings_text(current, raw),
+        reply_markup=settings_keyboard(current),
+        parse_mode="HTML",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Numbers per allocation & OTP group link
+# ─────────────────────────────────────────────────────────────────────────────
+@router.callback_query(F.data == CB_SET_NUMBERS_PER_ALLOC)
+async def cb_set_numbers_per_allocation(
+    call: CallbackQuery, state: FSMContext
+) -> None:
+    await state.clear()
+    await state.set_state(AdminSettingsStates.entering_numbers_per_allocation)
+    await safe_edit(
+        call,
+        "🔢 <b>Numbers Per Allocation</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "✍️ Send how many numbers are allocated at once per request.\n"
+        f"<i>Allowed range: {MIN_NUMBERS_PER_ALLOCATION}–"
+        f"{MAX_NUMBERS_PER_ALLOCATION}.</i>",
+        fsm_cancel_keyboard(CB_SETTINGS),
+    )
+    await answer_callback(call)
+
+
+@router.message(
+    AdminSettingsStates.entering_numbers_per_allocation, ~F.text.startswith("/")
+)
+async def numbers_per_allocation_input(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    raw = (message.text or "").strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 0
+    if not MIN_NUMBERS_PER_ALLOCATION <= value <= MAX_NUMBERS_PER_ALLOCATION:
+        await message.answer(
+            "❌ <b>Invalid count.</b> Send an integer between "
+            f"{MIN_NUMBERS_PER_ALLOCATION} and {MAX_NUMBERS_PER_ALLOCATION}.",
+            reply_markup=fsm_cancel_keyboard(CB_SETTINGS),
+            parse_mode="HTML",
+        )
+        return
+
+    await update_setting(session, "numbers_per_allocation", str(value))
+    await state.clear()
+    current, raw_settings = await _current_screen(session, app_settings)
+    await message.answer(
+        f"✅ <b>Numbers Per Allocation updated</b> to <code>{value}</code>.\n\n"
+        + build_settings_text(current, raw_settings),
+        reply_markup=settings_keyboard(current),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == CB_SET_OTP_GROUP_URL)
+async def cb_set_otp_group_url(call: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(AdminSettingsStates.entering_otp_group_url)
+    await safe_edit(
+        call,
+        "🔗 <b>OTP Group Link</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "✍️ Send the Telegram group/channel URL opened by the user bot's "
+        "<b>📩 VIEW OTP</b> button (e.g. "
+        "<code>https://t.me/your_otp_group</code>).\n\n"
+        "Send <code>clear</code> to remove the link.",
+        fsm_cancel_keyboard(CB_SETTINGS),
+    )
+    await answer_callback(call)
+
+
+@router.message(AdminSettingsStates.entering_otp_group_url, ~F.text.startswith("/"))
+async def otp_group_url_input(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    value = (message.text or "").strip()
+    if value.lower() in {"clear", "none", "-", "reset"}:
+        value = ""
+    elif not value.lower().startswith(("https://", "http://")) or len(value) > 512:
+        await message.answer(
+            "❌ <b>Invalid link.</b> Send a URL starting with "
+            "<code>https://</code> or <code>http://</code>, or "
+            "<code>clear</code> to remove it.",
+            reply_markup=fsm_cancel_keyboard(CB_SETTINGS),
+            parse_mode="HTML",
+        )
+        return
+
+    await update_setting(session, "otp_group_url", value)
+    await state.clear()
+    current, raw_settings = await _current_screen(session, app_settings)
+    shown = value or "removed"
+    await message.answer(
+        f"✅ <b>OTP Group Link updated</b> ({esc(shown)}).\n\n"
+        + build_settings_text(current, raw_settings),
         reply_markup=settings_keyboard(current),
         parse_mode="HTML",
     )

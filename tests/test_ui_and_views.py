@@ -14,6 +14,7 @@ from app.user_bot import views
 from app.user_bot.constants import (
     BTN_BACK,
     BTN_CHANGE_NUMBER,
+    BTN_COUNTRY,
     BTN_GET_NUMBER,
     BTN_LIVE_TRAFFIC,
     BTN_BALANCE,
@@ -22,6 +23,7 @@ from app.user_bot.constants import (
     BTN_REPLY,
     BTN_SELECT_SERVICE,
     BTN_SUPPORT,
+    BTN_VIEW_OTP,
     BTN_WITHDRAW,
     BTN_WITHDRAW_HISTORY,
     CB_HOME,
@@ -105,13 +107,16 @@ def test_ranges_keyboard_supports_uuid_and_local_range_keys() -> None:
             available_count=3,
         ),
     ]
-    markup = kb.ranges_keyboard(1, options)
+    markup = kb.ranges_keyboard(
+        1, options, {"UK Mobile": "🇬🇧 United Kingdom", "Local Fallback Range With A Very Long Name Indeed": "🇺🇸 USA"}
+    )
     rows = _rows(markup)
     assert rows[0][0][1] == "rng:1:0f8b4a1e-6c2d-4a77-9d31-2b5e8c9a4f10"
-    assert rows[1][0][1] == "rng:1:n:deadbeef"
-    assert "12 available" in rows[0][0][0]
-    assert len(rows[1][0][0]) <= 48
-    assert rows[-1] == [(BTN_BACK, CB_SERVICES)]
+    assert rows[0][1][1] == "rng:1:n:deadbeef"
+    assert rows[0][0][0] == "🇬🇧 United Kingdom"
+    assert rows[0][1][0] == "🇺🇸 USA"
+    assert len(rows[0][1][0]) <= 48
+    assert rows[-1] == [("⏮️ BACK", CB_SERVICES)]
     assert max(len(c.encode()) for c in _all_callbacks(markup)) <= 64
 
 
@@ -125,6 +130,42 @@ def test_number_keyboard_has_change_release_and_back() -> None:
         kb.number_keyboard(2, "0f8b4a1e-6c2d-4a77-9d31-2b5e8c9a4f10")
     )
     assert rows_uuid[0][0][1] == "chg:2:0f8b4a1e-6c2d-4a77-9d31-2b5e8c9a4f10"
+
+
+def test_numbers_keyboard_tap_to_copy_flag_and_otp_url(bot_settings) -> None:
+    from dataclasses import replace
+
+    numbers = [
+        SimpleNamespace(msisdn="8801496610532"),
+        SimpleNamespace(msisdn="+8801712345678"),
+    ]
+    markup = kb.numbers_keyboard(
+        1, "n:abc", numbers, bot_settings, display_label="🇧🇩 Bangladesh"
+    )
+    rows = markup.inline_keyboard
+    assert rows[0][0].text == "🇧🇩 +8801496610532"
+    assert rows[0][0].copy_text.text == "+8801496610532"
+    assert rows[0][0].callback_data is None
+    assert rows[1][0].text == "🇧🇩 +8801712345678"
+    assert rows[1][0].copy_text.text == "+8801712345678"
+    assert (rows[2][0].text, rows[2][0].callback_data) == (BTN_COUNTRY, "ctry:1")
+    assert (rows[2][1].text, rows[2][1].callback_data) == (BTN_VIEW_OTP, "otp:view")
+    assert (rows[3][0].text, rows[3][0].callback_data) == (
+        BTN_CHANGE_NUMBER,
+        "chg:1:n:abc",
+    )
+
+    with_url = replace(bot_settings, otp_group_url="https://t.me/otp_group")
+    markup_url = kb.numbers_keyboard(
+        0, "r1", numbers[:1], with_url, display_label="Bangladesh"
+    )
+    nav = markup_url.inline_keyboard[1]
+    assert nav[0].callback_data == "ctry:0"
+    assert nav[1].text == BTN_VIEW_OTP
+    assert nav[1].url == "https://t.me/otp_group"
+    assert nav[1].callback_data is None
+    # No flag in the label -> no flag prefix on the number button.
+    assert markup_url.inline_keyboard[0][0].text == "+8801496610532"
 
 
 def test_every_submenu_keyboard_has_back_button() -> None:
@@ -147,7 +188,10 @@ def test_every_submenu_keyboard_has_back_button() -> None:
     }
     for name, markup in submenus.items():
         labels = [b.text for row in markup.inline_keyboard for b in row]
-        assert BTN_BACK in labels, f"{name} is missing a Back button"
+        has_back = any(
+            label in {BTN_BACK, "⏮️ BACK", "🔙 Back"} for label in labels
+        )
+        assert has_back, f"{name} is missing a Back button"
         assert max(len(c.encode()) for c in _all_callbacks(markup)) <= 64, name
 
 
@@ -238,19 +282,23 @@ def test_ranges_and_number_text(bot_settings) -> None:
         RangeOption(key="n:aa", range_name="US <Mobile>", range_id=None, available_count=2),
     ]
     text = views.build_ranges_text("Facebook", ranges)
-    assert "📘" in text
-    assert "<b>6</b> number(s)" in text
-    assert "<b>2</b> range(s)" in text
+    assert text == "✅ <b>Select Country for: Facebook:</b>"
     assert "No numbers are available" in views.build_ranges_text("Facebook", [])
 
-    number = SimpleNamespace(msisdn="447700900123", range_name="UK Mobile")
-    card = views.build_number_text(number, "WhatsApp", bot_settings)
-    assert "<code>447700900123</code>" in card
-    assert "💬" in card
-    assert "UK Mobile" in card
-    assert "2.00 BDT" in card
-    changed = views.build_number_text(number, "WhatsApp", bot_settings, changed=True)
-    assert "Number Changed!" in changed
+    number = SimpleNamespace(msisdn="8801496610532", range_name="BD Robi")
+    card = views.build_numbers_text(
+        [number],
+        "WhatsApp",
+        bot_settings,
+        display_label="🇧🇩 Bangladesh",
+    )
+    assert card == "🇧🇩 Bangladesh <b>Allocated</b> ☑️\n\n🕒 <b>Waiting for OTP.........</b>"
+
+    # Legacy single-number card remains available for older callers.
+    legacy = views.build_number_text(number, "WhatsApp", bot_settings)
+    assert "<code>8801496610532</code>" in legacy
+    assert "💬" in legacy
+    assert "2.00 BDT" in legacy
 
 
 @pytest.mark.asyncio

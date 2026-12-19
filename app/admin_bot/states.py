@@ -8,6 +8,7 @@ from aiogram.fsm.state import State, StatesGroup
 class NumberUploadStates(StatesGroup):
     waiting_range = State()
     waiting_numbers = State()
+    waiting_range_label = State()
 
 
 class AdminUserStates(StatesGroup):
@@ -22,6 +23,8 @@ class AdminSettingsStates(StatesGroup):
     entering_service_name = State()
     entering_welcome = State()
     entering_group_id = State()
+    entering_numbers_per_allocation = State()
+    entering_otp_group_url = State()
 
 
 class AdminSupportReplyStates(StatesGroup):

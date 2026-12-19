@@ -228,23 +228,34 @@ async def test_cb_select_range_read_then_request_number_on_real_session(
 
         assert len(edits) == 1
         card = edits[0]["text"]
-        assert "Number Allocated!" in card
-        assert "<code>447700900002</code>" in card
+        assert "UK Mobile <b>Allocated</b> ☑️" in card
+        copy_texts = [
+            button.copy_text.text
+            for row in edits[0]["reply_markup"].inline_keyboard
+            for button in row
+            if button.copy_text is not None
+        ]
+        # The released id=9 is immediately reusable, so all three r1 numbers
+        # (1, 2 and 9) are locked in this batch.
+        assert set(copy_texts) == {
+            "+447700900001",
+            "+447700900002",
+            "+447700900009",
+        }
+        assert "3 number(s) locked" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
         assert session.in_transaction() is False
 
     async with session_factory() as verify:
-        old = await verify.get(Number, 9)
-        assert old is not None
-        assert old.status == NumberStatus.AVAILABLE
-        assert old.locked_by_user_id is None
-        assert old.locked_at is None
+        locked = await number_repo.get_locked_numbers(verify, 555)
+        assert {number.id for number in locked} == {1, 2, 9}
+        assert {number.status for number in locked} == {NumberStatus.LOCKED}
+        assert all(number.locked_at is not None for number in locked)
 
-        new = await verify.get(Number, 2)
-        assert new is not None
-        assert new.status == NumberStatus.LOCKED
-        assert new.locked_by_user_id == 555
-        assert new.locked_at is not None
+        other = await verify.get(Number, 3)
+        assert other is not None
+        assert other.status == NumberStatus.AVAILABLE
+        assert other.locked_by_user_id is None
 
 
 @pytest.mark.asyncio
@@ -281,21 +292,24 @@ async def test_cb_change_number_read_then_request_number_on_real_session(
 
         assert len(edits) == 1
         card = edits[0]["text"]
-        assert "Number Changed!" in card
-        # Only the generic number (id=1) is still available in the range.
-        assert "<code>447700900001</code>" in card
+        assert "UK Mobile <b>Allocated</b> ☑️" in card
+        # The held id=2 was released and both r1 numbers (1 and 2) were
+        # re-locked as the fresh batch.
+        copy_texts = {
+            button.copy_text.text
+            for row in edits[0]["reply_markup"].inline_keyboard
+            for button in row
+            if button.copy_text is not None
+        }
+        assert copy_texts == {"+447700900001", "+447700900002"}
+        assert "Changed to 2 new number(s)" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
         assert session.in_transaction() is False
 
     async with session_factory() as verify:
-        old = await verify.get(Number, 2)
-        assert old is not None
-        assert old.status == NumberStatus.AVAILABLE
-        assert old.locked_by_user_id is None
-        new = await verify.get(Number, 1)
-        assert new is not None
-        assert new.status == NumberStatus.LOCKED
-        assert new.locked_by_user_id == 555
+        locked = await number_repo.get_locked_numbers(verify, 555)
+        assert {number.id for number in locked} == {1, 2}
+        assert all(number.status == NumberStatus.LOCKED for number in locked)
 
 
 @pytest.mark.asyncio

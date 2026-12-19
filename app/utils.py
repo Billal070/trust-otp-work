@@ -9,6 +9,8 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 _TWO_DP = Decimal("0.01")
 _AMOUNT_RE = re.compile(r"^\d+(?:\.\d{1,2})?$")
+# Leading regional-indicator flag emoji (e.g. 🇧🇩, 🇮🇹).
+_FLAG_RE = re.compile(r"^([\U0001F1E6-\U0001F1FF]{2})\s*")
 
 _SERVICE_EMOJIS = {
     "facebook": "📘",
@@ -105,6 +107,24 @@ def parse_bdt_amount(text: str) -> Decimal | None:
     if not value.is_finite() or value <= 0:
         return None
     return value
+
+
+def split_leading_flag(label: str) -> tuple[str, str]:
+    """Split a display label into ``(flag_emoji, remaining_text)``.
+
+    Returns ``("", label)`` when the label does not start with a flag.
+    """
+    text = label or ""
+    match = _FLAG_RE.match(text)
+    if not match:
+        return "", text
+    return match.group(1), text[match.end() :]
+
+
+def format_msisdn(msisdn: str) -> str:
+    """Render a phone number with one leading ``+`` and digits only."""
+    digits = re.sub(r"\D", "", msisdn or "")
+    return f"+{digits}" if digits else ""
 
 
 def parse_api_time(value: str) -> datetime:

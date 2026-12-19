@@ -265,7 +265,9 @@ def build_upload_result_text(
     )
 
 
-def build_ranges_text(stocks: Sequence[RangeStock]) -> str:
+def build_ranges_text(
+    stocks: Sequence[RangeStock], labels: Mapping[str, str] | None = None
+) -> str:
     lines = [
         "📋 <b>Ranges & Stock</b>",
         "━━━━━━━━━━━━━━━━━━━━",
@@ -282,9 +284,16 @@ def build_ranges_text(stocks: Sequence[RangeStock]) -> str:
         f"✅ <b>{total_available}</b> available · 🔒 <b>{total_locked}</b> locked"
     )
     lines.append("")
+    custom = labels or {}
     for stock in stocks:
+        display = custom.get(stock.range_name, stock.range_name)
+        label_line = (
+            f"\n   🏷️ Label: {esc(truncate(display, 48))}"
+            if stock.range_name in custom
+            else ""
+        )
         lines.append(
-            f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>\n"
+            f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>{label_line}\n"
             f"   ✅ {stock.available_count} available · "
             f"🔒 {stock.locked_count} locked · "
             f"⏸ {stock.inactive_count} inactive"
@@ -500,6 +509,7 @@ def build_settings_text(
     maintenance_state = "ON" if settings.maintenance_mode else "OFF"
     services = ", ".join(settings.enabled_services) or "—"
     group_id = str(settings.otp_group_id) if settings.otp_group_id is not None else "—"
+    group_url = settings.otp_group_url or "—"
     lines = [
         "⚙️ <b>Bot Settings</b>",
         "━━━━━━━━━━━━━━━━━━━━",
@@ -507,7 +517,9 @@ def build_settings_text(
         f"💰 <b>OTP Reward (BDT):</b> <code>{format_reward(settings.otp_reward_bdt)}</code>",
         f"💸 <b>Min Withdraw (BDT):</b> <code>{format_bdt(settings.min_withdraw_bdt)}</code>",
         f"🧩 <b>Enabled Services:</b> {esc(services)}",
+        f"🔢 <b>Numbers Per Allocation:</b> <code>{settings.numbers_per_allocation}</code>",
         f"📢 <b>OTP Group ID:</b> <code>{esc(group_id)}</code>",
+        f"🔗 <b>OTP Group Link:</b> <code>{esc(truncate(group_url, 200))}</code>",
         f"⏳ <b>Credit on Pending:</b> {credit_state}",
         f"🛠️ <b>Maintenance Mode:</b> {maintenance_state}",
         f"🔀 <b>Lamix Number Source:</b> <code>{esc(settings.lamix_number_source)}</code>",

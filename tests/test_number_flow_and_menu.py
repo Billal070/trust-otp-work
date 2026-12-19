@@ -43,7 +43,12 @@ def _number(msisdn: str = "447700900123", range_name: str = "UK Mobile"):
 
 
 def _callbacks(markup) -> list[str]:
-    return [b.callback_data for row in markup.inline_keyboard for b in row]
+    return [
+        b.callback_data
+        for row in markup.inline_keyboard
+        for b in row
+        if b.callback_data
+    ]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -69,8 +74,7 @@ async def test_select_service_shows_ranges(bot_settings, monkeypatch) -> None:
 
     assert requested == ["Facebook"]
     assert state.cleared == 1
-    assert "Facebook" in edits[0]["text"]
-    assert "Step 2 of 2" in edits[0]["text"]
+    assert edits[0]["text"] == "✅ <b>Select Country for: Facebook:</b>"
     assert "rng:0:" + UUID in _callbacks(edits[0]["reply_markup"])
     assert "rng:0:n:deadbeef" in _callbacks(edits[0]["reply_markup"])
     assert "svc:list" in _callbacks(edits[0]["reply_markup"])
@@ -92,6 +96,54 @@ async def test_select_service_rejects_out_of_range_index(bot_settings, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_country_callback_returns_to_same_service_grid(
+    bot_settings, monkeypatch
+) -> None:
+    requested: list[str] = []
+
+    async def fake_ranges(session, service_name):
+        requested.append(service_name)
+        return [_option(UUID, "UK Mobile", 2), _option("n:aa", "Local", 1)]
+
+    monkeypatch.setattr(numbers_module.number_repo, "get_available_ranges", fake_ranges)
+    editable, edits = make_editable_message()
+    callback, answered = make_callback("ctry:1", message=editable)
+    state = FakeState(state="some:state")
+
+    await numbers_module.cb_country(
+        call=callback,
+        state=state,
+        session=FakeSession(),
+        settings=bot_settings,
+    )
+    assert requested == ["WhatsApp"]
+    assert state.cleared == 1
+    assert edits[0]["text"] == "✅ <b>Select Country for: WhatsApp:</b>"
+    rows = edits[0]["reply_markup"].inline_keyboard
+    assert [b.callback_data for b in rows[0]] == ["rng:1:" + UUID, "rng:1:n:aa"]
+    assert rows[-1][0].text == "⏮️ BACK"
+    assert rows[-1][0].callback_data == "svc:list"
+    assert answered[0]["show_alert"] is False
+
+    bad_cb, bad_answered = make_callback("ctry:99")
+    await numbers_module.cb_country(
+        call=bad_cb,
+        state=FakeState(),
+        session=FakeSession(),
+        settings=bot_settings,
+    )
+    assert bad_answered[0]["show_alert"] is True
+
+
+@pytest.mark.asyncio
+async def test_view_otp_without_configured_url_alerts() -> None:
+    callback, answered = make_callback("otp:view")
+    await numbers_module.cb_view_otp(call=callback)
+    assert answered[0]["show_alert"] is True
+    assert "not configured" in answered[0]["text"]
+
+
+@pytest.mark.asyncio
 async def test_select_range_allocates_and_shows_number_card(bot_settings, monkeypatch) -> None:
     option = _option(UUID)
     allocated: dict = {}
@@ -101,10 +153,10 @@ async def test_select_range_allocates_and_shows_number_card(bot_settings, monkey
 
     async def fake_request(session, **kwargs):
         allocated.update(kwargs)
-        return _number()
+        return [_number()]
 
     monkeypatch.setattr(numbers_module.number_repo, "get_available_ranges", fake_ranges)
-    monkeypatch.setattr(numbers_module.number_repo, "request_number", fake_request)
+    monkeypatch.setattr(numbers_module.number_repo, "request_numbers", fake_request)
 
     editable, edits = make_editable_message()
     callback, answered = make_callback(f"rng:0:{UUID}", message=editable)
@@ -124,21 +176,19 @@ async def test_select_range_allocates_and_shows_number_card(bot_settings, monkey
         "service_name": "Facebook",
         "range_key": UUID,
         "range_name": "UK Mobile",
+        "count": 3,
     }
     assert state.cleared == 1
     card = edits[0]["text"]
-    assert "Number Allocated!" in card
-    assert "Facebook" in card
-    assert "UK Mobile" in card
-    assert "<code>447700900123</code>" in card
-    assert "2.00 BDT" in card
+    assert "UK Mobile <b>Allocated</b> ☑️" in card
+    assert "Waiting for OTP" in card
     assert _callbacks(edits[0]["reply_markup"]) == [
+        "ctry:0",
+        "otp:view",
         f"chg:0:{UUID}",
-        "rel:num",
-        "svc:list",
     ]
     assert answered[0]["show_alert"] is False
-    assert "locked" in (answered[0]["text"] or "").lower()
+    assert "1 number(s) locked" in (answered[0]["text"] or "")
 
 
 @pytest.mark.asyncio
@@ -151,10 +201,10 @@ async def test_select_range_handles_local_fallback_range_key(bot_settings, monke
 
     async def fake_request(session, **kwargs):
         allocated.update(kwargs)
-        return _number(range_name="Local Range")
+        return [_number(range_name="Local Range")]
 
     monkeypatch.setattr(numbers_module.number_repo, "get_available_ranges", fake_ranges)
-    monkeypatch.setattr(numbers_module.number_repo, "request_number", fake_request)
+    monkeypatch.setattr(numbers_module.number_repo, "request_numbers", fake_request)
     editable, edits = make_editable_message()
     callback, answered = make_callback("rng:1:n:deadbeef", message=editable)
 
@@ -168,7 +218,11 @@ async def test_select_range_handles_local_fallback_range_key(bot_settings, monke
     assert allocated["service_name"] == "WhatsApp"
     assert allocated["range_key"] == "n:deadbeef"
     assert allocated["range_name"] == "Local Range"
-    assert _callbacks(edits[0]["reply_markup"])[0] == "chg:1:n:deadbeef"
+    assert _callbacks(edits[0]["reply_markup"]) == [
+        "ctry:1",
+        "otp:view",
+        "chg:1:n:deadbeef",
+    ]
 
 
 @pytest.mark.asyncio
@@ -214,10 +268,10 @@ async def test_select_range_when_allocation_returns_none_alerts(
         return [_option(UUID, count=max(0, 2 - calls["ranges"]))]
 
     async def fake_request(session, **kwargs):
-        return None
+        return []
 
     monkeypatch.setattr(numbers_module.number_repo, "get_available_ranges", fake_ranges)
-    monkeypatch.setattr(numbers_module.number_repo, "request_number", fake_request)
+    monkeypatch.setattr(numbers_module.number_repo, "request_numbers", fake_request)
     editable, edits = make_editable_message()
     callback, answered = make_callback(f"rng:0:{UUID}", message=editable)
 
@@ -266,10 +320,10 @@ async def test_change_number_allocates_alternative(bot_settings, monkeypatch) ->
 
     async def fake_request(session, **kwargs):
         allocated.update(kwargs)
-        return _number("447700900999", "Local Range")
+        return [_number("447700900999", "Local Range")]
 
     monkeypatch.setattr(numbers_module.number_repo, "get_available_ranges", fake_ranges)
-    monkeypatch.setattr(numbers_module.number_repo, "request_number", fake_request)
+    monkeypatch.setattr(numbers_module.number_repo, "request_numbers", fake_request)
     editable, edits = make_editable_message()
     callback, answered = make_callback("chg:2:n:deadbeef", message=editable)
     state = FakeState()
@@ -284,15 +338,15 @@ async def test_change_number_allocates_alternative(bot_settings, monkeypatch) ->
 
     assert allocated["service_name"] == "Telegram"
     assert allocated["range_key"] == "n:deadbeef"
+    assert allocated["count"] == 3
     assert state.cleared == 1
-    assert "Number Changed!" in edits[0]["text"]
-    assert "<code>447700900999</code>" in edits[0]["text"]
+    assert "Local Range <b>Allocated</b> ☑️" in edits[0]["text"]
     assert _callbacks(edits[0]["reply_markup"]) == [
+        "ctry:2",
+        "otp:view",
         "chg:2:n:deadbeef",
-        "rel:num",
-        "svc:list",
     ]
-    assert "Number changed" in (answered[0]["text"] or "")
+    assert "Changed to 1 new number" in (answered[0]["text"] or "")
 
 
 @pytest.mark.asyncio
@@ -312,7 +366,7 @@ async def test_change_number_without_alternative_keeps_current_lock(
         settings=bot_settings,
     )
     assert answered[0]["show_alert"] is True
-    assert "still locked" in answered[0]["text"]
+    assert "No alternative number" in answered[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -321,10 +375,10 @@ async def test_change_number_when_request_returns_none_alerts(bot_settings, monk
         return [_option(UUID)]
 
     async def fake_request(session, **kwargs):
-        return None
+        return []
 
     monkeypatch.setattr(numbers_module.number_repo, "get_available_ranges", fake_ranges)
-    monkeypatch.setattr(numbers_module.number_repo, "request_number", fake_request)
+    monkeypatch.setattr(numbers_module.number_repo, "request_numbers", fake_request)
     callback, answered = make_callback(f"chg:0:{UUID}")
     await numbers_module.cb_change_number(
         call=callback,
@@ -334,7 +388,7 @@ async def test_change_number_when_request_returns_none_alerts(bot_settings, monk
         settings=bot_settings,
     )
     assert answered[0]["show_alert"] is True
-    assert "still locked" in answered[0]["text"]
+    assert "No alternative number" in answered[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -451,7 +505,7 @@ async def test_menu_support_enters_support_state() -> None:
 async def test_menu_live_traffic_clears_state_and_sends_traffic(
     bot_settings, monkeypatch
 ) -> None:
-    async def fake_traffic(session):
+    async def fake_traffic(session, settings=None):
         return "TRAFFIC_SCREEN"
 
     monkeypatch.setattr(menu_module, "build_traffic_text", fake_traffic)

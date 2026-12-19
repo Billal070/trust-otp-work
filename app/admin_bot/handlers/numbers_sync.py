@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any
 
 from aiogram import Bot, F, Router
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,10 +18,12 @@ from app.admin_bot.constants import (
     CB_RANGES,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
+    CB_RANGE_LABEL_PREFIX,
     CB_SOURCE_TOGGLE,
     CB_SYNC_NOW,
     CB_UPLOAD,
     CB_UPLOAD_SERVICE_PREFIX,
+    MAX_BUTTON_TEXT,
 )
 from app.admin_bot.keyboards.inline import (
     numbers_keyboard,
@@ -40,7 +44,7 @@ from app.admin_bot.views import (
     build_upload_services_text,
 )
 from app.config import Settings
-from app.db.repositories import number_repo
+from app.db.repositories import number_repo, settings_repo
 from app.services import settings_service
 from app.services.settings_service import BotSettings, load_settings
 from app.user_bot.utils import answer_callback, safe_edit
@@ -346,6 +350,13 @@ async def upload_numbers_input(
 # ─────────────────────────────────────────────────────────────────────────────
 # Ranges & stock
 # ─────────────────────────────────────────────────────────────────────────────
+async def _load_labels(session: AsyncSession) -> dict[str, str]:
+    raw = await settings_repo.get_all(session)
+    return settings_service.parse_range_display_labels(
+        raw.get("range_display_labels")
+    )
+
+
 @router.callback_query(F.data == CB_RANGES)
 async def cb_ranges(
     call: CallbackQuery,
@@ -354,8 +365,9 @@ async def cb_ranges(
 ) -> None:
     await state.clear()
     stocks = await number_repo.get_range_stock(session)
+    labels = await _load_labels(session)
     await safe_edit(
-        call, build_ranges_text(stocks), ranges_keyboard(stocks)
+        call, build_ranges_text(stocks, labels), ranges_keyboard(stocks, labels)
     )
     await answer_callback(call)
 
@@ -409,16 +421,125 @@ async def cb_range_delete_confirm(
         session, range_id=stock.range_id, range_name=stock.range_name
     )
     stocks = await number_repo.get_range_stock(session)
+    labels = await _load_labels(session)
     banner = (
         f"🗑️ <b>Deleted {deleted} unlocked number(s)</b> from "
         f"<code>{esc(truncate(stock.range_name, 60))}</code>. "
         f"🔒 {stock.locked_count} locked number(s) preserved.\n\n"
     )
     await safe_edit(
-        call, banner + build_ranges_text(stocks), ranges_keyboard(stocks)
+        call,
+        banner + build_ranges_text(stocks, labels),
+        ranges_keyboard(stocks, labels),
     )
     await answer_callback(
         call,
         f"🗑️ Deleted {deleted} number(s). Locked numbers preserved.",
         show_alert=False,
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Custom range display labels
+# ─────────────────────────────────────────────────────────────────────────────
+async def _save_range_label(
+    session: AsyncSession, range_name: str, value: str | None
+) -> dict[str, str]:
+    labels = await _load_labels(session)
+    if value is None:
+        labels.pop(range_name, None)
+    else:
+        labels[range_name] = value
+    await settings_service.update_setting(
+        session,
+        "range_display_labels",
+        json.dumps(labels, ensure_ascii=False),
+    )
+    return labels
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_LABEL_PREFIX))
+async def cb_range_label(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    range_key = (call.data or "")[len(CB_RANGE_LABEL_PREFIX) :]
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+    labels = await _load_labels(session)
+    current_label = labels.get(stock.range_name, stock.range_name)
+    await state.set_state(NumberUploadStates.waiting_range_label)
+    await state.update_data(
+        label_range_key=stock.key, label_range_name=stock.range_name
+    )
+    await safe_edit(
+        call,
+        "🏷️ <b>Edit Range Label</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🌍 <b>Range:</b> <code>{esc(stock.range_name)}</code>\n"
+        f"🏷️ <b>Current label:</b> {esc(current_label)}\n\n"
+        "✍️ Send the new inline button text with a flag emoji, e.g. "
+        "<code>🇧🇩 Bangladesh</code> or <code>🇮🇹 Italy v1 (IT)</code>.\n\n"
+        "Send /reset to revert to the raw range name.",
+        upload_cancel_keyboard(CB_RANGES),
+    )
+    await answer_callback(call)
+
+
+async def _finish_range_label(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    value: str | None,
+) -> None:
+    data = await state.get_data()
+    range_name = data.get("label_range_name")
+    if not range_name:
+        await state.clear()
+        await message.answer(
+            "⚠️ <b>Label session expired.</b> Open 📋 Ranges & Stock again.",
+            reply_markup=numbers_result_keyboard(),
+            parse_mode="HTML",
+        )
+        return
+    labels = await _save_range_label(session, str(range_name), value)
+    stocks = await number_repo.get_range_stock(session)
+    await state.clear()
+    if value is None:
+        banner = f"↩️ Label reset for <code>{esc(range_name)}</code>.\n\n"
+    else:
+        banner = f"✅ Label saved: {esc(value)}\n\n"
+    await message.answer(
+        banner + build_ranges_text(stocks, labels),
+        reply_markup=ranges_keyboard(stocks, labels),
+        parse_mode="HTML",
+    )
+
+
+@router.message(NumberUploadStates.waiting_range_label, Command("reset"))
+async def range_label_reset(
+    message: Message, state: FSMContext, session: AsyncSession
+) -> None:
+    await _finish_range_label(message, state, session, None)
+
+
+@router.message(NumberUploadStates.waiting_range_label, ~F.text.startswith("/"))
+async def range_label_input(
+    message: Message, state: FSMContext, session: AsyncSession
+) -> None:
+    value = (message.text or "").strip()
+    if not value or len(value) > MAX_BUTTON_TEXT:
+        await message.answer(
+            "❌ Send a label between 1 and "
+            f"{MAX_BUTTON_TEXT} characters, or /reset.",
+            reply_markup=upload_cancel_keyboard(CB_RANGES),
+            parse_mode="HTML",
+        )
+        return
+    await _finish_range_label(message, state, session, value)

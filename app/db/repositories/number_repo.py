@@ -74,7 +74,8 @@ async def get_available_ranges(
     ]
 
 
-async def get_locked_number(session: AsyncSession, user_id: int) -> Number | None:
+async def get_locked_numbers(session: AsyncSession, user_id: int) -> list[Number]:
+    """All numbers currently locked by one user (one batch allocation)."""
     stmt = (
         select(Number)
         .where(
@@ -82,31 +83,56 @@ async def get_locked_number(session: AsyncSession, user_id: int) -> Number | Non
             Number.status == NumberStatus.LOCKED,
         )
         .order_by(Number.locked_at.desc().nullslast(), Number.id.desc())
-        .limit(1)
+        .execution_options(populate_existing=True)
     )
-    return (await session.scalars(stmt)).first()
+    return list((await session.scalars(stmt)).all())
 
 
-async def request_number(
+async def get_locked_number(session: AsyncSession, user_id: int) -> Number | None:
+    numbers = await get_locked_numbers(session, user_id)
+    return numbers[0] if numbers else None
+
+
+async def request_numbers(
     session: AsyncSession,
     *,
     user_id: int,
     service_name: str,
     range_key: str,
     range_name: str | None = None,
-) -> Number | None:
-    """Atomically allocate one number, releasing any number held by the user.
+    count: int = 1,
+) -> list[Number]:
+    """Atomically allocate up to ``count`` numbers for one user.
 
-    The user row is locked to serialize concurrent requests from the same
-    user; the candidate row is locked with ``SKIP LOCKED`` so two users can
-    never receive the same number. If no candidate exists, the user's current
-    lock (if any) is left untouched.
+    Steps inside one transaction:
+
+    1. Lock the user row to serialize concurrent requests from that user.
+    2. Release **all** numbers the user currently holds.
+    3. Select up to ``count`` available numbers for the service/range with
+       ``FOR UPDATE SKIP LOCKED`` so two users can never share a number.
+    4. Lock every selected number to the user.
+
+    Returns the allocated numbers (possibly fewer than ``count`` when stock
+    is low, or an empty list when nothing is available).
     """
+    wanted = max(1, int(count))
     async with atomic(session):
         await session.execute(
             select(User.telegram_id)
             .where(User.telegram_id == user_id)
             .with_for_update()
+        )
+
+        # Release the previous batch first so a fresh allocation can reuse it.
+        await session.execute(
+            update(Number)
+            .where(Number.locked_by_user_id == user_id)
+            .values(
+                status=NumberStatus.AVAILABLE,
+                locked_by_user_id=None,
+                locked_at=None,
+            )
+            .execution_options(synchronize_session=False)
         )
 
         service_cond = _service_filter(service_name)
@@ -128,29 +154,40 @@ async def request_number(
                 Number.id.asc(),
             )
             .with_for_update(skip_locked=True)
-            .limit(1)
+            .limit(wanted)
+            .execution_options(populate_existing=True)
         )
-        candidate = (await session.scalars(stmt)).first()
-        if candidate is None:
-            return None
+        candidates = list((await session.scalars(stmt)).all())
+        if not candidates:
+            return []
 
-        # Release every previously held number before locking the new one.
-        await session.execute(
-            update(Number)
-            .where(Number.locked_by_user_id == user_id)
-            .values(
-                status=NumberStatus.AVAILABLE,
-                locked_by_user_id=None,
-                locked_at=None,
-            )
-            .execution_options(synchronize_session=False)
-        )
-
-        candidate.status = NumberStatus.LOCKED
-        candidate.locked_by_user_id = user_id
-        candidate.locked_at = utcnow()
+        locked_at = utcnow()
+        for candidate in candidates:
+            candidate.status = NumberStatus.LOCKED
+            candidate.locked_by_user_id = user_id
+            candidate.locked_at = locked_at
         await session.flush()
-        return candidate
+        return candidates
+
+
+async def request_number(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    service_name: str,
+    range_key: str,
+    range_name: str | None = None,
+) -> Number | None:
+    """Allocate a single number (thin wrapper around :func:`request_numbers`)."""
+    numbers = await request_numbers(
+        session,
+        user_id=user_id,
+        service_name=service_name,
+        range_key=range_key,
+        range_name=range_name,
+        count=1,
+    )
+    return numbers[0] if numbers else None
 
 
 async def release_user_numbers(session: AsyncSession, user_id: int) -> int:

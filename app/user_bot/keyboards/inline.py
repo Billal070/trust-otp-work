@@ -2,22 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    CopyTextButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 
+from app.db.models import Number
 from app.db.repositories.number_repo import RangeOption
+from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
     BTN_BACK,
+    BTN_BACK_COUNTRY,
     BTN_CANCEL,
     BTN_CHANGE_NUMBER,
+    BTN_COUNTRY,
     BTN_REFRESH,
     BTN_RELEASE_NUMBER,
     BTN_REPLY,
     BTN_SELECT_SERVICE,
+    BTN_VIEW_OTP,
     BTN_WITHDRAW,
     BTN_WITHDRAW_HISTORY,
     CB_CHANGE_PREFIX,
+    CB_COUNTRY_PREFIX,
     CB_HOME,
     CB_NAV_BALANCE,
     CB_RANGE_PREFIX,
@@ -29,6 +39,7 @@ from app.user_bot.constants import (
     CB_SUPPORT_CANCEL,
     CB_SUPPORT_REPLY_CANCEL,
     CB_SUPPORT_REPLY_PREFIX,
+    CB_VIEW_OTP,
     CB_WITHDRAW_BACK_ACCOUNT,
     CB_WITHDRAW_BACK_METHOD,
     CB_WITHDRAW_CANCEL,
@@ -38,7 +49,7 @@ from app.user_bot.constants import (
     CB_WITHDRAW_START,
     MAX_BUTTON_TEXT,
 )
-from app.utils import service_label, truncate
+from app.utils import format_msisdn, service_label, split_leading_flag, truncate
 
 
 def _button(text: str, callback_data: str) -> InlineKeyboardButton:
@@ -71,20 +82,25 @@ def services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
 
 
 def ranges_keyboard(
-    service_index: int, ranges: Sequence[RangeOption]
+    service_index: int,
+    ranges: Sequence[RangeOption],
+    labels: Mapping[str, str] | None = None,
 ) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for option in ranges:
-        label = f"🌍 {option.range_name} · {option.available_count} available"
-        rows.append(
-            [
-                _button(
-                    truncate(label, MAX_BUTTON_TEXT),
-                    f"{CB_RANGE_PREFIX}{service_index}:{option.key}",
-                )
-            ]
+    """Country grid: two custom-labelled range buttons per row."""
+    custom = labels or {}
+    buttons = [
+        _button(
+            truncate(
+                custom.get(option.range_name, option.range_name), MAX_BUTTON_TEXT
+            ),
+            f"{CB_RANGE_PREFIX}{service_index}:{option.key}",
         )
-    rows.append([back_button(CB_SERVICES)])
+        for option in ranges
+    ]
+    rows: list[list[InlineKeyboardButton]] = [
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    ]
+    rows.append([_button(BTN_BACK_COUNTRY, CB_SERVICES)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -101,6 +117,51 @@ def number_keyboard(service_index: int, range_key: str) -> InlineKeyboardMarkup:
             [back_button(CB_SERVICES)],
         ]
     )
+
+
+def numbers_keyboard(
+    service_index: int,
+    range_key: str,
+    numbers: Sequence[Number],
+    settings: BotSettings,
+    *,
+    display_label: str = "",
+) -> InlineKeyboardMarkup:
+    """Allocated numbers with tap-to-copy buttons plus country/OTP nav.
+
+    Each number is a full-width ``copy_text`` button (one tap copies it to the
+    clipboard). The navigation row returns to the same service's country grid
+    and opens the OTP group (or alerts when no URL is configured).
+    """
+    flag, _ = split_leading_flag(display_label)
+    rows: list[list[InlineKeyboardButton]] = []
+    for number in numbers:
+        text = format_msisdn(number.msisdn)
+        label = f"{flag} {text}".strip() if flag else text
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=truncate(label, 64),
+                    copy_text=CopyTextButton(text=text),
+                )
+            ]
+        )
+
+    otp_button = (
+        InlineKeyboardButton(text=BTN_VIEW_OTP, url=settings.otp_group_url)
+        if settings.otp_group_url
+        else _button(BTN_VIEW_OTP, CB_VIEW_OTP)
+    )
+    rows.append(
+        [
+            _button(BTN_COUNTRY, f"{CB_COUNTRY_PREFIX}{service_index}"),
+            otp_button,
+        ]
+    )
+    rows.append(
+        [_button(BTN_CHANGE_NUMBER, f"{CB_CHANGE_PREFIX}{service_index}:{range_key}")]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def released_keyboard() -> InlineKeyboardMarkup:
@@ -223,6 +284,7 @@ __all__ = [
     "home_keyboard",
     "leaderboard_keyboard",
     "number_keyboard",
+    "numbers_keyboard",
     "ranges_keyboard",
     "released_keyboard",
     "services_keyboard",

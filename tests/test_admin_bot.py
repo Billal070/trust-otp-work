@@ -30,7 +30,10 @@ from app.admin_bot.constants import (
     CB_RANGES,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
+    CB_RANGE_LABEL_PREFIX,
     CB_SET_MIN_WITHDRAW,
+    CB_SET_NUMBERS_PER_ALLOC,
+    CB_SET_OTP_GROUP_URL,
     CB_SET_REWARD,
     CB_SET_SERVICE_DELETE_PREFIX,
     CB_SET_SERVICES,
@@ -2274,6 +2277,184 @@ async def test_settings_welcome_message_and_group_id(app_settings) -> None:
             stored = (await settings_repo.get_all(session))["welcome_message"]
             assert stored == "<b>Hello</b> bold world"
             assert "Welcome Message updated" in formatted_sent[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_settings_numbers_per_allocation_and_otp_group_url(
+    app_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {})
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            cb, _ = make_callback(
+                CB_SET_NUMBERS_PER_ALLOC, user_id=111, message=msg
+            )
+            state = FakeState()
+            await settings_handler.cb_set_numbers_per_allocation(cb, state=state)
+            assert state.state == AdminSettingsStates.entering_numbers_per_allocation
+            assert "Numbers Per Allocation" in edits[-1]["text"]
+
+            for invalid in ("0", "11", "abc", "-2"):
+                bad, bad_sent = make_message(invalid, user_id=111)
+                await settings_handler.numbers_per_allocation_input(
+                    bad,
+                    state=state,
+                    session=session,
+                    app_settings=app_settings,
+                )
+                assert state.state == AdminSettingsStates.entering_numbers_per_allocation
+                assert "Invalid count" in bad_sent[0]["text"]
+                assert (await settings_repo.get_all(session)).get(
+                    "numbers_per_allocation", "3"
+                ) == "3"
+
+            good, good_sent = make_message("5", user_id=111)
+            await settings_handler.numbers_per_allocation_input(
+                good,
+                state=state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert state.state is None
+            assert (await settings_repo.get_all(session))[
+                "numbers_per_allocation"
+            ] == "5"
+            assert "Numbers Per Allocation updated" in good_sent[0]["text"]
+            assert "Numbers Per Allocation:</b> <code>5</code>" in good_sent[0]["text"]
+
+            # OTP group link: invalid keeps the FSM, valid saves, "clear" removes.
+            url_msg, url_edits = make_editable_message(chat_id=111)
+            url_cb, _ = make_callback(
+                CB_SET_OTP_GROUP_URL, user_id=111, message=url_msg
+            )
+            url_state = FakeState()
+            await settings_handler.cb_set_otp_group_url(url_cb, state=url_state)
+            assert url_state.state == AdminSettingsStates.entering_otp_group_url
+            assert "OTP Group Link" in url_edits[-1]["text"]
+
+            bad_url, bad_url_sent = make_message("t.me/not-a-url", user_id=111)
+            await settings_handler.otp_group_url_input(
+                bad_url,
+                state=url_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert url_state.state == AdminSettingsStates.entering_otp_group_url
+            assert "Invalid link" in bad_url_sent[0]["text"]
+
+            good_url, good_url_sent = make_message(
+                "https://t.me/otp_group", user_id=111
+            )
+            await settings_handler.otp_group_url_input(
+                good_url,
+                state=url_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert url_state.state is None
+            assert (await settings_repo.get_all(session))[
+                "otp_group_url"
+            ] == "https://t.me/otp_group"
+            assert "OTP Group Link updated" in good_url_sent[0]["text"]
+
+            clear_msg, _ = make_editable_message(chat_id=111)
+            clear_cb, _ = make_callback(
+                CB_SET_OTP_GROUP_URL, user_id=111, message=clear_msg
+            )
+            clear_state = FakeState()
+            await settings_handler.cb_set_otp_group_url(clear_cb, state=clear_state)
+            clear_input, clear_sent = make_message("clear", user_id=111)
+            await settings_handler.otp_group_url_input(
+                clear_input,
+                state=clear_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            assert (await settings_repo.get_all(session))["otp_group_url"] == ""
+            assert "removed" in clear_sent[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_ranges_edit_custom_country_label_and_reset() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            Number(
+                id=1,
+                msisdn="8801496610532",
+                range_name="BD Robi",
+                range_id="r1",
+                status=NumberStatus.AVAILABLE,
+            ),
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            cb, answered = make_callback(
+                f"{CB_RANGE_LABEL_PREFIX}r1", user_id=111, message=msg
+            )
+            state = FakeState()
+            await numbers_handler.cb_range_label(cb, state=state, session=session)
+            assert state.state == NumberUploadStates.waiting_range_label
+            assert state.data["label_range_name"] == "BD Robi"
+            assert "Edit Range Label" in edits[-1]["text"]
+            assert answered
+
+            # Invalid (empty/too long) input keeps the FSM open.
+            for invalid in ("   ", "x" * 49):
+                bad, bad_sent = make_message(invalid, user_id=111)
+                await numbers_handler.range_label_input(
+                    bad, state=state, session=session
+                )
+                assert state.state == NumberUploadStates.waiting_range_label
+                assert "between 1 and" in bad_sent[0]["text"]
+
+            good, good_sent = make_message("🇧🇩 Bangladesh", user_id=111)
+            await numbers_handler.range_label_input(
+                good, state=state, session=session
+            )
+            assert state.state is None
+            labels = json.loads(
+                (await settings_repo.get_all(session))["range_display_labels"]
+            )
+            assert labels == {"BD Robi": "🇧🇩 Bangladesh"}
+            assert "Label saved" in good_sent[0]["text"]
+            assert "🇧🇩 Bangladesh" in good_sent[0]["text"]
+            assert f"{CB_RANGE_LABEL_PREFIX}r1" in _callback_data(
+                good_sent[0]["reply_markup"]
+            )
+
+            # /reset reverts to the raw range name.
+            reset_msg, reset_edits = make_editable_message(chat_id=111)
+            reset_cb, _ = make_callback(
+                f"{CB_RANGE_LABEL_PREFIX}r1", user_id=111, message=reset_msg
+            )
+            reset_state = FakeState()
+            await numbers_handler.cb_range_label(
+                reset_cb, state=reset_state, session=session
+            )
+            command, _ = make_message("/reset", user_id=111)
+            await numbers_handler.range_label_reset(
+                command, state=reset_state, session=session
+            )
+            assert reset_state.state is None
+            labels = json.loads(
+                (await settings_repo.get_all(session))["range_display_labels"]
+            )
+            assert labels == {}
+
+            # Unknown range is rejected cleanly.
+            missing_msg, _ = make_editable_message(chat_id=111)
+            missing_cb, missing_answered = make_callback(
+                f"{CB_RANGE_LABEL_PREFIX}missing",
+                user_id=111,
+                message=missing_msg,
+            )
+            await numbers_handler.cb_range_label(
+                missing_cb, state=FakeState(), session=session
+            )
+            assert missing_answered[-1]["show_alert"] is True
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -25,6 +25,10 @@ def test_parse_settings_defaults(app_settings: Settings) -> None:
     assert settings.maintenance_mode is False
     assert settings.credit_on_pending is True
     assert settings.enabled_services == DEFAULT_ENABLED_SERVICES
+    assert settings.numbers_per_allocation == 3
+    assert settings.otp_group_url == ""
+    assert settings.range_display_labels == {}
+    assert settings.range_label("Any Range") == "Any Range"
     assert settings.admin_ids == (111, 222)
     assert settings.is_admin(111) is True
     assert settings.is_admin(999) is False
@@ -41,12 +45,18 @@ def test_default_db_values_seed_all_required_keys() -> None:
         "credit_on_pending",
         "enabled_services",
         "lamix_number_source",
+        "numbers_per_allocation",
+        "otp_group_url",
+        "range_display_labels",
     }
     assert DEFAULT_DB_VALUES["otp_reward_bdt"] == "2.00"
     assert DEFAULT_DB_VALUES["min_withdraw_bdt"] == "50.00"
     assert DEFAULT_DB_VALUES["maintenance_mode"] == "false"
     assert DEFAULT_DB_VALUES["credit_on_pending"] == "true"
     assert DEFAULT_DB_VALUES["lamix_number_source"] == "cdrs"
+    assert DEFAULT_DB_VALUES["numbers_per_allocation"] == "3"
+    assert DEFAULT_DB_VALUES["otp_group_url"] == ""
+    assert DEFAULT_DB_VALUES["range_display_labels"] == "{}"
 
 
 def test_parse_settings_custom_values(app_settings: Settings) -> None:
@@ -69,6 +79,40 @@ def test_parse_settings_custom_values(app_settings: Settings) -> None:
     assert settings.maintenance_mode is True
     assert settings.credit_on_pending is False
     assert settings.enabled_services == ("Facebook", "WhatsApp")
+
+
+def test_parse_new_allocation_url_and_label_settings(app_settings: Settings) -> None:
+    settings = parse_settings(
+        {
+            "numbers_per_allocation": "7",
+            "otp_group_url": "https://t.me/otp_group",
+            "range_display_labels": '{"BD Robi": "🇧🇩 Bangladesh", "Italy 1": "🇮🇹 Italy v1 (IT)", "bad": 5}',
+        },
+        app_settings,
+    )
+    assert settings.numbers_per_allocation == 7
+    assert settings.otp_group_url == "https://t.me/otp_group"
+    assert settings.range_display_labels == {
+        "BD Robi": "🇧🇩 Bangladesh",
+        "Italy 1": "🇮🇹 Italy v1 (IT)",
+    }
+    assert settings.range_label("BD Robi") == "🇧🇩 Bangladesh"
+    assert settings.range_label("Unknown") == "Unknown"
+
+    for raw, expected in [(None, 3), ("", 3), ("0", 3), ("11", 3), ("abc", 3), ("10", 10), ("1", 1)]:
+        assert parse_settings(
+            {"numbers_per_allocation": raw} if raw is not None else {}, app_settings
+        ).numbers_per_allocation == expected
+
+    assert parse_settings(
+        {"otp_group_url": "javascript:alert(1)"}, app_settings
+    ).otp_group_url == ""
+    assert parse_settings(
+        {"range_display_labels": "not-json"}, app_settings
+    ).range_display_labels == {}
+    assert parse_settings(
+        {"range_display_labels": '["not", "a", "dict"]'}, app_settings
+    ).range_display_labels == {}
 
 
 @pytest.mark.parametrize("raw", ["abc", "-5", "NaN", "Infinity", "100000000", "1e20"])

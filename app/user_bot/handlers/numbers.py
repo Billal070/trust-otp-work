@@ -14,19 +14,21 @@ from app.db.repositories import number_repo
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
     CB_CHANGE_PREFIX,
+    CB_COUNTRY_PREFIX,
     CB_RANGE_PREFIX,
     CB_RELEASE,
     CB_SERVICE_PREFIX,
+    CB_VIEW_OTP,
 )
 from app.user_bot.keyboards.inline import (
-    number_keyboard,
+    numbers_keyboard,
     ranges_keyboard,
     released_keyboard,
 )
 from app.user_bot.utils import answer_callback, safe_edit
 from app.user_bot.views import (
     RELEASED_TEXT,
-    build_number_text,
+    build_numbers_text,
     build_ranges_text,
 )
 
@@ -89,9 +91,48 @@ async def cb_select_service(
     await safe_edit(
         call,
         build_ranges_text(service_name, ranges),
-        ranges_keyboard(index, ranges),
+        ranges_keyboard(index, ranges, settings.range_display_labels),
     )
     await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_COUNTRY_PREFIX))
+async def cb_country(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: BotSettings,
+) -> None:
+    """🌐 COUNTRY: return to this service's country grid."""
+    await state.clear()
+    parsed = _parse_service_index(
+        (call.data or "")[len(CB_COUNTRY_PREFIX) :], settings
+    )
+    if parsed is None:
+        await answer_callback(
+            call,
+            "⚠️ This service is no longer available. Please choose again.",
+            show_alert=True,
+        )
+        return
+    index, service_name = parsed
+    ranges = await number_repo.get_available_ranges(session, service_name)
+    await safe_edit(
+        call,
+        build_ranges_text(service_name, ranges),
+        ranges_keyboard(index, ranges, settings.range_display_labels),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_VIEW_OTP)
+async def cb_view_otp(call: CallbackQuery) -> None:
+    """📩 VIEW OTP fallback when ``otp_group_url`` is not configured."""
+    await answer_callback(
+        call,
+        "ℹ️ The OTP group link is not configured yet. Please check back later.",
+        show_alert=True,
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -122,26 +163,29 @@ async def cb_select_range(
         await safe_edit(
             call,
             build_ranges_text(service_name, ranges),
-            ranges_keyboard(service_index, ranges),
+            ranges_keyboard(service_index, ranges, settings.range_display_labels),
         )
         await answer_callback(
             call, "😕 That range is no longer available. Please choose another.", show_alert=True
         )
         return
 
-    number = await number_repo.request_number(
+    numbers = await number_repo.request_numbers(
         session,
         user_id=user.telegram_id,
         service_name=service_name,
         range_key=option.key,
         range_name=option.range_name,
+        count=settings.numbers_per_allocation,
     )
-    if number is None:
+    if not numbers:
         fresh_ranges = await number_repo.get_available_ranges(session, service_name)
         await safe_edit(
             call,
             build_ranges_text(service_name, fresh_ranges),
-            ranges_keyboard(service_index, fresh_ranges),
+            ranges_keyboard(
+                service_index, fresh_ranges, settings.range_display_labels
+            ),
         )
         await answer_callback(
             call,
@@ -150,12 +194,21 @@ async def cb_select_range(
         )
         return
 
+    display_label = settings.range_label(option.range_name)
     await safe_edit(
         call,
-        build_number_text(number, service_name, settings),
-        number_keyboard(service_index, option.key),
+        build_numbers_text(
+            numbers, service_name, settings, display_label=display_label
+        ),
+        numbers_keyboard(
+            service_index,
+            option.key,
+            numbers,
+            settings,
+            display_label=display_label,
+        ),
     )
-    await answer_callback(call, "✅ Number locked for you!")
+    await answer_callback(call, f"✅ {len(numbers)} number(s) locked for you!")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -184,34 +237,42 @@ async def cb_change_number(
     if option is None:
         await answer_callback(
             call,
-            "⚠️ No alternative number is available in this range right now. "
-            "Your current number is still locked.",
+            "⚠️ No alternative number is available in this range right now.",
             show_alert=True,
         )
         return
 
-    number = await number_repo.request_number(
+    numbers = await number_repo.request_numbers(
         session,
         user_id=user.telegram_id,
         service_name=service_name,
         range_key=option.key,
         range_name=option.range_name,
+        count=settings.numbers_per_allocation,
     )
-    if number is None:
+    if not numbers:
         await answer_callback(
             call,
-            "⚠️ No alternative number is available in this range right now. "
-            "Your current number is still locked.",
+            "⚠️ No alternative number is available in this range right now.",
             show_alert=True,
         )
         return
 
+    display_label = settings.range_label(option.range_name)
     await safe_edit(
         call,
-        build_number_text(number, service_name, settings, changed=True),
-        number_keyboard(service_index, option.key),
+        build_numbers_text(
+            numbers, service_name, settings, display_label=display_label
+        ),
+        numbers_keyboard(
+            service_index,
+            option.key,
+            numbers,
+            settings,
+            display_label=display_label,
+        ),
     )
-    await answer_callback(call, "🔄 Number changed!")
+    await answer_callback(call, f"🔄 Changed to {len(numbers)} new number(s)!")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

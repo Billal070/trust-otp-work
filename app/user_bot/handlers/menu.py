@@ -113,10 +113,11 @@ async def menu_live_traffic(
     message: Message,
     state: FSMContext,
     session: AsyncSession,
+    settings: BotSettings | None = None,
 ) -> None:
     await state.clear()
     await message.answer(
-        await build_traffic_text(session),
+        await build_traffic_text(session, settings),
         reply_markup=traffic_keyboard(),
         parse_mode="HTML",
     )

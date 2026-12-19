@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +30,10 @@ DEFAULT_MIN_WITHDRAW_BDT = "50.00"
 DEFAULT_ENABLED_SERVICES = ("Facebook", "WhatsApp", "Telegram")
 DEFAULT_NUMBER_SOURCE = "cdrs"
 NUMBER_SOURCES: tuple[str, ...] = ("cdrs", "generated")
+DEFAULT_NUMBERS_PER_ALLOCATION = 3
+MIN_NUMBERS_PER_ALLOCATION = 1
+MAX_NUMBERS_PER_ALLOCATION = 10
+DEFAULT_OTP_GROUP_URL = ""
 
 # Every key the bot reads. Values are stored as text in bot_settings.
 DEFAULT_DB_VALUES: dict[str, str] = {
@@ -41,6 +45,9 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "credit_on_pending": "true",
     "enabled_services": json.dumps(list(DEFAULT_ENABLED_SERVICES)),
     "lamix_number_source": DEFAULT_NUMBER_SOURCE,
+    "numbers_per_allocation": str(DEFAULT_NUMBERS_PER_ALLOCATION),
+    "otp_group_url": DEFAULT_OTP_GROUP_URL,
+    "range_display_labels": "{}",
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -59,6 +66,9 @@ class BotSettings:
     enabled_services: tuple[str, ...]
     admin_ids: tuple[int, ...]
     lamix_number_source: str = DEFAULT_NUMBER_SOURCE
+    numbers_per_allocation: int = DEFAULT_NUMBERS_PER_ALLOCATION
+    otp_group_url: str = DEFAULT_OTP_GROUP_URL
+    range_display_labels: dict[str, str] = field(default_factory=dict)
 
     @property
     def admin_id_set(self) -> frozenset[int]:
@@ -66,6 +76,10 @@ class BotSettings:
 
     def is_admin(self, telegram_id: int | None) -> bool:
         return telegram_id is not None and telegram_id in self.admin_ids
+
+    def range_label(self, range_name: str) -> str:
+        """Custom country label for a raw range name, or the raw name."""
+        return self.range_display_labels.get(range_name, range_name)
 
 
 def _parse_bool(raw: str | None, fallback: bool) -> bool:
@@ -134,6 +148,63 @@ def parse_number_source(raw: str | None) -> str:
     return DEFAULT_NUMBER_SOURCE
 
 
+def parse_numbers_per_allocation(raw: str | None) -> int:
+    """Parse ``numbers_per_allocation`` as an integer in ``1..10``."""
+    if raw is None or not str(raw).strip():
+        return DEFAULT_NUMBERS_PER_ALLOCATION
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        logger.warning(
+            "Invalid numbers_per_allocation %r; using %s",
+            raw,
+            DEFAULT_NUMBERS_PER_ALLOCATION,
+        )
+        return DEFAULT_NUMBERS_PER_ALLOCATION
+    if not MIN_NUMBERS_PER_ALLOCATION <= value <= MAX_NUMBERS_PER_ALLOCATION:
+        logger.warning(
+            "Out-of-range numbers_per_allocation %r; using %s",
+            raw,
+            DEFAULT_NUMBERS_PER_ALLOCATION,
+        )
+        return DEFAULT_NUMBERS_PER_ALLOCATION
+    return value
+
+
+def parse_otp_group_url(raw: str | None) -> str:
+    """Return a trimmed http(s) URL, or an empty string when unset/invalid."""
+    value = (raw or "").strip()
+    if not value:
+        return DEFAULT_OTP_GROUP_URL
+    if not value.lower().startswith(("https://", "http://")):
+        logger.warning("Invalid otp_group_url %r; ignoring it", raw)
+        return DEFAULT_OTP_GROUP_URL
+    return value
+
+
+def parse_range_display_labels(raw: str | None) -> dict[str, str]:
+    """Parse the ``range_display_labels`` JSON object (range name -> label)."""
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Invalid range_display_labels JSON; using raw range names")
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning("range_display_labels is not a JSON object; using raw names")
+        return {}
+    labels: dict[str, str] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        clean_key = key.strip()
+        clean_value = value.strip()
+        if clean_key and clean_value:
+            labels[clean_key] = clean_value
+    return labels
+
+
 def _parse_group_id(raw: str | None, env_fallback: int | None) -> int | None:
     if raw is not None and raw.strip():
         try:
@@ -172,6 +243,13 @@ def parse_settings(
         enabled_services=_parse_services(raw.get("enabled_services")),
         admin_ids=tuple(app_settings.admin_ids),
         lamix_number_source=parse_number_source(raw.get("lamix_number_source")),
+        numbers_per_allocation=parse_numbers_per_allocation(
+            raw.get("numbers_per_allocation")
+        ),
+        otp_group_url=parse_otp_group_url(raw.get("otp_group_url")),
+        range_display_labels=parse_range_display_labels(
+            raw.get("range_display_labels")
+        ),
     )
 
 

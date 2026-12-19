@@ -18,9 +18,12 @@ and the health server inside one Railway service.
   - Row 1: `➡️ Get Number`
   - Row 2: `📊 Live Traffic` | `💰 Balance`
   - Row 3: `🏆 Leaderboard` | `🔴 Support`
-- **Get Number flow**: service → range (with available counts) → atomic lock,
-  previous lock auto-released, number shown in `<code>` with
-  `🔄 Change Number`, `🔓 Release Number`, `🔙 Back`.
+- **Get Number flow**: service → country grid (custom flag labels, two
+  columns) → atomic batch lock of `numbers_per_allocation` numbers (1–10),
+  previous batch auto-released. Allocated numbers are shown as one-tap
+  `copy_text` buttons (`🇧🇩 +8801496610532`) with `🌐 COUNTRY`,
+  `📩 VIEW OTP` (OTP group URL or a clean "not configured" alert) and
+  `🔄 CHANGE NUMBER`.
 - **Live Traffic**: last 10 OTPs (numbers masked, OTP codes hidden) + active
   ranges with availability, `🔄 Refresh` / `🔙 Back`.
 - **Balance & Withdraw**: totals, withdraw FSM (bKash / Nagad / Binance →
@@ -67,9 +70,11 @@ and the health server inside one Railway service.
   - **Users**: search by Telegram ID or `@username`; card with balance,
     OTP totals, ban status and locked number; atomic add/cut balance
     (clamped at 0), ban/unban toggle, force release number.
-  - **Settings**: edit reward, minimum withdraw, services, welcome message,
-    OTP group ID, `credit_on_pending`, maintenance mode; all take effect
-    immediately.
+  - **Settings**: edit reward, minimum withdraw, services, numbers per
+    allocation (1–10), welcome message, OTP group ID and OTP group link,
+    `credit_on_pending`, maintenance mode; all take effect immediately.
+  - **Ranges & Stock → ✏️ Edit Label**: set or reset the custom flag/country
+    label per range, saved instantly to `range_display_labels`.
   - **Broadcast**: text or photo preview → send to all non-banned users via
     the user bot at ~20 messages/sec, handling blocked/failed chats and
     reporting a `Sent` / `Blocked` / `Failed` summary.
@@ -330,6 +335,9 @@ change them via SQL or a future admin bot):
 | `credit_on_pending` | `true` | See OTP credit semantics below. |
 | `enabled_services` | `["Facebook", "WhatsApp", "Telegram"]` | JSON list; order defines `svc:{index}` callback mapping. |
 | `lamix_number_source` | `cdrs` | Number sync source: `cdrs` (default) or `generated` (`/numbers?source=`); toggled from the admin Numbers & Sync screen. |
+| `numbers_per_allocation` | `3` | How many numbers are locked per request (1–10). Previous batches are always released first. |
+| `otp_group_url` | `""` | URL opened by the user bot's `📩 VIEW OTP` button (e.g. `https://t.me/your_otp_group`). Empty renders a callback with a "not configured" alert. |
+| `range_display_labels` | `{}` | JSON object mapping raw `range_name` → custom country button label (e.g. `{"BD Robi": "🇧🇩 Bangladesh"}`). Leading flags are reused on allocated number buttons. |
 
 Money values are stored as text, parsed to `Decimal`, quantized to 4 places
 and validated; invalid values log a warning and fall back to defaults.
@@ -479,6 +487,9 @@ Coverage areas:
   approve/reject/refund/double-processing, support list/reply via user bot,
   user search/balance/ban/release, all settings updates, broadcast preview/
   pacing/errors, and cross-bot routing vs. fallback.
+- `tests/test_number_batch_allocation.py` — real-SQLite batch allocation
+  (`count=N`, previous batch release, partial/empty stock, service-specific
+  preference).
 - `tests/test_unified_runner.py` — `app.main` startup with/without
   `ADMIN_BOT_TOKEN`, invalid admin token handling, shared workers, both
   dispatchers polled with injected bot/service kwargs, cleanup, `Procfile`

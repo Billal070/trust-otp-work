@@ -92,20 +92,29 @@ def build_services_text(settings: BotSettings) -> str:
 
 
 def build_ranges_text(service_name: str, ranges: list[RangeOption]) -> str:
-    header = (
-        f"🌍 <b>{esc(service_label(service_name))}</b>\n"
-        "<b>Step 2 of 2 · Choose a range</b>\n\n"
-    )
+    header = f"✅ <b>Select Country for: {esc(service_name)}:</b>"
     if not ranges:
         return header + (
-            "😕 <b>No numbers are available for this service right now.</b>\n"
+            "\n\n😕 <b>No numbers are available for this service right now.</b>\n"
             "Please try another service or check back soon."
         )
-    total = sum(option.available_count for option in ranges)
-    return header + (
-        f"📦 <b>{total}</b> number(s) available across <b>{len(ranges)}</b> range(s).\n\n"
-        "Pick a range to reserve a number. Taking a new number automatically "
-        "releases your previous one."
+    return header
+
+
+def build_numbers_text(
+    numbers: list[Number],
+    service_name: str,
+    settings: BotSettings,
+    *,
+    display_label: str | None = None,
+) -> str:
+    """Card for one multi-number allocation (country label + waiting note)."""
+    label = display_label or settings.range_label(
+        numbers[0].range_name if numbers else service_name
+    )
+    return (
+        f"{esc(label)} <b>Allocated</b> ☑️\n\n"
+        "🕒 <b>Waiting for OTP.........</b>"
     )
 
 
@@ -133,7 +142,9 @@ def build_number_text(
 # ─────────────────────────────────────────────────────────────────────────────
 # Live traffic
 # ─────────────────────────────────────────────────────────────────────────────
-def _traffic_log_line(index: int, log: OTPLog) -> str:
+def _traffic_log_line(
+    index: int, log: OTPLog, settings: BotSettings | None = None
+) -> str:
     if log.api_status == "cleared":
         badge = "✅"
     elif log.api_status == "pending":
@@ -141,7 +152,10 @@ def _traffic_log_line(index: int, log: OTPLog) -> str:
     else:
         badge = "ℹ️"
     service = truncate(log.cli or "Unknown", 24)
-    range_name = truncate(log.range_name or "Unknown", 28)
+    raw_range = log.range_name or "Unknown"
+    range_name = truncate(
+        settings.range_label(raw_range) if settings is not None else raw_range, 28
+    )
     return (
         f"{index}. <b>{esc(service)}</b> · <code>{esc(mask_msisdn(log.msisdn))}</code>\n"
         f"   🌍 {esc(range_name)} · {badge} {esc(log.api_status.title())} · "
@@ -149,7 +163,9 @@ def _traffic_log_line(index: int, log: OTPLog) -> str:
     )
 
 
-async def build_traffic_text(session: AsyncSession) -> str:
+async def build_traffic_text(
+    session: AsyncSession, settings: BotSettings | None = None
+) -> str:
     logs = await otp_repo.get_recent_logs(session, limit=10)
     ranges = await number_repo.get_available_ranges_overview(session)
 
@@ -161,7 +177,10 @@ async def build_traffic_text(session: AsyncSession) -> str:
         "🔔 <b>Recent OTPs</b>",
     ]
     if logs:
-        lines.extend(_traffic_log_line(i, log) for i, log in enumerate(logs, start=1))
+        lines.extend(
+            _traffic_log_line(i, log, settings)
+            for i, log in enumerate(logs, start=1)
+        )
     else:
         lines.append("• <i>No OTP activity yet.</i>")
 
@@ -175,8 +194,13 @@ async def build_traffic_text(session: AsyncSession) -> str:
     )
     if ranges:
         for range_name, count in ranges[:8]:
+            display = (
+                settings.range_label(range_name)
+                if settings is not None
+                else range_name
+            )
             lines.append(
-                f"• {esc(truncate(range_name, 36))} — <b>{count}</b> available"
+                f"• {esc(truncate(display, 36))} — <b>{count}</b> available"
             )
         if len(ranges) > 8:
             lines.append(f"• <i>…and {len(ranges) - 8} more range(s)</i>")
