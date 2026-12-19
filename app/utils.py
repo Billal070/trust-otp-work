@@ -121,9 +121,14 @@ def split_leading_flag(label: str) -> tuple[str, str]:
     return match.group(1), text[match.end() :]
 
 
+def normalize_msisdn(value: object) -> str:
+    """Canonical phone form used everywhere: digits only, no ``+``/spaces."""
+    return re.sub(r"\D", "", str(value or ""))
+
+
 def format_msisdn(msisdn: str) -> str:
     """Render a phone number with one leading ``+`` and digits only."""
-    digits = re.sub(r"\D", "", msisdn or "")
+    digits = normalize_msisdn(msisdn)
     return f"+{digits}" if digits else ""
 
 

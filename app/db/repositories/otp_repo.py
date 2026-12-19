@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Number, NumberStatus, OTPLog, OTPStatus, User, utcnow
 from app.db.transaction import atomic
+from app.utils import normalize_msisdn
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +73,9 @@ async def process_otp(
     """
     zero = Decimal("0.0000")
     credited_at = utcnow()
+    # Canonical form so "+213...", "213 ..." and "213..." match one row and
+    # deduplicate against the same OTP log.
+    msisdn = normalize_msisdn(msisdn)
 
     async with atomic(session):
         holder_id: int | None = await session.scalar(

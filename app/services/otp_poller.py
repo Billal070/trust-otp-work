@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.db.models import OTPStatus
-from app.db.repositories import otp_repo
+from app.db.repositories import otp_repo, settings_repo
+from app.db.transaction import atomic
 from app.services.lamix_client import (
     LamixAuthError,
     LamixClient,
@@ -35,11 +36,13 @@ from app.services.otp_formatting import (
     extract_otp,
 )
 from app.services.settings_service import BotSettings, load_settings
-from app.utils import now_utc, parse_api_time
+from app.utils import iso_utc, normalize_msisdn, now_utc, parse_api_time
 
 logger = logging.getLogger(__name__)
 
 _MAX_POLL_RECORDS = 1000
+# Persisted poll cursor so a Railway redeploy resumes where it stopped.
+_CURSOR_SETTING_KEY = "otp_poll_cursor"
 
 
 class OTPPoller:
@@ -82,6 +85,27 @@ class OTPPoller:
     async def _load_settings(self) -> BotSettings:
         async with self._session_factory() as session:
             return await load_settings(session, self._app_settings)
+
+    async def _load_saved_cursor(self) -> datetime | None:
+        """Restore the last completed poll window from bot_settings."""
+        try:
+            async with self._session_factory() as session:
+                raw = await settings_repo.get_all(session)
+            value = (raw.get(_CURSOR_SETTING_KEY) or "").strip()
+            return parse_api_time(value) if value else None
+        except Exception:  # noqa: BLE001 - cursor persistence is best effort
+            logger.debug("Could not load OTP poll cursor", exc_info=True)
+            return None
+
+    async def _save_cursor(self, window_end: datetime) -> None:
+        try:
+            async with self._session_factory() as session:
+                async with atomic(session):
+                    await settings_repo.upsert(
+                        session, _CURSOR_SETTING_KEY, iso_utc(window_end)
+                    )
+        except Exception:  # noqa: BLE001 - never fail polling over a cursor write
+            logger.debug("Could not persist OTP poll cursor", exc_info=True)
 
     async def _send_safe(
         self,
@@ -149,7 +173,7 @@ class OTPPoller:
             logger.debug("Ignoring non-earning OTP status %r", status)
             return False
 
-        msisdn = str(record.get("number") or "").strip()
+        msisdn = normalize_msisdn(record.get("number"))
         if not msisdn:
             logger.warning("Ignoring Lamix message without a number")
             return False
@@ -254,6 +278,12 @@ class OTPPoller:
             window_end = window_end.replace(tzinfo=timezone.utc)
         window_end = window_end.astimezone(timezone.utc)
         if self._last_window_end is None:
+            # Resume from the persisted cursor after a restart/redeploy so
+            # OTPs are not silently skipped; dedup makes overlap safe.
+            saved = await self._load_saved_cursor()
+            if saved is not None and saved < window_end:
+                self._last_window_end = saved
+        if self._last_window_end is None:
             window_start = window_end - timedelta(seconds=self._initial_lookback)
         else:
             window_start = self._last_window_end - timedelta(seconds=self._overlap)
@@ -267,6 +297,7 @@ class OTPPoller:
         )
         if not records:
             self._last_window_end = window_end
+            await self._save_cursor(window_end)
             return 0
 
         current = await self._load_settings()
@@ -292,6 +323,7 @@ class OTPPoller:
         # failure retries the same overlapping window and dedup prevents
         # double credits.
         self._last_window_end = window_end
+        await self._save_cursor(window_end)
         return new_count
 
     async def run(self) -> None:

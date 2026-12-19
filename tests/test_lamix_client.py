@@ -269,6 +269,97 @@ async def test_numbers_pagination_uses_next_cursor_as_after() -> None:
 
 
 @pytest.mark.asyncio
+async def test_numbers_pagination_deduplicates_records_across_pages() -> None:
+    pages = {
+        None: {
+            "records": [
+                {"number": "+447700900001"},
+                {"number": "447700900002"},
+            ],
+            "nextCursor": "page-2",
+        },
+        "page-2": {
+            "records": [
+                {"number": "447700900001"},
+                {"number": "447700900003"},
+            ],
+            "nextCursor": None,
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = parse_qs(request.url.query.decode())
+        after = query.get("after", [None])[0]
+        return httpx.Response(200, json=pages[after])
+
+    client, _ = _make_client(handler)
+    try:
+        numbers = await client.get_all_numbers(limit=500)
+    finally:
+        await client.aclose()
+
+    assert [n["number"] for n in numbers] == [
+        "+447700900001",
+        "447700900002",
+        "447700900003",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_messages_pagination_uses_cursor_and_deduplicates() -> None:
+    pages = {
+        None: {
+            "records": [
+                {
+                    "time": "2026-08-27T09:00:00Z",
+                    "number": "+2135550101",
+                    "cli": "Facebook",
+                    "content": "111111 is your code",
+                }
+            ],
+            "nextCursor": "msg-2",
+        },
+        "msg-2": {
+            "records": [
+                {
+                    "time": "2026-08-27T09:00:00Z",
+                    "number": "2135550101",
+                    "cli": "Facebook",
+                    "content": "111111 is your code",
+                },
+                {
+                    "time": "2026-08-27T09:05:00Z",
+                    "number": "2135550102",
+                    "cli": "WhatsApp",
+                    "content": "222222 is your code",
+                },
+            ],
+            "nextCursor": None,
+        },
+    }
+    seen_after: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = parse_qs(request.url.query.decode())
+        after = query.get("after", [None])[0]
+        seen_after.append(after)
+        return httpx.Response(200, json=pages[after])
+
+    client, _ = _make_client(handler)
+    try:
+        records = await client.get_messages()
+    finally:
+        await client.aclose()
+
+    assert seen_after == [None, "msg-2"]
+    assert len(records) == 2
+    assert [record["number"] for record in records] == [
+        "+2135550101",
+        "2135550102",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_numbers_pagination_guards_against_repeating_cursor() -> None:
     calls = 0
 

@@ -199,7 +199,7 @@ def ranges_keyboard(
         _button(
             truncate(
                 f"{custom.get(stock.range_name, stock.range_name)} "
-                f"({stock.available_count})",
+                f"({stock.available_count} avail / {stock.locked_count} locked)",
                 MAX_BUTTON_TEXT,
             ),
             f"{CB_RANGE_DETAIL_PREFIX}{stock.key}",

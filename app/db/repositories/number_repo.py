@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Number, NumberStatus, User, utcnow
 from app.db.transaction import atomic
+from app.utils import normalize_msisdn
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +73,18 @@ async def get_available_ranges(
         )
         for row in rows
     ]
+
+
+async def get_number_holder(
+    session: AsyncSession, msisdn: str
+) -> int | None:
+    """Telegram ID of the user holding a number (format-insensitive)."""
+    return await session.scalar(
+        select(Number.locked_by_user_id).where(
+            Number.msisdn == normalize_msisdn(msisdn),
+            Number.status == NumberStatus.LOCKED,
+        )
+    )
 
 
 async def get_locked_numbers(session: AsyncSession, user_id: int) -> list[Number]:
@@ -335,7 +348,11 @@ async def upload_numbers(
     Returns ``(added, skipped_duplicates)``. Existing rows (including locked
     numbers) are never modified because conflicts are skipped.
     """
-    cleaned = [str(value).strip() for value in numbers if str(value).strip()]
+    cleaned = [
+        normalized
+        for value in numbers
+        if (normalized := normalize_msisdn(value))
+    ]
     unique = list(dict.fromkeys(cleaned))
     if not unique:
         return 0, len(cleaned)
@@ -397,7 +414,7 @@ async def upsert_synced_numbers(
     """
     deduped: dict[str, dict[str, Any]] = {}
     for record in records:
-        msisdn = str(record.get("msisdn") or "").strip()
+        msisdn = normalize_msisdn(record.get("msisdn"))
         if not msisdn:
             continue
         range_id = record.get("range_id")
@@ -428,6 +445,9 @@ async def upsert_synced_numbers(
             set_={
                 "range_name": stmt.excluded.range_name,
                 "range_id": stmt.excluded.range_id,
+                # Never reset a held number: locked rows keep their status.
+                # locked_by_user_id / locked_at / service_name are deliberately
+                # absent from this SET clause so they are never overwritten.
                 "status": case(
                     (Number.status == NumberStatus.LOCKED, NumberStatus.LOCKED),
                     else_=stmt.excluded.status,
@@ -436,4 +456,17 @@ async def upsert_synced_numbers(
         )
         await session.execute(stmt)
         processed += len(batch)
+
+    # Numbers that disappeared from Lamix must not linger as ghost stock.
+    # Manual uploads (range_id IS NULL) and locked rows are never touched.
+    await session.execute(
+        update(Number)
+        .where(
+            Number.range_id.is_not(None),
+            Number.status != NumberStatus.LOCKED,
+            Number.msisdn.not_in(list(deduped)),
+        )
+        .values(status=NumberStatus.INACTIVE)
+        .execution_options(synchronize_session=False)
+    )
     return processed

@@ -1164,6 +1164,9 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             callbacks = _callback_data(edits[-1]["reply_markup"])
             assert f"{CB_RANGE_DETAIL_PREFIX}r1" in callbacks
             assert f"{CB_RANGE_DETAIL_PREFIX}r2" in callbacks
+            labels = _labels(edits[-1]["reply_markup"])
+            assert any("UK (1 avail / 1 locked)" in label for label in labels)
+            assert any("PK (1 avail / 0 locked)" in label for label in labels)
 
             # Range Detail Card: only Edit Label / Delete / Back.
             detail_msg, detail_edits = make_editable_message(chat_id=111)

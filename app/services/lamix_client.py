@@ -26,7 +26,7 @@ from typing import Any
 
 import httpx
 
-from app.utils import iso_utc
+from app.utils import iso_utc, normalize_msisdn
 
 logger = logging.getLogger(__name__)
 
@@ -393,15 +393,52 @@ class LamixClient:
         if cli:
             params["cli"] = cli
 
-        payload = await self._request("GET", "/api/v1/messages", params=params)
-        records = payload.get("records")
-        if not isinstance(records, list):
-            raise LamixInvalidResponseError(
-                "Malformed /api/v1/messages response: 'records' is not a list",
-                error_code="invalid_response",
-                payload=payload,
+        base_params = dict(params)
+        results: list[dict[str, Any]] = []
+        seen: set[tuple] = set()
+        seen_cursors: set[str] = set()
+        after: str | None = None
+        for _ in range(200):
+            page_params = dict(base_params)
+            if after:
+                page_params["after"] = after
+            payload = await self._request(
+                "GET", "/api/v1/messages", params=page_params
             )
-        return [record for record in records if isinstance(record, dict)]
+            records = payload.get("records")
+            if not isinstance(records, list):
+                raise LamixInvalidResponseError(
+                    "Malformed /api/v1/messages response: 'records' is not a list",
+                    error_code="invalid_response",
+                    payload=payload,
+                )
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                key = (
+                    record.get("time"),
+                    normalize_msisdn(record.get("number")),
+                    record.get("cli"),
+                    record.get("content"),
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
+                results.append(record)
+            cursor = payload.get("nextCursor")
+            if (
+                not isinstance(cursor, str)
+                or not cursor
+                or cursor in seen_cursors
+            ):
+                break
+            seen_cursors.add(cursor)
+            after = cursor
+        else:
+            logger.warning(
+                "Stopped fetching Lamix messages after 200 pages (safety cap)"
+            )
+        return results
 
     async def get_ranges(self) -> list[dict[str, Any]]:
         """GET /api/v1/ranges — held ranges (requires Extended API)."""
@@ -499,4 +536,15 @@ class LamixClient:
                 max_pages,
             )
 
-        return results
+        # Lamix may repeat a record across pages; dedupe so sync never sees
+        # the same number twice.
+        deduped: list[dict[str, Any]] = []
+        seen_numbers: set[str] = set()
+        for record in results:
+            key = normalize_msisdn(record.get("number"))
+            if key:
+                if key in seen_numbers:
+                    continue
+                seen_numbers.add(key)
+            deduped.append(record)
+        return deduped

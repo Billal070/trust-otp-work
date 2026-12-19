@@ -36,6 +36,7 @@ from app.services.settings_service import (
     DEFAULT_NUMBER_SOURCE,
     parse_number_source,
 )
+from app.utils import normalize_msisdn
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +133,9 @@ class NumberSyncService:
 
         records: list[dict[str, Any]] = []
         for item in numbers:
-            msisdn = str(item.get("number") or "").strip()
+            # Canonical digits-only form: +213..., 213 ... and 213... must all
+            # resolve to the same row (never duplicate stock).
+            msisdn = normalize_msisdn(item.get("number"))
             if not msisdn:
                 continue
             range_id = str(item.get("rangeId") or "").strip() or None

@@ -110,6 +110,7 @@ def test_build_records_maps_ranges_and_statuses() -> None:
         {"number": "447700900004", "rangeId": "r1", "status": "unknown"},
         {"number": "  ", "rangeId": "r1", "status": "active"},
         {"number": "447700900005", "range": "No Id", "status": "active"},
+        {"number": "+44 7700 900006", "rangeId": "r1", "status": "active"},
     ]
 
     records = NumberSyncService._build_records(numbers, ranges)
@@ -121,6 +122,7 @@ def test_build_records_maps_ranges_and_statuses() -> None:
         "447700900003",
         "447700900004",
         "447700900005",
+        "447700900006",
     }
     assert by_number["447700900001"] == {
         "msisdn": "447700900001",
