@@ -10,12 +10,13 @@ BTN_USERS = "👥 Users"
 BTN_SETTINGS = "⚙️ Settings"
 BTN_BROADCAST = "📢 Broadcast"
 BTN_SUPPORT_TICKETS = "💬 Support Tickets"
+BTN_AUDIT = "🧪 Audit"
 
 ADMIN_MENU_ROWS: tuple[tuple[str, ...], ...] = (
     (BTN_DASHBOARD, BTN_NUMBERS),
     (BTN_WITHDRAWS, BTN_USERS),
     (BTN_SETTINGS, BTN_BROADCAST),
-    (BTN_SUPPORT_TICKETS,),
+    (BTN_SUPPORT_TICKETS, BTN_AUDIT),
 )
 
 # Shared labels
@@ -82,6 +83,18 @@ CB_SET_NUMBERS_PER_ALLOC = "adm:set:npalloc"
 CB_SET_OTP_GROUP_URL = "adm:set:groupurl"
 CB_TOGGLE_CREDIT = "adm:set:toggle:credit"
 CB_TOGGLE_MAINTENANCE = "adm:set:toggle:maint"
+
+# Audit (end-to-end OTP test tool)
+CB_AUDIT_EDIT_NUMBER = "adm:audit:num"
+CB_AUDIT_EDIT_OTP = "adm:audit:otp"
+CB_AUDIT_EDIT_TARGET = "adm:audit:user"
+CB_AUDIT_EDIT_COUNTRY = "adm:audit:country"
+CB_AUDIT_TOGGLE_CREDIT = "adm:audit:credit"
+CB_AUDIT_SEND_BOTH = "adm:audit:send:both"
+CB_AUDIT_SEND_INBOX = "adm:audit:send:inbox"
+CB_AUDIT_SEND_GROUP = "adm:audit:send:group"
+CB_AUDIT_CANCEL = "adm:audit:cancel"
+CB_AUDIT_BACK = "adm:audit:back"
 
 # Broadcast
 CB_BROADCAST_START = "adm:bc:start"

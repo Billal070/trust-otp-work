@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from app.admin_bot import actions, broadcast as broadcast_module
 from app.admin_bot.broadcast import broadcast_message
 from app.admin_bot.constants import (
     ADMIN_MENU_ROWS,
+    BTN_AUDIT,
     BTN_BROADCAST,
     BTN_DASHBOARD,
     BTN_NUMBERS,
@@ -23,6 +25,14 @@ from app.admin_bot.constants import (
     BTN_USERS,
     BTN_WITHDRAWS,
     CB_ADMIN_HOME,
+    CB_AUDIT_EDIT_COUNTRY,
+    CB_AUDIT_EDIT_NUMBER,
+    CB_AUDIT_EDIT_OTP,
+    CB_AUDIT_EDIT_TARGET,
+    CB_AUDIT_SEND_BOTH,
+    CB_AUDIT_SEND_GROUP,
+    CB_AUDIT_SEND_INBOX,
+    CB_AUDIT_TOGGLE_CREDIT,
     CB_BROADCAST_CANCEL,
     CB_BROADCAST_SEND,
     CB_BROADCAST_START,
@@ -64,6 +74,7 @@ from app.admin_bot.constants import (
     CB_SUPPORT_PAGE_PREFIX,
 )
 from app.admin_bot.handlers import (
+    audit as audit_handler,
     broadcast as broadcast_handler,
     dashboard as dashboard_handler,
     menu as menu_handler,
@@ -90,6 +101,7 @@ from app.admin_bot.keyboards import (
 from app.admin_bot.main import build_admin_dispatcher
 from app.admin_bot.middlewares import AdminOnlyMiddleware
 from app.admin_bot.states import (
+    AdminAuditStates,
     AdminBroadcastStates,
     AdminSettingsStates,
     AdminSupportReplyStates,
@@ -298,13 +310,13 @@ def test_admin_main_menu_exact_rows() -> None:
         ["📊 Dashboard", "📱 Numbers & Sync"],
         ["💸 Withdraws", "👥 Users"],
         ["⚙️ Settings", "📢 Broadcast"],
-        ["💬 Support Tickets"],
+        ["💬 Support Tickets", "🧪 Audit"],
     ]
     assert ADMIN_MENU_ROWS == (
         (BTN_DASHBOARD, BTN_NUMBERS),
         (BTN_WITHDRAWS, BTN_USERS),
         (BTN_SETTINGS, BTN_BROADCAST),
-        (BTN_SUPPORT_TICKETS,),
+        (BTN_SUPPORT_TICKETS, "🧪 Audit"),
     )
     assert markup.resize_keyboard is True
     assert markup.is_persistent is False
@@ -321,7 +333,7 @@ async def test_menu_start_and_persistent_buttons(bot_settings) -> None:
         ["📊 Dashboard", "📱 Numbers & Sync"],
         ["💸 Withdraws", "👥 Users"],
         ["⚙️ Settings", "📢 Broadcast"],
-        ["💬 Support Tickets"],
+        ["💬 Support Tickets", "🧪 Audit"],
     ]
     assert "Trust OTP Admin Panel" in sent[0]["text"]
 
@@ -533,6 +545,8 @@ def test_every_admin_keyboard_button_is_styled(bot_settings) -> None:
         "broadcast_prompt": admin_kb.broadcast_prompt_keyboard(),
         "broadcast_preview": admin_kb.broadcast_preview_keyboard(),
         "broadcast_done": admin_kb.broadcast_done_keyboard(),
+        "audit": admin_kb.audit_keyboard(True),
+        "audit_off": admin_kb.audit_keyboard(False),
     }
     allowed = {"primary", "success", "danger"}
     for name, markup in markups.items():
@@ -2755,6 +2769,231 @@ async def test_ranges_edit_custom_country_label_and_reset() -> None:
                 missing_cb, state=FakeState(), session=session
             )
             assert missing_answered[-1]["show_alert"] is True
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Audit (end-to-end OTP test tool)
+# ─────────────────────────────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_audit_panel_edits_toggle_and_end_to_end_send_credits(
+    bot_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(111, username="admin", balance="10.00"),
+            _user(222, username="target", balance="5.00"),
+            Number(
+                id=1,
+                msisdn="8801496610532",
+                range_name="BD Robi",
+                range_id="r1",
+                status=NumberStatus.AVAILABLE,
+            ),
+            Number(
+                id=2,
+                msisdn="393123455318",
+                range_name="IT Mobile",
+                range_id="r2",
+                status=NumberStatus.LOCKED,
+                locked_by_user_id=222,
+            ),
+        )
+        async with factory() as session:
+            settings = replace(
+                bot_settings,
+                otp_group_id=-1001234567890,
+                otp_reward_bdt=Decimal("2.0000"),
+            )
+            state = FakeState()
+            message, sent = make_message(BTN_AUDIT, user_id=111)
+            await audit_handler.menu_audit(
+                message, state, session=session, settings=settings
+            )
+            panel = sent[-1]["text"]
+            assert "Audit · End-to-End OTP Test" in panel
+            assert "<code>111</code>" in panel
+            assert "Credit BDT:</b> ON" in panel
+            assert "BD Robi" in panel
+            assert "Group Preview" in panel
+            callbacks = _callback_data(sent[-1]["reply_markup"])
+            for expected in [
+                CB_AUDIT_EDIT_NUMBER,
+                CB_AUDIT_EDIT_OTP,
+                CB_AUDIT_EDIT_TARGET,
+                CB_AUDIT_EDIT_COUNTRY,
+                CB_AUDIT_TOGGLE_CREDIT,
+                CB_AUDIT_SEND_BOTH,
+                CB_AUDIT_SEND_INBOX,
+                CB_AUDIT_SEND_GROUP,
+            ]:
+                assert expected in callbacks
+
+            # Edit number.
+            edit_msg, _ = make_editable_message(chat_id=111)
+            edit_cb, _ = make_callback(
+                CB_AUDIT_EDIT_NUMBER, user_id=111, message=edit_msg
+            )
+            await audit_handler.cb_edit_number(edit_cb, state=state)
+            assert state.state == AdminAuditStates.editing_number
+            number_msg, number_sent = make_message("+39 312 345 5318", user_id=111)
+            await audit_handler.number_input(number_msg, state, settings)
+            assert "+393123455318" in number_sent[-1]["text"]
+
+            # Edit OTP + SMS.
+            otp_msg, _ = make_editable_message(chat_id=111)
+            otp_cb, _ = make_callback(
+                CB_AUDIT_EDIT_OTP, user_id=111, message=otp_msg
+            )
+            await audit_handler.cb_edit_otp(otp_cb, state=state)
+            assert state.state == AdminAuditStates.editing_otp
+            otp_input, otp_sent = make_message(
+                "555111 | Custom audit SMS", user_id=111
+            )
+            await audit_handler.otp_input(otp_input, state, settings)
+            assert "555111" in otp_sent[-1]["text"]
+            assert "Custom audit SMS" in otp_sent[-1]["text"]
+
+            # Edit target: picks the target's currently locked number.
+            target_msg, _ = make_editable_message(chat_id=111)
+            target_cb, _ = make_callback(
+                CB_AUDIT_EDIT_TARGET, user_id=111, message=target_msg
+            )
+            await audit_handler.cb_edit_target(target_cb, state=state)
+            assert state.state == AdminAuditStates.editing_target
+            target_input, target_sent = make_message("222", user_id=111)
+            await audit_handler.target_input(
+                target_input, state, session=session, settings=settings
+            )
+            assert "<code>222</code>" in target_sent[-1]["text"]
+            assert "+393123455318" in target_sent[-1]["text"]
+
+            # Edit country + service.
+            country_msg, _ = make_editable_message(chat_id=111)
+            country_cb, _ = make_callback(
+                CB_AUDIT_EDIT_COUNTRY, user_id=111, message=country_msg
+            )
+            await audit_handler.cb_edit_country(country_cb, state=state)
+            assert state.state == AdminAuditStates.editing_country
+            country_input, country_sent = make_message(
+                "🇮🇹 Italy v1 (IT) | WhatsApp", user_id=111
+            )
+            await audit_handler.country_input(country_input, state, settings)
+            assert "🇮🇹 Italy v1 (IT)" in country_sent[-1]["text"]
+            assert "WhatsApp" in country_sent[-1]["text"]
+
+            # Toggle credit OFF then back ON.
+            toggle_msg, toggle_edits = make_editable_message(chat_id=111)
+            toggle_cb, _ = make_callback(
+                CB_AUDIT_TOGGLE_CREDIT, user_id=111, message=toggle_msg
+            )
+            await audit_handler.cb_toggle_credit(toggle_cb, state, settings)
+            assert "Credit BDT:</b> OFF" in toggle_edits[-1]["text"]
+            toggle_msg2, toggle_edits2 = make_editable_message(chat_id=111)
+            toggle_cb2, _ = make_callback(
+                CB_AUDIT_TOGGLE_CREDIT, user_id=111, message=toggle_msg2
+            )
+            await audit_handler.cb_toggle_credit(toggle_cb2, state, settings)
+            assert "Credit BDT:</b> ON" in toggle_edits2[-1]["text"]
+
+            # Send both legs and verify real SQLite crediting.
+            user_bot = FakeBot()
+            send_msg, send_edits = make_editable_message(chat_id=111)
+            send_cb, _ = make_callback(
+                CB_AUDIT_SEND_BOTH, user_id=111, message=send_msg
+            )
+            await audit_handler.cb_audit_send(
+                send_cb,
+                state=state,
+                session=session,
+                settings=settings,
+                user_bot=user_bot,
+            )
+            assert [item["chat_id"] for item in user_bot.sent] == [
+                222,
+                -1001234567890,
+            ]
+            result = send_edits[-1]["text"]
+            assert "Inbox:</b> ✅ OK" in result
+            assert "Group:</b> ✅ OK" in result
+            assert "Credit:</b> ✅" in result
+            assert "new balance" in result
+            target = await session.get(User, 222)
+            assert target.balance_bdt == Decimal("7.0000")
+            assert target.total_earned_bdt == Decimal("2.0000")
+            assert target.total_otps == 1
+
+            # Inbox-only credits again and never touches the group.
+            before = len(user_bot.sent)
+            inbox_msg, inbox_edits = make_editable_message(chat_id=111)
+            inbox_cb, _ = make_callback(
+                CB_AUDIT_SEND_INBOX, user_id=111, message=inbox_msg
+            )
+            await audit_handler.cb_audit_send(
+                inbox_cb,
+                state=state,
+                session=session,
+                settings=settings,
+                user_bot=user_bot,
+            )
+            assert len(user_bot.sent) == before + 1
+            assert user_bot.sent[-1]["chat_id"] == 222
+            assert "Group:" not in inbox_edits[-1]["text"]
+            target = await session.get(User, 222)
+            assert target.balance_bdt == Decimal("9.0000")
+            assert target.total_otps == 2
+
+            # Group-only sends the group card without crediting.
+            before = len(user_bot.sent)
+            group_msg, group_edits = make_editable_message(chat_id=111)
+            group_cb, _ = make_callback(
+                CB_AUDIT_SEND_GROUP, user_id=111, message=group_msg
+            )
+            await audit_handler.cb_audit_send(
+                group_cb,
+                state=state,
+                session=session,
+                settings=settings,
+                user_bot=user_bot,
+            )
+            assert len(user_bot.sent) == before + 1
+            assert user_bot.sent[-1]["chat_id"] == -1001234567890
+            assert "Inbox:" not in group_edits[-1]["text"]
+            target = await session.get(User, 222)
+            assert target.balance_bdt == Decimal("9.0000")
+
+            # Group-only with no configured group reports a clean error.
+            no_group = replace(settings, otp_group_id=None)
+            no_group_msg, no_group_edits = make_editable_message(chat_id=111)
+            no_group_cb, _ = make_callback(
+                CB_AUDIT_SEND_GROUP, user_id=111, message=no_group_msg
+            )
+            await audit_handler.cb_audit_send(
+                no_group_cb,
+                state=state,
+                session=session,
+                settings=no_group,
+                user_bot=user_bot,
+            )
+            assert "OTP_GROUP_ID is not configured" in no_group_edits[-1]["text"]
+
+            # Inbox failure (blocked bot) is reported and does not credit.
+            balance_before = (await session.get(User, 222)).balance_bdt
+            blocked_msg, blocked_edits = make_editable_message(chat_id=111)
+            blocked_cb, _ = make_callback(
+                CB_AUDIT_SEND_INBOX, user_id=111, message=blocked_msg
+            )
+            await audit_handler.cb_audit_send(
+                blocked_cb,
+                state=state,
+                session=session,
+                settings=settings,
+                user_bot=FakeBot(forbidden_chats={222}),
+            )
+            assert "Inbox:</b> ❌" in blocked_edits[-1]["text"]
+            assert "blocked" in blocked_edits[-1]["text"]
+            target = await session.get(User, 222)
+            assert target.balance_bdt == balance_before
 
 
 # ─────────────────────────────────────────────────────────────────────────────

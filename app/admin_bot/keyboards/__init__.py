@@ -2,6 +2,7 @@
 
 from app.admin_bot.keyboards.inline import (
     admin_ticket_keyboard,
+    audit_keyboard,
     back_button,
     back_home_keyboard,
     balance_input_keyboard,
@@ -37,6 +38,7 @@ from app.admin_bot.keyboards.reply import admin_main_menu_keyboard
 __all__ = [
     "admin_main_menu_keyboard",
     "admin_ticket_keyboard",
+    "audit_keyboard",
     "back_button",
     "back_home_keyboard",
     "balance_input_keyboard",

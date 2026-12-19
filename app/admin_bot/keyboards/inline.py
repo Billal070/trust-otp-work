@@ -18,6 +18,15 @@ from app.admin_bot.constants import (
     BTN_REFRESH,
     BTN_REPLY,
     CB_ADMIN_HOME,
+    CB_AUDIT_BACK,
+    CB_AUDIT_EDIT_COUNTRY,
+    CB_AUDIT_EDIT_NUMBER,
+    CB_AUDIT_EDIT_OTP,
+    CB_AUDIT_EDIT_TARGET,
+    CB_AUDIT_SEND_BOTH,
+    CB_AUDIT_SEND_GROUP,
+    CB_AUDIT_SEND_INBOX,
+    CB_AUDIT_TOGGLE_CREDIT,
     CB_BROADCAST_CANCEL,
     CB_BROADCAST_SEND,
     CB_BROADCAST_START,
@@ -519,5 +528,43 @@ def broadcast_done_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [_button("📢 New Broadcast", CB_BROADCAST_START, "primary")],
             [back_button(CB_ADMIN_HOME)],
+        ]
+    )
+
+
+def audit_keyboard(credit_bdt: bool = True) -> InlineKeyboardMarkup:
+    credit_label = "ON" if credit_bdt else "OFF"
+    credit_style = "success" if credit_bdt else "danger"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button("📱 Edit Number", CB_AUDIT_EDIT_NUMBER, "primary"),
+                _button("🔢 Edit OTP / SMS", CB_AUDIT_EDIT_OTP, "primary"),
+            ],
+            [
+                _button("👤 Edit Target User", CB_AUDIT_EDIT_TARGET, "primary"),
+                _button(
+                    "🌍 Edit Country & Service",
+                    CB_AUDIT_EDIT_COUNTRY,
+                    "primary",
+                ),
+            ],
+            [
+                _button(
+                    f"💰 Credit BDT: {credit_label}",
+                    CB_AUDIT_TOGGLE_CREDIT,
+                    credit_style,
+                )
+            ],
+            [
+                _button(
+                    "🚀 Send Inbox + Group", CB_AUDIT_SEND_BOTH, "success"
+                )
+            ],
+            [
+                _button("📩 Inbox Only", CB_AUDIT_SEND_INBOX, "primary"),
+                _button("📢 Group Only", CB_AUDIT_SEND_GROUP, "primary"),
+            ],
+            [_button("🔙 Back", CB_AUDIT_BACK, "danger")],
         ]
     )

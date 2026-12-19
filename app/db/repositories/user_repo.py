@@ -182,6 +182,26 @@ async def set_banned(
         return user
 
 
+async def credit_otp_reward(
+    session: AsyncSession, telegram_id: int, *, reward_bdt: Decimal
+) -> User | None:
+    """Atomically credit one OTP reward (balance, earned total and count)."""
+    async with atomic(session):
+        user = (
+            await session.scalars(
+                select(User).where(User.telegram_id == telegram_id).with_for_update()
+            )
+        ).one_or_none()
+        if user is None:
+            return None
+        reward = quantize_money(reward_bdt)
+        user.balance_bdt = quantize_money(user.balance_bdt + reward)
+        user.total_earned_bdt = quantize_money(user.total_earned_bdt + reward)
+        user.total_otps += 1
+        await session.flush()
+        return user
+
+
 async def get_broadcast_user_ids(session: AsyncSession) -> list[int]:
     """IDs of all non-banned users for admin broadcasts."""
     stmt = (

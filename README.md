@@ -37,6 +37,15 @@ and the health server inside one Railway service.
   UTC window, ignores non-earning statuses, regex-extracts OTP codes, forwards
   HTML cards to `OTP_GROUP_ID` and the locking user, and credits rewards
   atomically with PostgreSQL-level deduplication.
+- **OTP card formats**: user inbox cards show the country label, service,
+  number, OTP and earned BDT with a one-tap copy OTP button; group cards show
+  the flag/ISO code, service icon, masked `+{cc}XXXX{last4}` number, the full
+  SMS in a copyable `<pre><code class="language-copy">` block, copy buttons and
+  a styled `GET NUMBER` link.
+- **🧪 Audit (admin)**: end-to-end OTP test tool with editable number, OTP/SMS,
+  target user, country/service and a real BDT credit toggle; sends the inbox
+  and/or group cards through the user bot and reports exact delivery plus the
+  target's new balance.
 - **Number sync**: periodic `GET /api/v1/ranges` + cursor-paginated
   `GET /api/v1/numbers`; graceful Extended API 403 fallback to local numbers.
 - **Lamix client**: Bearer header auth, per-endpoint 1 req/s and 40 req/min

@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from aiogram.types import CopyTextButton, InlineKeyboardMarkup
+
+from app.button_styles import styled_inline_btn
 from app.db.models import OTPStatus
-from app.utils import esc, format_reward, format_utc, truncate
+from app.utils import (
+    esc,
+    format_reward,
+    format_utc,
+    service_emoji,
+    split_leading_flag,
+    truncate,
+)
 
 # 1) A 4–8 digit code near an OTP/code keyword (allows "123-456" / "123 456").
 _KEYWORD_OTP_RE = re.compile(
@@ -136,3 +147,299 @@ def build_credit_notification(
         f"☎️ <b>Number:</b> <code>{esc(msisdn)}</code>\n"
         f"🔐 <b>OTP Code:</b> <code>{code_display}</code>"
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Country flag / ISO / number masking helpers
+# ─────────────────────────────────────────────────────────────────────────────
+# Calling code -> ISO country. Longest prefix wins (880 before 8, 44 before 4).
+CALLING_CODE_TO_ISO: dict[str, str] = {
+    "1": "US",
+    "7": "RU",
+    "20": "EG",
+    "27": "ZA",
+    "30": "GR",
+    "31": "NL",
+    "32": "BE",
+    "33": "FR",
+    "34": "ES",
+    "36": "HU",
+    "39": "IT",
+    "40": "RO",
+    "41": "CH",
+    "43": "AT",
+    "44": "GB",
+    "45": "DK",
+    "46": "SE",
+    "47": "NO",
+    "48": "PL",
+    "49": "DE",
+    "51": "PE",
+    "52": "MX",
+    "54": "AR",
+    "55": "BR",
+    "56": "CL",
+    "57": "CO",
+    "58": "VE",
+    "60": "MY",
+    "61": "AU",
+    "62": "ID",
+    "63": "PH",
+    "64": "NZ",
+    "65": "SG",
+    "66": "TH",
+    "81": "JP",
+    "82": "KR",
+    "84": "VN",
+    "86": "CN",
+    "90": "TR",
+    "91": "IN",
+    "92": "PK",
+    "94": "LK",
+    "95": "MM",
+    "98": "IR",
+    "212": "MA",
+    "213": "DZ",
+    "216": "TN",
+    "218": "LY",
+    "220": "GM",
+    "221": "SN",
+    "233": "GH",
+    "234": "NG",
+    "254": "KE",
+    "255": "TZ",
+    "256": "UG",
+    "260": "ZM",
+    "263": "ZW",
+    "351": "PT",
+    "352": "LU",
+    "353": "IE",
+    "354": "IS",
+    "355": "AL",
+    "356": "MT",
+    "357": "CY",
+    "358": "FI",
+    "359": "BG",
+    "370": "LT",
+    "371": "LV",
+    "372": "EE",
+    "373": "MD",
+    "380": "UA",
+    "381": "RS",
+    "385": "HR",
+    "386": "SI",
+    "387": "BA",
+    "420": "CZ",
+    "421": "SK",
+    "852": "HK",
+    "855": "KH",
+    "880": "BD",
+    "886": "TW",
+    "961": "LB",
+    "962": "JO",
+    "963": "SY",
+    "964": "IQ",
+    "965": "KW",
+    "966": "SA",
+    "967": "YE",
+    "968": "OM",
+    "971": "AE",
+    "972": "IL",
+    "973": "BH",
+    "974": "QA",
+    "977": "NP",
+    "994": "AZ",
+    "995": "GE",
+    "998": "UZ",
+}
+
+_SORTED_CALLING_CODES = tuple(
+    sorted(CALLING_CODE_TO_ISO, key=len, reverse=True)
+)
+
+_REGIONAL_INDICATOR_START = 0x1F1E6
+_REGIONAL_INDICATOR_END = 0x1F1FF
+
+_USER_BOT_USERNAME: str | None = None
+
+
+def set_user_bot_username(username: str | None) -> None:
+    """Cache the User Bot username (called once at startup via get_me())."""
+    global _USER_BOT_USERNAME
+    _USER_BOT_USERNAME = (username or "").strip().lstrip("@") or None
+
+
+def get_user_bot_username() -> str | None:
+    return _USER_BOT_USERNAME
+
+
+def digits_only(msisdn: str | None) -> str:
+    return re.sub(r"\D", "", msisdn or "")
+
+
+def iso_from_flag(flag: str | None) -> str | None:
+    """Derive the 2-letter ISO code from a flag's regional indicators."""
+    indicators = [
+        char
+        for char in (flag or "")
+        if _REGIONAL_INDICATOR_START <= ord(char) <= _REGIONAL_INDICATOR_END
+    ]
+    if len(indicators) != 2:
+        return None
+    return "".join(
+        chr(ord(char) - _REGIONAL_INDICATOR_START + ord("A"))
+        for char in indicators
+    )
+
+
+def flag_from_iso(iso: str | None) -> str:
+    """Build a flag emoji from a 2-letter ISO code (``IT`` -> ``🇮🇹``)."""
+    code = (iso or "").strip().upper()
+    if len(code) != 2 or not all("A" <= char <= "Z" for char in code):
+        return ""
+    return "".join(
+        chr(_REGIONAL_INDICATOR_START + ord(char) - ord("A")) for char in code
+    )
+
+
+def detect_country_prefix(msisdn: str | None) -> tuple[str, str]:
+    """Return ``(calling_code, iso)`` for a number.
+
+    Uses the longest matching calling-code prefix, falling back to the first
+    two digits when the country is unknown.
+    """
+    digits = digits_only(msisdn)
+    for prefix in _SORTED_CALLING_CODES:
+        if digits.startswith(prefix):
+            return prefix, CALLING_CODE_TO_ISO[prefix]
+    return digits[:2], ""
+
+
+def country_for_number(
+    msisdn: str | None, range_label: str | None = None
+) -> tuple[str, str]:
+    """Return ``(flag, iso_short_code)`` using the label flag first."""
+    flag, _ = split_leading_flag(range_label or "")
+    iso = iso_from_flag(flag)
+    calling_code, iso_from_number = detect_country_prefix(msisdn)
+    iso = iso or iso_from_number
+    if not flag and iso:
+        flag = flag_from_iso(iso)
+    return flag, iso or calling_code
+
+
+def mask_group_number(msisdn: str | None) -> str:
+    """Mask a number as FULL BOLD ``<b>+{cc}XXXX{last4}</b>``."""
+    digits = digits_only(msisdn)
+    if not digits:
+        return "<b>+XXXX</b>"
+    calling_code, _ = detect_country_prefix(digits)
+    last4 = digits[-4:]
+    return f"<b>+{calling_code}XXXX{last4}</b>"
+
+
+def _label_with_flag(range_label: str | None, flag: str) -> str:
+    label = (range_label or "Unknown Range").strip() or "Unknown Range"
+    existing, _ = split_leading_flag(label)
+    if not flag or existing:
+        return label
+    return f"{flag}{label}"
+
+
+@dataclass(frozen=True, slots=True)
+class OTPCard:
+    """A rendered OTP message plus its (fully styled) inline keyboard."""
+
+    text: str
+    reply_markup: InlineKeyboardMarkup
+
+
+def _otp_value(otp_code: str | None, content: str) -> str:
+    return otp_code or _code_or_content(otp_code, content)
+
+
+def build_user_inbox_card(
+    *,
+    msisdn: str,
+    cli: str,
+    range_label: str,
+    otp_code: str | None,
+    content: str,
+    reward_bdt: Decimal,
+) -> OTPCard:
+    """User-facing OTP inbox card with a one-tap copy OTP button."""
+    flag, _ = country_for_number(msisdn, range_label)
+    label = _label_with_flag(range_label, flag)
+    service = cli or "Unknown"
+    code = _otp_value(otp_code, content)
+    text = (
+        f"{esc(label)}-{esc(service)}\n"
+        f"+{digits_only(msisdn)}-{esc(code)}\n"
+        f"💰 <b>Earned: {format_reward(reward_bdt)} BDT</b> 💵"
+    )
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                styled_inline_btn(
+                    f"✅ {code}",
+                    "success",
+                    copy_text=CopyTextButton(text=str(code)),
+                )
+            ]
+        ]
+    )
+    return OTPCard(text=text, reply_markup=keyboard)
+
+
+def build_group_forward_card(
+    *,
+    msisdn: str,
+    cli: str,
+    range_label: str,
+    otp_code: str | None,
+    content: str,
+    user_bot_username: str | None = None,
+) -> OTPCard:
+    """Group OTP card with a copyable SMS code block and quick actions."""
+    flag, iso = country_for_number(msisdn, range_label)
+    service = cli or "Unknown"
+    code = _otp_value(otp_code, content)
+    icon = service_emoji(service)
+    masked = mask_group_number(msisdn)
+    header = " ".join(
+        part
+        for part in [flag, f"<b>{esc(iso)}</b>", icon, masked]
+        if part
+    )
+    text = (
+        f"{header}\n\n"
+        "💬💬💬\n\n"
+        f'<pre><code class="language-copy">{esc(content or "")}</code></pre>'
+    )
+
+    username = (user_bot_username or get_user_bot_username() or "").strip()
+    get_number = (
+        styled_inline_btn(
+            "✈️ GET NUMBER", "danger", url=f"https://t.me/{username}"
+        )
+        if username
+        else styled_inline_btn("✈️ GET NUMBER", "danger", callback_data="otp:view")
+    )
+    keyboard = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                styled_inline_btn(
+                    f"💬 {code}",
+                    "primary",
+                    copy_text=CopyTextButton(text=str(code)),
+                ),
+                styled_inline_btn(
+                    f"🌐 {truncate(service, 40)}",
+                    "primary",
+                    copy_text=CopyTextButton(text=str(service)),
+                ),
+            ],
+            [get_number],
+        ]
+    )
+    return OTPCard(text=text, reply_markup=keyboard)

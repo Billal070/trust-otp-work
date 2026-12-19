@@ -10,6 +10,7 @@ from __future__ import annotations
 from aiogram import Router
 
 from app.admin_bot.handlers import (
+    audit,
     broadcast,
     dashboard,
     fallback,
@@ -32,6 +33,7 @@ def build_root_router() -> Router:
     root.include_router(users.router)
     root.include_router(settings.router)
     root.include_router(broadcast.router)
+    root.include_router(audit.router)
     root.include_router(fallback.router)
     root.errors.register(fallback.error_handler)
     return root

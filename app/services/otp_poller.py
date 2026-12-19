@@ -30,8 +30,8 @@ from app.services.lamix_client import (
 )
 from app.services.otp_formatting import (
     build_credit_notification,
-    build_group_card,
-    build_user_otp_card,
+    build_group_forward_card,
+    build_user_inbox_card,
     extract_otp,
 )
 from app.services.settings_service import BotSettings, load_settings
@@ -83,11 +83,21 @@ class OTPPoller:
         async with self._session_factory() as session:
             return await load_settings(session, self._app_settings)
 
-    async def _send_safe(self, chat_id: int, text: str, *, label: str) -> bool:
+    async def _send_safe(
+        self,
+        chat_id: int,
+        text: str,
+        *,
+        label: str,
+        reply_markup: Any = None,
+    ) -> bool:
         """Send an HTML message, handling flood-wait and blocked-chat errors."""
         try:
             await self._bot.send_message(
-                chat_id=chat_id, text=text, parse_mode="HTML"
+                chat_id=chat_id,
+                text=text,
+                parse_mode="HTML",
+                reply_markup=reply_markup,
             )
             return True
         except TelegramRetryAfter as exc:
@@ -101,7 +111,10 @@ class OTPPoller:
             await asyncio.sleep(wait_seconds + 0.5)
             try:
                 await self._bot.send_message(
-                    chat_id=chat_id, text=text, parse_mode="HTML"
+                    chat_id=chat_id,
+                    text=text,
+                    parse_mode="HTML",
+                    reply_markup=reply_markup,
                 )
                 return True
             except Exception as retry_exc:  # noqa: BLE001
@@ -166,22 +179,24 @@ class OTPPoller:
             )
 
         if result.is_new:
+            range_label = current.range_label(range_name)
             card_common = dict(
                 msisdn=msisdn,
                 cli=cli,
-                range_name=range_name,
+                range_label=range_label,
                 otp_code=otp_code,
                 content=content,
-                api_time=api_time,
-                api_status=status,
             )
 
             # 1) Forward to the Telegram group/channel.
             group_ok = False
             if current.otp_group_id is not None:
-                group_card = build_group_card(**card_common)
+                group_card = build_group_forward_card(**card_common)
                 group_ok = await self._send_safe(
-                    current.otp_group_id, group_card, label="group OTP card"
+                    current.otp_group_id,
+                    group_card.text,
+                    label="group OTP card",
+                    reply_markup=group_card.reply_markup,
                 )
             else:
                 logger.debug("otp_group_id is not configured; skipping group forward")
@@ -189,13 +204,14 @@ class OTPPoller:
             # 2) Forward to the user's inbox if the number is locked by a user.
             user_ok = False
             if result.user_id is not None:
-                user_card = build_user_otp_card(
-                    **card_common,
-                    reward_bdt=result.reward_bdt if result.credited_now else None,
-                    credited=result.credited_now,
+                user_card = build_user_inbox_card(
+                    **card_common, reward_bdt=result.reward_bdt
                 )
                 user_ok = await self._send_safe(
-                    result.user_id, user_card, label="user OTP card"
+                    result.user_id,
+                    user_card.text,
+                    label="user OTP card",
+                    reply_markup=user_card.reply_markup,
                 )
 
             # 3) Persist delivery flags (credit itself was already committed).

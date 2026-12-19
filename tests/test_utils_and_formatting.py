@@ -10,8 +10,15 @@ import pytest
 from app.services.otp_formatting import (
     build_credit_notification,
     build_group_card,
+    build_group_forward_card,
+    build_user_inbox_card,
     build_user_otp_card,
+    country_for_number,
+    detect_country_prefix,
     extract_otp,
+    flag_from_iso,
+    iso_from_flag,
+    mask_group_number,
 )
 from app.utils import (
     esc,
@@ -239,6 +246,122 @@ def test_user_card_pending_uncredited_has_no_credit_line(api_time: datetime) -> 
     assert "<code>481920</code>" in card
     assert "অ্যাড করা" not in card
     assert "pending" in card.lower()
+
+
+@pytest.mark.parametrize(
+    ("flag", "iso"),
+    [("🇮🇹", "IT"), ("🇬🇧", "GB"), ("🇧🇩", "BD"), ("🇺🇸", "US")],
+)
+def test_flag_to_iso_short_code(flag: str, iso: str) -> None:
+    assert iso_from_flag(flag) == iso
+    assert flag_from_iso(iso) == flag
+    assert iso_from_flag("") is None
+    assert iso_from_flag("🔥") is None
+
+
+def test_country_prefix_detection_and_label_flag() -> None:
+    assert detect_country_prefix("+393123455318") == ("39", "IT")
+    assert detect_country_prefix("447481582630") == ("44", "GB")
+    assert detect_country_prefix("8801496610532") == ("880", "BD")
+    assert detect_country_prefix("15551234567") == ("1", "US")
+    # Unknown calling code falls back to the first two digits.
+    assert detect_country_prefix("999123456") == ("99", "")
+
+    flag, iso = country_for_number("447481582630", "🇮🇹 Italy v1 (IT)")
+    assert (flag, iso) == ("🇮🇹", "IT")
+    flag, iso = country_for_number("8801496610532", "Bangladesh")
+    assert (flag, iso) == ("🇧🇩", "BD")
+    flag, iso = country_for_number("447481582630", "")
+    assert (flag, iso) == ("🇬🇧", "GB")
+
+
+@pytest.mark.parametrize(
+    ("msisdn", "expected"),
+    [
+        ("+393123455318", "<b>+39XXXX5318</b>"),
+        ("447481582630", "<b>+44XXXX2630</b>"),
+        ("8801496610532", "<b>+880XXXX0532</b>"),
+        ("15551234567", "<b>+1XXXX4567</b>"),
+    ],
+)
+def test_mask_group_number_is_full_bold(msisdn: str, expected: str) -> None:
+    masked = mask_group_number(msisdn)
+    assert masked == expected
+    assert masked.startswith("<b>+") and masked.endswith("</b>")
+    assert "XXXX" in masked
+
+
+def test_user_inbox_card_format_and_copy_button() -> None:
+    card = build_user_inbox_card(
+        msisdn="447481582630",
+        cli="Facebook",
+        range_label="🇬🇧 United_2 (GB)",
+        otp_code="53326",
+        content="53326 is your Facebook code",
+        reward_bdt=Decimal("2.0000"),
+    )
+    assert card.text.splitlines() == [
+        "🇬🇧 United_2 (GB)-Facebook",
+        "+447481582630-53326",
+        "💰 <b>Earned: 2.00 BDT</b> 💵",
+    ]
+    button = card.reply_markup.inline_keyboard[0][0]
+    assert button.text == "✅ 53326"
+    assert button.copy_text.text == "53326"
+    assert button.style == "success"
+
+    # A label without a flag gets the flag derived from the number.
+    no_flag = build_user_inbox_card(
+        msisdn="8801496610532",
+        cli="WhatsApp",
+        range_label="Bangladesh",
+        otp_code="123456",
+        content="123456 is your WhatsApp code",
+        reward_bdt=Decimal("2.5"),
+    )
+    assert no_flag.text.splitlines()[0] == "🇧🇩Bangladesh-WhatsApp"
+
+
+def test_group_forward_card_format_and_buttons() -> None:
+    card = build_group_forward_card(
+        msisdn="447481582630",
+        cli="Facebook",
+        range_label="🇬🇧 United_2 (GB)",
+        otp_code="53326",
+        content="53326 is your Facebook code",
+        user_bot_username="TrustOtpBot",
+    )
+    assert "🇬🇧 <b>GB</b> 📘 <b>+44XXXX2630</b>" in card.text
+    assert "\n\n💬💬💬\n\n" in card.text
+    assert (
+        '<pre><code class="language-copy">53326 is your Facebook code'
+        "</code></pre>" in card.text
+    )
+
+    code_btn, service_btn = card.reply_markup.inline_keyboard[0]
+    assert code_btn.text == "💬 53326"
+    assert code_btn.copy_text.text == "53326"
+    assert code_btn.style == "primary"
+    assert service_btn.text == "🌐 Facebook"
+    assert service_btn.copy_text.text == "Facebook"
+    assert service_btn.style == "primary"
+    get_number = card.reply_markup.inline_keyboard[1][0]
+    assert get_number.text == "✈️ GET NUMBER"
+    assert get_number.url == "https://t.me/TrustOtpBot"
+    assert get_number.style == "danger"
+
+    # Content is escaped inside the copyable code block.
+    evil = build_group_forward_card(
+        msisdn="+393123455318",
+        cli="Telegram",
+        range_label="🇮🇹 Italy v1 (IT)",
+        otp_code="999111",
+        content="<script>alert(1)</script>",
+        user_bot_username="TrustOtpBot",
+    )
+    assert "<script>" not in evil.text
+    assert "&lt;script&gt;" in evil.text
+    assert "🇮🇹 <b>IT</b> ✈️ <b>+39XXXX5318</b>" in evil.text
 
 
 def test_credit_notification_first_line_is_exact() -> None:

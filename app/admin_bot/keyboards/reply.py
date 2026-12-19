@@ -6,6 +6,7 @@ from aiogram.types import ReplyKeyboardMarkup
 
 from app.admin_bot.constants import (
     ADMIN_MENU_ROWS,
+    BTN_AUDIT,
     BTN_BROADCAST,
     BTN_DASHBOARD,
     BTN_NUMBERS,
@@ -24,6 +25,7 @@ ADMIN_MENU_STYLES: dict[str, str] = {
     BTN_SETTINGS: "primary",
     BTN_BROADCAST: "success",
     BTN_SUPPORT_TICKETS: "danger",
+    BTN_AUDIT: "primary",
 }
 
 

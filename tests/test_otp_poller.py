@@ -39,13 +39,26 @@ class FakeBot:
         self.sent: list[dict] = []
         self.forbidden_chats = forbidden_chats or set()
 
-    async def send_message(self, chat_id: int, text: str, parse_mode: str | None = None):
+    async def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        parse_mode: str | None = None,
+        reply_markup=None,
+    ):
         if chat_id in self.forbidden_chats:
             raise TelegramForbiddenError(
                 method=SendMessage(chat_id=chat_id, text=text),
                 message="Forbidden: bot was blocked by the user",
             )
-        self.sent.append({"chat_id": chat_id, "text": text, "parse_mode": parse_mode})
+        self.sent.append(
+            {
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": parse_mode,
+                "reply_markup": reply_markup,
+            }
+        )
         return None
 
 
@@ -326,16 +339,21 @@ async def test_new_credited_otp_forwards_to_group_and_user_with_exact_credit_lin
     group_msg, user_msg = harness.bot.sent
     assert group_msg["chat_id"] == -1001234567890
     assert group_msg["parse_mode"] == "HTML"
-    assert "NEW OTP RECEIVED" in group_msg["text"]
-    assert "<code>447700900123</code>" in group_msg["text"]
-    assert "<code>481920</code>" in group_msg["text"]
-    assert "Cleared" in group_msg["text"]
+    assert "<b>GB</b>" in group_msg["text"]
+    assert "<b>+44XXXX0123</b>" in group_msg["text"]
+    assert 'class="language-copy"' in group_msg["text"]
+    assert "Your code is 481920" in group_msg["text"]
+    assert group_msg["reply_markup"] is not None
 
     assert user_msg["chat_id"] == 555
     assert user_msg["parse_mode"] == "HTML"
-    assert "<code>481920</code>" in user_msg["text"]
-    assert CREDIT_LINE in user_msg["text"]
-    assert user_msg["text"].splitlines()[-1] == CREDIT_LINE
+    assert "UK Mobile 4477-WhatsApp" in user_msg["text"]
+    assert "+447700900123-481920" in user_msg["text"]
+    assert "💰 <b>Earned: 2.00 BDT</b> 💵" in user_msg["text"]
+    copy_button = user_msg["reply_markup"].inline_keyboard[0][0]
+    assert copy_button.text == "✅ 481920"
+    assert copy_button.copy_text.text == "481920"
+    assert copy_button.style == "success"
 
     assert harness.flag_updates == [
         {"log_id": 42, "forwarded_to_group": True, "forwarded_to_user": True}
@@ -364,8 +382,8 @@ async def test_pending_otp_credited_when_credit_on_pending_true(
     assert harness.processed[0]["credit_on_pending"] is True
     assert harness.processed[0]["api_status"] == "pending"
     user_msg = harness.bot.sent[1]
-    assert "Pending" in user_msg["text"]
-    assert CREDIT_LINE in user_msg["text"]
+    assert "481920" in user_msg["text"]
+    assert "Earned: 2.00 BDT" in user_msg["text"]
 
 
 @pytest.mark.asyncio
@@ -389,7 +407,7 @@ async def test_pending_otp_not_credited_when_credit_on_pending_false(
 
     assert harness.processed[0]["credit_on_pending"] is False
     user_msg = harness.bot.sent[1]
-    assert "pending" in user_msg["text"].lower()
+    assert "Earned: 0.00 BDT" in user_msg["text"]
     assert "অ্যাড করা" not in user_msg["text"]
     assert len(harness.bot.sent) == 2
 

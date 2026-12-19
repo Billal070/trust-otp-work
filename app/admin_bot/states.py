@@ -34,3 +34,10 @@ class AdminSupportReplyStates(StatesGroup):
 class AdminBroadcastStates(StatesGroup):
     waiting_message = State()
     preview = State()
+
+
+class AdminAuditStates(StatesGroup):
+    editing_number = State()
+    editing_otp = State()
+    editing_target = State()
+    editing_country = State()
