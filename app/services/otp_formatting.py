@@ -520,7 +520,7 @@ def build_user_inbox_card(
         inline_keyboard=[
             [
                 styled_inline_btn(
-                    f"✅ {code}",
+                    f"📑 {code}",
                     "success",
                     copy_text=CopyTextButton(text=str(code)),
                 )
@@ -571,7 +571,7 @@ def build_group_forward_card(
         inline_keyboard=[
             [
                 styled_inline_btn(
-                    f"✅ {code}",
+                    f"📑 {code}",
                     "primary",
                     copy_text=CopyTextButton(text=str(code)),
                 ),
