@@ -293,23 +293,27 @@ async def test_cb_change_number_read_then_request_number_on_real_session(
         assert len(edits) == 1
         card = edits[0]["text"]
         assert "UK Mobile <b>Allocated</b> ☑️" in card
-        # The held id=2 was released and both r1 numbers (1 and 2) were
-        # re-locked as the fresh batch.
+        # The held id=2 is kept locked during the search and excluded, so only
+        # the generic id=1 is allocated as the fresh batch.
         copy_texts = {
             button.copy_text.text
             for row in edits[0]["reply_markup"].inline_keyboard
             for button in row
             if button.copy_text is not None
         }
-        assert copy_texts == {"+447700900001", "+447700900002"}
-        assert "Changed to 2 new number(s)" in (answered[0]["text"] or "")
+        assert copy_texts == {"+447700900001"}
+        assert "Changed to 1 new number(s)" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
         assert session.in_transaction() is False
 
     async with session_factory() as verify:
         locked = await number_repo.get_locked_numbers(verify, 555)
-        assert {number.id for number in locked} == {1, 2}
+        assert {number.id for number in locked} == {1}
         assert all(number.status == NumberStatus.LOCKED for number in locked)
+        released = await verify.get(Number, 2)
+        assert released is not None
+        assert released.status == NumberStatus.AVAILABLE
+        assert released.locked_by_user_id is None
 
 
 @pytest.mark.asyncio

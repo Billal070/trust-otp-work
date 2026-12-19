@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -237,7 +238,7 @@ async def cb_change_number(
     if option is None:
         await answer_callback(
             call,
-            "⚠️ No alternative number is available in this range right now.",
+            "⚠️ No other numbers available in this country right now.",
             show_alert=True,
         )
         return
@@ -249,29 +250,36 @@ async def cb_change_number(
         range_key=option.key,
         range_name=option.range_name,
         count=settings.numbers_per_allocation,
+        exclude_current=True,
     )
     if not numbers:
+        # The current batch is preserved by the repository in this case.
         await answer_callback(
             call,
-            "⚠️ No alternative number is available in this range right now.",
+            "⚠️ No other numbers available in this country right now.",
             show_alert=True,
         )
         return
 
     display_label = settings.range_label(option.range_name)
-    await safe_edit(
-        call,
-        build_numbers_text(
-            numbers, service_name, settings, display_label=display_label
-        ),
-        numbers_keyboard(
-            service_index,
-            option.key,
-            numbers,
-            settings,
-            display_label=display_label,
-        ),
-    )
+    try:
+        await safe_edit(
+            call,
+            build_numbers_text(
+                numbers, service_name, settings, display_label=display_label
+            ),
+            numbers_keyboard(
+                service_index,
+                option.key,
+                numbers,
+                settings,
+                display_label=display_label,
+            ),
+        )
+    except TelegramBadRequest as exc:
+        # "message is not modified" (or any transient edit failure) must not
+        # break the already-updated allocation.
+        logger.debug("Change-number screen edit failed: %s", exc)
     await answer_callback(call, f"🔄 Changed to {len(numbers)} new number(s)!")
 
 

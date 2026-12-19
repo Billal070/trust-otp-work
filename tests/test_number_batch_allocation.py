@@ -111,6 +111,123 @@ async def test_batch_allocation_partial_stock_and_empty_stock() -> None:
 
 
 @pytest.mark.asyncio
+async def test_change_number_allocates_completely_different_batch() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(), *(_number(i) for i in range(1, 7)))
+        async with factory() as session:
+            first = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="range-1",
+                range_name="BD Robi",
+                count=3,
+            )
+            assert len(first) == 3
+            first_msisdns = {number.msisdn for number in first}
+
+            changed = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="range-1",
+                range_name="BD Robi",
+                count=3,
+                exclude_current=True,
+            )
+            changed_msisdns = {number.msisdn for number in changed}
+            assert len(changed) == 3
+            assert changed_msisdns.isdisjoint(first_msisdns)
+            assert {
+                number.msisdn
+                for number in await number_repo.get_locked_numbers(session, 555)
+            } == changed_msisdns
+
+            # The previous batch was released only after the new one was found.
+            for msisdn in first_msisdns:
+                row = (
+                    await session.scalars(
+                        select(Number)
+                        .where(Number.msisdn == msisdn)
+                        .execution_options(populate_existing=True)
+                    )
+                ).one()
+                assert row.status == NumberStatus.AVAILABLE
+                assert row.locked_by_user_id is None
+                # locked_at is kept so released numbers rotate to the back.
+                assert row.locked_at is not None
+
+
+@pytest.mark.asyncio
+async def test_change_number_preserves_current_batch_when_no_other_stock() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(), *(_number(i) for i in range(1, 4)))
+        async with factory() as session:
+            first = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="range-1",
+                range_name="BD Robi",
+                count=3,
+            )
+            assert len(first) == 3
+
+            changed = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="range-1",
+                range_name="BD Robi",
+                count=3,
+                exclude_current=True,
+            )
+            assert changed == []
+            held = await number_repo.get_locked_numbers(session, 555)
+            assert {number.msisdn for number in held} == {
+                number.msisdn for number in first
+            }
+            assert all(number.status == NumberStatus.LOCKED for number in held)
+
+
+@pytest.mark.asyncio
+async def test_repeated_change_number_cycles_through_the_whole_pool() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(), *(_number(i) for i in range(1, 10)))
+        async with factory() as session:
+            batches: list[set[str]] = []
+            first = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="range-1",
+                range_name="BD Robi",
+                count=3,
+            )
+            batches.append({number.msisdn for number in first})
+            for _ in range(3):
+                batch = await number_repo.request_numbers(
+                    session,
+                    user_id=555,
+                    service_name="Facebook",
+                    range_key="range-1",
+                    range_name="BD Robi",
+                    count=3,
+                    exclude_current=True,
+                )
+                assert len(batch) == 3
+                batches.append({number.msisdn for number in batch})
+
+            # No immediate repeats and every pool entry is seen before cycling.
+            for previous, current in zip(batches, batches[1:], strict=False):
+                assert previous.isdisjoint(current)
+            assert set().union(*batches[:3]) == {
+                f"88017000000{i:02d}" for i in range(1, 10)
+            }
+            assert batches[3] == batches[0]
+
+
+@pytest.mark.asyncio
 async def test_batch_allocation_prefers_service_specific_numbers() -> None:
     async with sqlite_factory() as factory:
         await seed_rows(

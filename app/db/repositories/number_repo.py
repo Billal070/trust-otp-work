@@ -93,6 +93,59 @@ async def get_locked_number(session: AsyncSession, user_id: int) -> Number | Non
     return numbers[0] if numbers else None
 
 
+async def _select_available_numbers(
+    session: AsyncSession,
+    *,
+    service_name: str,
+    range_key: str,
+    range_name: str | None,
+    limit: int,
+    exclude_msisdns: Sequence[str] = (),
+) -> list[Number]:
+    """Select and row-lock up to ``limit`` available numbers.
+
+    Ordering is a non-repeating rotation: never-locked numbers (``locked_at``
+    NULL) come first, then the least-recently locked/released ones, so
+    repeated allocations cycle through the whole pool instead of
+    ping-ponging between the same sets.
+    """
+    stmt = select(Number).where(
+        Number.status == NumberStatus.AVAILABLE,
+        _service_filter(service_name),
+    )
+    if range_key.startswith("n:"):
+        stmt = stmt.where(
+            Number.range_id.is_(None),
+            Number.range_name == (range_name or ""),
+        )
+    else:
+        stmt = stmt.where(Number.range_id == range_key)
+    if exclude_msisdns:
+        stmt = stmt.where(Number.msisdn.not_in(exclude_msisdns))
+
+    stmt = (
+        stmt.order_by(
+            case((Number.service_name == service_name, 0), else_=1),
+            Number.locked_at.asc().nullsfirst(),
+            Number.id.asc(),
+        )
+        .with_for_update(skip_locked=True)
+        .limit(limit)
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def _release_user_locks(session: AsyncSession, user_id: int) -> None:
+    """Release the user's locks, keeping ``locked_at`` for rotation fairness."""
+    await session.execute(
+        update(Number)
+        .where(Number.locked_by_user_id == user_id)
+        .values(status=NumberStatus.AVAILABLE, locked_by_user_id=None)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def request_numbers(
     session: AsyncSession,
     *,
@@ -101,19 +154,19 @@ async def request_numbers(
     range_key: str,
     range_name: str | None = None,
     count: int = 1,
+    exclude_current: bool = False,
 ) -> list[Number]:
     """Atomically allocate up to ``count`` numbers for one user.
 
-    Steps inside one transaction:
+    With ``exclude_current=False`` (new country/service) the previous batch is
+    released first and up to ``count`` numbers are locked from the rotating
+    pool.
 
-    1. Lock the user row to serialize concurrent requests from that user.
-    2. Release **all** numbers the user currently holds.
-    3. Select up to ``count`` available numbers for the service/range with
-       ``FOR UPDATE SKIP LOCKED`` so two users can never share a number.
-    4. Lock every selected number to the user.
-
-    Returns the allocated numbers (possibly fewer than ``count`` when stock
-    is low, or an empty list when nothing is available).
+    With ``exclude_current=True`` (🔄 CHANGE NUMBER) the user's current
+    numbers stay locked while searching, are explicitly excluded from the
+    query, and are only released once at least one different number was found.
+    If no other number exists, the current allocation is preserved and an
+    empty list is returned.
     """
     wanted = max(1, int(count))
     async with atomic(session):
@@ -123,43 +176,47 @@ async def request_numbers(
             .with_for_update()
         )
 
-        # Release the previous batch first so a fresh allocation can reuse it.
-        await session.execute(
-            update(Number)
-            .where(Number.locked_by_user_id == user_id)
-            .values(
-                status=NumberStatus.AVAILABLE,
-                locked_by_user_id=None,
-                locked_at=None,
+        if exclude_current:
+            # Keep the current batch locked while searching so it cannot be
+            # selected again; exclude it explicitly as well.
+            current = list(
+                (
+                    await session.scalars(
+                        select(Number)
+                        .where(
+                            Number.locked_by_user_id == user_id,
+                            Number.status == NumberStatus.LOCKED,
+                        )
+                        .order_by(Number.id.asc())
+                        .execution_options(populate_existing=True)
+                    )
+                ).all()
             )
-            .execution_options(synchronize_session=False)
-        )
-
-        service_cond = _service_filter(service_name)
-        stmt = select(Number).where(
-            Number.status == NumberStatus.AVAILABLE,
-            service_cond,
-        )
-        if range_key.startswith("n:"):
-            stmt = stmt.where(
-                Number.range_id.is_(None),
-                Number.range_name == (range_name or ""),
+            candidates = await _select_available_numbers(
+                session,
+                service_name=service_name,
+                range_key=range_key,
+                range_name=range_name,
+                limit=wanted,
+                exclude_msisdns=[number.msisdn for number in current],
             )
+            if not candidates:
+                # No other numbers: preserve the current allocation.
+                return []
+            await _release_user_locks(session, user_id)
         else:
-            stmt = stmt.where(Number.range_id == range_key)
-
-        stmt = (
-            stmt.order_by(
-                case((Number.service_name == service_name, 0), else_=1),
-                Number.id.asc(),
+            # New country/service: release first, then allocate from the
+            # rotating pool (released numbers go to the back of the queue).
+            await _release_user_locks(session, user_id)
+            candidates = await _select_available_numbers(
+                session,
+                service_name=service_name,
+                range_key=range_key,
+                range_name=range_name,
+                limit=wanted,
             )
-            .with_for_update(skip_locked=True)
-            .limit(wanted)
-            .execution_options(populate_existing=True)
-        )
-        candidates = list((await session.scalars(stmt)).all())
-        if not candidates:
-            return []
+            if not candidates:
+                return []
 
         locked_at = utcnow()
         for candidate in candidates:

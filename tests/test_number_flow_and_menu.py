@@ -366,7 +366,7 @@ async def test_change_number_without_alternative_keeps_current_lock(
         settings=bot_settings,
     )
     assert answered[0]["show_alert"] is True
-    assert "No alternative number" in answered[0]["text"]
+    assert "No other numbers available" in answered[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -388,7 +388,7 @@ async def test_change_number_when_request_returns_none_alerts(bot_settings, monk
         settings=bot_settings,
     )
     assert answered[0]["show_alert"] is True
-    assert "No alternative number" in answered[0]["text"]
+    assert "No other numbers available" in answered[0]["text"]
 
 
 @pytest.mark.asyncio
