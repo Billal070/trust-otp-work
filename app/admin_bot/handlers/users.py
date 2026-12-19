@@ -65,13 +65,13 @@ def _parse_id(data: str | None, prefix: str) -> int | None:
 async def _answer_card(
     message: Message, session: AsyncSession, user: User
 ) -> None:
-    locked = await number_repo.get_locked_number(session, user.telegram_id)
+    locked = await number_repo.get_locked_numbers(session, user.telegram_id)
     await message.answer(
         build_user_card(user, locked),
         reply_markup=user_card_keyboard(
             user.telegram_id,
             is_banned=user.is_banned,
-            has_locked=locked is not None,
+            has_locked=bool(locked),
         ),
         parse_mode="HTML",
     )
@@ -80,14 +80,14 @@ async def _answer_card(
 async def _edit_card(
     call: CallbackQuery, session: AsyncSession, user: User
 ) -> None:
-    locked = await number_repo.get_locked_number(session, user.telegram_id)
+    locked = await number_repo.get_locked_numbers(session, user.telegram_id)
     await safe_edit(
         call,
         build_user_card(user, locked),
         user_card_keyboard(
             user.telegram_id,
             is_banned=user.is_banned,
-            has_locked=locked is not None,
+            has_locked=bool(locked),
         ),
     )
 
@@ -302,13 +302,13 @@ async def _adjust_balance_input(
         else:
             header += "⚠️ <i>User notification failed.</i>\n"
 
-    locked = await number_repo.get_locked_number(session, telegram_id)
+    locked = await number_repo.get_locked_numbers(session, telegram_id)
     await message.answer(
         header + "\n" + build_user_card(user, locked),
         reply_markup=user_card_keyboard(
             telegram_id,
             is_banned=user.is_banned,
-            has_locked=locked is not None,
+            has_locked=bool(locked),
         ),
         parse_mode="HTML",
     )
@@ -411,5 +411,5 @@ async def cb_user_release(
     user = await _load_user(session, telegram_id) or user
     await _edit_card(call, session, user)
     await answer_callback(
-        call, "ℹ️ This user has no locked numbers.", show_alert=True
+        call, "ℹ️ This user has no used numbers.", show_alert=True
     )

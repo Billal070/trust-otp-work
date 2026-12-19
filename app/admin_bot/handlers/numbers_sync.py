@@ -471,7 +471,7 @@ async def cb_range_delete_confirm(
     banner = (
         f"🗑️ <b>Deleted {deleted} unlocked number(s)</b> from "
         f"<code>{esc(truncate(stock.range_name, 60))}</code>. "
-        f"🔒 {stock.locked_count} locked number(s) preserved.\n\n"
+        f"🔑 {stock.locked_count} used number(s) preserved.\n\n"
     )
     await safe_edit(
         call,
@@ -480,7 +480,7 @@ async def cb_range_delete_confirm(
     )
     await answer_callback(
         call,
-        f"🗑️ Deleted {deleted} number(s). Locked numbers preserved.",
+        f"🗑️ Deleted {deleted} number(s). Used numbers preserved.",
         show_alert=False,
     )
 

@@ -188,7 +188,7 @@ async def test_select_range_allocates_and_shows_number_card(bot_settings, monkey
         f"chg:0:{UUID}",
     ]
     assert answered[0]["show_alert"] is False
-    assert "1 number(s) locked" in (answered[0]["text"] or "")
+    assert "1 number(s) assigned" in (answered[0]["text"] or "")
 
 
 @pytest.mark.asyncio

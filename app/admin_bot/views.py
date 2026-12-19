@@ -152,7 +152,7 @@ def build_dashboard_text(
         "",
         "📱 <b>Numbers</b>",
         f"• Available: <b>{stats.available_numbers}</b>",
-        f"• Locked: <b>{stats.locked_numbers}</b>",
+        f"• Used: <b>{stats.locked_numbers}</b>",
         f"• Inactive: <b>{stats.inactive_numbers}</b>",
         "",
         "🔔 <b>OTPs</b>",
@@ -282,7 +282,7 @@ def build_ranges_text(
     total_locked = sum(stock.locked_count for stock in stocks)
     lines.append(
         f"📦 <b>{len(stocks)}</b> range(s) · "
-        f"✅ <b>{total_available}</b> available · 🔒 <b>{total_locked}</b> locked"
+        f"✅ <b>{total_available}</b> available · 🔑 <b>{total_locked}</b> used"
     )
     lines.append("")
     custom = labels or {}
@@ -295,15 +295,15 @@ def build_ranges_text(
         )
         lines.append(
             f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>{label_line}\n"
-            f"   ✅ {stock.available_count} available · "
-            f"🔒 {stock.locked_count} locked · "
+            f"   ✅ {stock.available_count} avail · "
+            f"🔑 {stock.locked_count} used · "
             f"⏸ {stock.inactive_count} inactive"
         )
     lines.extend(
         [
             "",
-            "<i>Tap a range delete button to remove its unlocked numbers. "
-            "Locked numbers are always preserved.</i>",
+            "<i>Open a range to edit its label or delete its unlocked "
+            "numbers. Used numbers are always preserved.</i>",
         ]
     )
     return "\n".join(lines)
@@ -318,7 +318,7 @@ def build_range_detail_text(stock: RangeStock, label: str | None = None) -> str:
         f"📛 <b>Raw Name:</b> <code>{esc(truncate(stock.range_name, 60))}</code>\n"
         f"🔑 <b>Range Key:</b> <code>{esc(truncate(stock.key, 48))}</code>\n\n"
         f"✅ <b>Available:</b> {stock.available_count}\n"
-        f"🔒 <b>Locked:</b> {stock.locked_count}\n"
+        f"🔑 <b>Used:</b> {stock.locked_count}\n"
         f"⏸ <b>Inactive:</b> {stock.inactive_count}\n"
         f"📦 <b>Total:</b> {stock.total_count}"
     )
@@ -332,7 +332,7 @@ def build_range_delete_confirm_text(stock: RangeStock) -> str:
         f"🌍 <b>Range:</b> <code>{esc(stock.range_name)}</code>\n"
         f"🗑️ <b>Numbers to remove:</b> {unlockable} "
         "(available + inactive)\n"
-        f"🔒 <b>Locked numbers preserved:</b> {stock.locked_count}\n\n"
+        f"🔑 <b>Used numbers preserved:</b> {stock.locked_count}\n\n"
         "This action cannot be undone."
     )
 
@@ -447,18 +447,30 @@ def build_support_list_header(
 # ─────────────────────────────────────────────────────────────────────────────
 # Users
 # ─────────────────────────────────────────────────────────────────────────────
-def build_user_card(user: User, locked_number: Number | None) -> str:
+def build_user_card(
+    user: User, locked_number: Number | Sequence[Number] | None
+) -> str:
     username = f"@{esc(user.username)}" if user.username else "—"
     defined_name = esc(truncate(user.full_name or "Unnamed user", 64))
     if user.is_banned:
         status_line = "🚫 <b>Banned</b>"
     else:
         status_line = "✅ <b>Active</b>"
-    if locked_number is not None:
-        locked_text = (
-            f"<code>{esc(locked_number.msisdn)}</code> "
-            f"({esc(locked_number.range_name)})"
+    if isinstance(locked_number, Number):
+        used_numbers = [locked_number]
+    else:
+        used_numbers = list(locked_number or [])
+    if used_numbers:
+        shown = ", ".join(
+            f"<code>{esc(number.msisdn)}</code> ({esc(number.range_name)})"
+            for number in used_numbers[:5]
         )
+        more = (
+            f" … +{len(used_numbers) - 5} more"
+            if len(used_numbers) > 5
+            else ""
+        )
+        locked_text = f"{len(used_numbers)} number(s): {shown}{more}"
     else:
         locked_text = "—"
     return "\n".join(
@@ -473,7 +485,7 @@ def build_user_card(user: User, locked_number: Number | None) -> str:
             f"🔢 <b>Total OTPs:</b> <code>{user.total_otps}</code>",
             f"📈 <b>Total Earned:</b> <code>{format_bdt(user.total_earned_bdt)} BDT</code>",
             f"🚦 <b>Status:</b> {status_line}",
-            f"📱 <b>Currently Locked Number:</b> {locked_text}",
+            f"📱 <b>Used Numbers:</b> {locked_text}",
         ]
     )
 

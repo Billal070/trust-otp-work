@@ -190,7 +190,7 @@ async def test_cb_select_range_read_then_request_number_on_real_session(
     session_factory, bot_settings
 ) -> None:
     await _seed_inventory(session_factory)
-    # Give the user an existing lock that allocation must release.
+    # Give the user an existing assignment that allocation must keep.
     async with session_factory() as seed:
         async with seed.begin():
             seed.add(
@@ -235,14 +235,13 @@ async def test_cb_select_range_read_then_request_number_on_real_session(
             for button in row
             if button.copy_text is not None
         ]
-        # The released id=9 is immediately reusable, so all three r1 numbers
-        # (1, 2 and 9) are locked in this batch.
+        # id=9 stays assigned, so only the two still-available r1 numbers are
+        # allocated in this batch.
         assert set(copy_texts) == {
             "+447700900001",
             "+447700900002",
-            "+447700900009",
         }
-        assert "3 number(s) locked" in (answered[0]["text"] or "")
+        assert "2 number(s) assigned" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
         assert session.in_transaction() is False
 
@@ -308,12 +307,12 @@ async def test_cb_change_number_read_then_request_number_on_real_session(
 
     async with session_factory() as verify:
         locked = await number_repo.get_locked_numbers(verify, 555)
-        assert {number.id for number in locked} == {1}
+        assert {number.id for number in locked} == {1, 2}
         assert all(number.status == NumberStatus.LOCKED for number in locked)
-        released = await verify.get(Number, 2)
-        assert released is not None
-        assert released.status == NumberStatus.AVAILABLE
-        assert released.locked_by_user_id is None
+        previous = await verify.get(Number, 2)
+        assert previous is not None
+        assert previous.status == NumberStatus.LOCKED
+        assert previous.locked_by_user_id == 555
 
 
 @pytest.mark.asyncio

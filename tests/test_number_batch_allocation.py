@@ -33,7 +33,7 @@ def _number(index: int, *, service: str | None = None) -> Number:
 
 
 @pytest.mark.asyncio
-async def test_batch_allocation_locks_count_numbers_and_releases_previous_batch() -> None:
+async def test_batch_allocation_locks_count_numbers_and_keeps_previous_batch() -> None:
     async with sqlite_factory() as factory:
         await seed_rows(factory, _user(), *(_number(i) for i in range(1, 7)))
         async with factory() as session:
@@ -61,11 +61,12 @@ async def test_batch_allocation_locks_count_numbers_and_releases_previous_batch(
             )
             assert len(second) == 2
             held_second = {number.msisdn for number in second}
-            # The first batch was released before the new one was locked, so
-            # only the second batch remains locked (reused numbers are allowed).
-            assert len(held_second) == 2
-            assert len(await number_repo.get_locked_numbers(session, 555)) == 2
-            for msisdn in held_first - held_second:
+            # Allocation is permanent: the first batch stays assigned.
+            assert held_second.isdisjoint(held_first)
+            held = await number_repo.get_locked_numbers(session, 555)
+            assert len(held) == 5
+            assert held_first <= {number.msisdn for number in held}
+            for msisdn in held_first:
                 row = (
                     await session.scalars(
                         select(Number)
@@ -73,8 +74,8 @@ async def test_batch_allocation_locks_count_numbers_and_releases_previous_batch(
                         .execution_options(populate_existing=True)
                     )
                 ).one()
-                assert row.status == NumberStatus.AVAILABLE
-                assert row.locked_by_user_id is None
+                assert row.status == NumberStatus.LOCKED
+                assert row.locked_by_user_id == 555
 
 
 @pytest.mark.asyncio
@@ -92,11 +93,7 @@ async def test_batch_allocation_partial_stock_and_empty_stock() -> None:
             )
             assert len(partial) == 2
 
-            # Another user now holds all stock, so nothing is available.
-            for number in partial:
-                number.locked_by_user_id = 777
-            await session.flush()
-
+            # All stock is permanently assigned, so nothing is available.
             empty = await number_repo.request_numbers(
                 session,
                 user_id=555,
@@ -106,8 +103,7 @@ async def test_batch_allocation_partial_stock_and_empty_stock() -> None:
                 count=5,
             )
             assert empty == []
-            # No stock left: the previous batch was released first.
-            assert await number_repo.get_locked_numbers(session, 555) == []
+            assert len(await number_repo.get_locked_numbers(session, 555)) == 2
 
 
 @pytest.mark.asyncio
@@ -138,12 +134,13 @@ async def test_change_number_allocates_completely_different_batch() -> None:
             changed_msisdns = {number.msisdn for number in changed}
             assert len(changed) == 3
             assert changed_msisdns.isdisjoint(first_msisdns)
-            assert {
+            held = {
                 number.msisdn
                 for number in await number_repo.get_locked_numbers(session, 555)
-            } == changed_msisdns
+            }
+            assert held == first_msisdns | changed_msisdns
 
-            # The previous batch was released only after the new one was found.
+            # The previous batch is never released.
             for msisdn in first_msisdns:
                 row = (
                     await session.scalars(
@@ -152,10 +149,8 @@ async def test_change_number_allocates_completely_different_batch() -> None:
                         .execution_options(populate_existing=True)
                     )
                 ).one()
-                assert row.status == NumberStatus.AVAILABLE
-                assert row.locked_by_user_id is None
-                # locked_at is kept so released numbers rotate to the back.
-                assert row.locked_at is not None
+                assert row.status == NumberStatus.LOCKED
+                assert row.locked_by_user_id == 555
 
 
 @pytest.mark.asyncio
@@ -191,7 +186,7 @@ async def test_change_number_preserves_current_batch_when_no_other_stock() -> No
 
 
 @pytest.mark.asyncio
-async def test_repeated_change_number_cycles_through_the_whole_pool() -> None:
+async def test_repeated_change_number_consumes_the_whole_pool_permanently() -> None:
     async with sqlite_factory() as factory:
         await seed_rows(factory, _user(), *(_number(i) for i in range(1, 10)))
         async with factory() as session:
@@ -205,7 +200,7 @@ async def test_repeated_change_number_cycles_through_the_whole_pool() -> None:
                 count=3,
             )
             batches.append({number.msisdn for number in first})
-            for _ in range(3):
+            for _ in range(2):
                 batch = await number_repo.request_numbers(
                     session,
                     user_id=555,
@@ -218,13 +213,23 @@ async def test_repeated_change_number_cycles_through_the_whole_pool() -> None:
                 assert len(batch) == 3
                 batches.append({number.msisdn for number in batch})
 
-            # No immediate repeats and every pool entry is seen before cycling.
+            # Every batch is new and the pool is exhausted after 3 changes.
             for previous, current in zip(batches, batches[1:], strict=False):
                 assert previous.isdisjoint(current)
             assert set().union(*batches[:3]) == {
                 f"88017000000{i:02d}" for i in range(1, 10)
             }
-            assert batches[3] == batches[0]
+            exhausted = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="range-1",
+                range_name="BD Robi",
+                count=3,
+                exclude_current=True,
+            )
+            assert exhausted == []
+            assert len(await number_repo.get_locked_numbers(session, 555)) == 9
 
 
 @pytest.mark.asyncio

@@ -687,7 +687,7 @@ async def test_dashboard_stats_and_html_from_live_database(bot_settings) -> None
         assert "Total Users: <b>2</b>" in text
         assert "Banned Users: <b>1</b>" in text
         assert "Available: <b>1</b>" in text
-        assert "Locked: <b>1</b>" in text
+        assert "Used: <b>1</b>" in text
         assert "Inactive: <b>1</b>" in text
         assert "Today's OTPs: <b>1</b>" in text
         assert "All-Time OTPs: <b>2</b>" in text
@@ -1158,15 +1158,15 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             await numbers_handler.cb_ranges(callback, state=FakeState(), session=session)
             text = edits[-1]["text"]
             assert "UK" in text and "PK" in text
-            assert "1 available" in text
-            assert "1 locked" in text
+            assert "1 avail" in text
+            assert "1 used" in text
             assert "1 inactive" in text
             callbacks = _callback_data(edits[-1]["reply_markup"])
             assert f"{CB_RANGE_DETAIL_PREFIX}r1" in callbacks
             assert f"{CB_RANGE_DETAIL_PREFIX}r2" in callbacks
             labels = _labels(edits[-1]["reply_markup"])
-            assert any("UK (1 avail / 1 locked)" in label for label in labels)
-            assert any("PK (1 avail / 0 locked)" in label for label in labels)
+            assert any("UK (1 avail / 1 used)" in label for label in labels)
+            assert any("PK (1 avail / 0 used)" in label for label in labels)
 
             # Range Detail Card: only Edit Label / Delete / Back.
             detail_msg, detail_edits = make_editable_message(chat_id=111)
@@ -1182,7 +1182,7 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             assert "Range Detail" in detail_text
             assert "UK" in detail_text
             assert "Available:</b> 1" in detail_text
-            assert "Locked:</b> 1" in detail_text
+            assert "Used:</b> 1" in detail_text
             assert "Inactive:</b> 1" in detail_text
             detail_callbacks = _callback_data(detail_edits[-1]["reply_markup"])
             assert f"{CB_RANGE_LABEL_PREFIX}r1" in detail_callbacks
@@ -1201,7 +1201,7 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             confirm_text = confirm_edits[-1]["text"]
             assert "Delete Range?" in confirm_text
             assert "Numbers to remove:</b> 2" in confirm_text
-            assert "Locked numbers preserved:</b> 1" in confirm_text
+            assert "Used numbers preserved:</b> 1" in confirm_text
             assert f"{CB_RANGE_CONFIRM_PREFIX}r1" in _callback_data(
                 confirm_edits[-1]["reply_markup"]
             )
@@ -1223,7 +1223,7 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
                 done_cb, state=FakeState(), session=session
             )
             assert "Deleted 2 unlocked number(s)" in done_edits[-1]["text"]
-            assert "Locked numbers preserved" in done_answered[-1]["text"]
+            assert "Used numbers preserved" in done_answered[-1]["text"]
 
             stocks = await number_repo.get_range_stock(session)
             by_name = {stock.range_name: stock for stock in stocks}
@@ -2141,7 +2141,7 @@ async def test_user_ban_toggle_release_number_and_card_refresh() -> None:
                 user_bot=user_bot,
             )
             assert await number_repo.get_locked_number(session, 555) is None
-            assert "Currently Locked Number:</b> —" in edits3[-1]["text"]
+            assert "Used Numbers:</b> —" in edits3[-1]["text"]
             assert "Released 1 number" in answered3[-1]["text"]
             assert "Number Released" in user_bot.sent[-1]["text"]
             assert len(user_bot.sent) == 3
@@ -2160,7 +2160,7 @@ async def test_user_ban_toggle_release_number_and_card_refresh() -> None:
             )
             assert len(user_bot.sent) == 3
             assert answered4[-1]["show_alert"] is True
-            assert "no locked numbers" in answered4[-1]["text"].lower()
+            assert "no used numbers" in answered4[-1]["text"].lower()
 
             # Card refresh and invalid/missing identifiers.
             view_msg, view_edits = make_editable_message(chat_id=111)

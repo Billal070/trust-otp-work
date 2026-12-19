@@ -209,7 +209,7 @@ async def cb_select_range(
             display_label=display_label,
         ),
     )
-    await answer_callback(call, f"✅ {len(numbers)} number(s) locked for you!")
+    await answer_callback(call, f"✅ {len(numbers)} number(s) assigned to you!")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

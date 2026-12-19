@@ -149,16 +149,6 @@ async def _select_available_numbers(
     return list((await session.scalars(stmt)).all())
 
 
-async def _release_user_locks(session: AsyncSession, user_id: int) -> None:
-    """Release the user's locks, keeping ``locked_at`` for rotation fairness."""
-    await session.execute(
-        update(Number)
-        .where(Number.locked_by_user_id == user_id)
-        .values(status=NumberStatus.AVAILABLE, locked_by_user_id=None)
-        .execution_options(synchronize_session=False)
-    )
-
-
 async def request_numbers(
     session: AsyncSession,
     *,
@@ -169,17 +159,16 @@ async def request_numbers(
     count: int = 1,
     exclude_current: bool = False,
 ) -> list[Number]:
-    """Atomically allocate up to ``count`` numbers for one user.
+    """Atomically allocate up to ``count`` numbers permanently to one user.
 
-    With ``exclude_current=False`` (new country/service) the previous batch is
-    released first and up to ``count`` numbers are locked from the rotating
-    pool.
+    Allocation is permanent: previously assigned numbers are **never**
+    released when the user picks another country or presses 🔄 CHANGE NUMBER.
+    Only rows still ``available`` can be selected (``FOR UPDATE SKIP LOCKED``),
+    so one number can never be handed to two users.
 
-    With ``exclude_current=True`` (🔄 CHANGE NUMBER) the user's current
-    numbers stay locked while searching, are explicitly excluded from the
-    query, and are only released once at least one different number was found.
-    If no other number exists, the current allocation is preserved and an
-    empty list is returned.
+    ``exclude_current`` is kept for callers that want the user's existing
+    numbers explicitly excluded from the candidate query (they are already
+    unavailable because they remain assigned).
     """
     wanted = max(1, int(count))
     async with atomic(session):
@@ -189,11 +178,11 @@ async def request_numbers(
             .with_for_update()
         )
 
+        current_msisdns: list[str] = []
         if exclude_current:
-            # Keep the current batch locked while searching so it cannot be
-            # selected again; exclude it explicitly as well.
-            current = list(
-                (
+            current_msisdns = [
+                number.msisdn
+                for number in (
                     await session.scalars(
                         select(Number)
                         .where(
@@ -204,32 +193,18 @@ async def request_numbers(
                         .execution_options(populate_existing=True)
                     )
                 ).all()
-            )
-            candidates = await _select_available_numbers(
-                session,
-                service_name=service_name,
-                range_key=range_key,
-                range_name=range_name,
-                limit=wanted,
-                exclude_msisdns=[number.msisdn for number in current],
-            )
-            if not candidates:
-                # No other numbers: preserve the current allocation.
-                return []
-            await _release_user_locks(session, user_id)
-        else:
-            # New country/service: release first, then allocate from the
-            # rotating pool (released numbers go to the back of the queue).
-            await _release_user_locks(session, user_id)
-            candidates = await _select_available_numbers(
-                session,
-                service_name=service_name,
-                range_key=range_key,
-                range_name=range_name,
-                limit=wanted,
-            )
-            if not candidates:
-                return []
+            ]
+
+        candidates = await _select_available_numbers(
+            session,
+            service_name=service_name,
+            range_key=range_key,
+            range_name=range_name,
+            limit=wanted,
+            exclude_msisdns=current_msisdns,
+        )
+        if not candidates:
+            return []
 
         locked_at = utcnow()
         for candidate in candidates:

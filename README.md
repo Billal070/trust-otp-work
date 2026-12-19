@@ -19,8 +19,9 @@ and the health server inside one Railway service.
   - Row 2: `📊 Live Traffic` | `💰 Balance`
   - Row 3: `🏆 Leaderboard` | `🔴 Support`
 - **Get Number flow**: service → country grid (custom flag labels, two
-  columns) → atomic batch lock of `numbers_per_allocation` numbers (1–10),
-  previous batch auto-released. Allocated numbers are shown as one-tap
+  columns) → atomic batch allocation of `numbers_per_allocation` numbers
+  (1–10). Allocation is permanent: previous numbers are never released and
+  each number belongs to exactly one user. Allocated numbers are shown as one-tap
   `copy_text` buttons (`🇧🇩 +8801496610532`) with `🌐 COUNTRY`,
   `📩 VIEW OTP` (OTP group URL or a clean "not configured" alert) and
   `🔄 CHANGE NUMBER`.
@@ -68,8 +69,8 @@ and the health server inside one Railway service.
     (`cdrs` / `generated`), forced `🔄 Sync Now` (bypasses interval and
     cooldown), source toggle, `📤 Upload Numbers` FSM (service → range name →
     paste or `.txt` file; bulk upsert `available`, skip duplicates, preserve
-    locked numbers), `📋 Ranges & Stock` with confirmed range deletion that
-    preserves locked numbers.
+    used numbers), `📋 Ranges & Stock` with confirmed range deletion that
+    preserves used numbers.
   - **Withdraws**: instant admin-bot cards with `✅ Approve` /
     `❌ Reject & Refund`; atomic processing only while `pending`; reject
     refunds `amount_bdt`; user notified via the user bot.
@@ -77,7 +78,7 @@ and the health server inside one Railway service.
     admin reply FSM delivered to the user via the user bot; ticket marked
     `replied` only after delivery.
   - **Users**: search by Telegram ID or `@username`; card with balance,
-    OTP totals, ban status and locked number; atomic add/cut balance
+    OTP totals, ban status and used numbers; atomic add/cut balance
     (clamped at 0), ban/unban toggle, force release number.
   - **Settings**: edit reward, minimum withdraw, services, numbers per
     allocation (1–10), welcome message, OTP group ID and OTP group link,
@@ -282,9 +283,9 @@ the bot starts, and are safe to re-run (Alembic revision tracking).
 - `/cancel` — cancels any active withdraw/support/admin-reply state and
   returns to the main menu.
 - **Get Number**: `✅ Select Service` → pick service → pick range (shows
-  available count) → number is atomically locked (`SKIP LOCKED`), any old lock
-  is released first. Actions: `🔄 Change Number`, `🔓 Release Number`,
-  `🔙 Back`.
+  available count) → numbers are atomically assigned (`SKIP LOCKED`) and
+  permanently deducted from available stock; earlier assignments are kept.
+  Actions: `🌐 COUNTRY`, `📩 VIEW OTP`, `🔄 CHANGE NUMBER`.
 - **Live Traffic**: recent OTP activity with masked numbers and hidden codes,
   plus available ranges overview; `🔄 Refresh` and `🔙 Back`.
 - **Balance**: wallet totals, `💸 Withdraw` and `🧾 Withdraw History`.
@@ -317,9 +318,9 @@ keyboard button and callback is guarded by `AdminOnlyMiddleware`.
   and offers an immediate re-sync; `📤 Upload Numbers` picks a service (or
   `🌐 All Services (Generic)`), asks for a range name, then accepts pasted
   numbers or a `.txt` document (bulk upsert `available`, duplicates skipped,
-  locked numbers preserved); `📋 Ranges & Stock` lists ranges with
-  available/locked/inactive counts and offers confirmed `🗑️ Delete Range`
-  (removes unlocked numbers only).
+  used numbers preserved); `📋 Ranges & Stock` lists ranges with
+  available/used/inactive counts and offers confirmed `🗑️ Delete Range`
+  (removes unused numbers only).
 - **💸 Withdraws** — all pending requests as cards with `✅ Approve`
   (`wd_approve:{id}`) and `❌ Reject & Refund` (`wd_reject:{id}`). Processing
   is atomic and only succeeds while the request is still `pending`; reject
@@ -356,7 +357,7 @@ change them via SQL or a future admin bot):
 | `credit_on_pending` | `true` | See OTP credit semantics below. |
 | `enabled_services` | `["Facebook", "WhatsApp", "Telegram"]` | JSON list; order defines `svc:{index}` callback mapping. |
 | `lamix_number_source` | `cdrs` | Number sync source: `cdrs` (default) or `generated` (`/numbers?source=`); toggled from the admin Numbers & Sync screen. |
-| `numbers_per_allocation` | `3` | How many numbers are locked per request (1–10). Previous batches are always released first. |
+| `numbers_per_allocation` | `3` | How many numbers are assigned per request (1–10). Assignments are permanent; previous batches are never released. |
 | `otp_group_url` | `""` | URL opened by the user bot's `📩 VIEW OTP` button (e.g. `https://t.me/your_otp_group`). Empty renders a callback with a "not configured" alert. |
 | `range_display_labels` | `{}` | JSON object mapping raw `range_name` → custom country button label (e.g. `{"BD Robi": "🇧🇩 Bangladesh"}`). Leading flags are reused on allocated number buttons. |
 
@@ -509,7 +510,7 @@ Coverage areas:
   user search/balance/ban/release, all settings updates, broadcast preview/
   pacing/errors, and cross-bot routing vs. fallback.
 - `tests/test_number_batch_allocation.py` — real-SQLite batch allocation
-  (`count=N`, previous batch release, partial/empty stock, service-specific
+  (`count=N`, permanent batches, partial/empty stock, service-specific
   preference).
 - `tests/test_unified_runner.py` — `app.main` startup with/without
   `ADMIN_BOT_TOKEN`, invalid admin token handling, shared workers, both
