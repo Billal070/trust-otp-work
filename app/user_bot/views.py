@@ -114,7 +114,7 @@ def build_numbers_text(
     )
     return (
         f"{esc(label)} <b>Allocated</b> ☑️\n\n"
-        "🕒 <b>Waiting for OTP.........</b>"
+        "⏱️ <b>Waiting for OTP.........</b>"
     )
 
 

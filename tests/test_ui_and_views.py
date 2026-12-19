@@ -346,7 +346,7 @@ def test_ranges_and_number_text(bot_settings) -> None:
         bot_settings,
         display_label="🇧🇩 Bangladesh",
     )
-    assert card == "🇧🇩 Bangladesh <b>Allocated</b> ☑️\n\n🕒 <b>Waiting for OTP.........</b>"
+    assert card == "🇧🇩 Bangladesh <b>Allocated</b> ☑️\n\n⏱️ <b>Waiting for OTP.........</b>"
 
     # Legacy single-number card remains available for older callers.
     legacy = views.build_number_text(number, "WhatsApp", bot_settings)
