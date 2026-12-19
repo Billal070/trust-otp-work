@@ -148,6 +148,7 @@ from app.db.repositories import (
     withdraw_repo,
 )
 from app.db.repositories.number_repo import RangeStock
+from app.emojis import plain_button_text
 from app.services import settings_service
 from app.services.lamix_client import LamixExtendedAPIDisabledError
 from app.services.number_sync import NumberSyncService, SyncStatus
@@ -323,10 +324,7 @@ def test_build_admin_dispatcher_attaches_admin_middleware(app_settings) -> None:
 def test_admin_main_menu_exact_rows() -> None:
     markup = admin_main_menu_keyboard()
     assert _reply_rows(markup) == [
-        ["📊 Dashboard", "📱 Numbers & Sync"],
-        ["💸 Withdraws", "👥 Users"],
-        ["⚙️ Settings", "📢 Broadcast"],
-        ["💬 Support Tickets", "🧪 Audit"],
+        [plain_button_text(label) for label in row] for row in ADMIN_MENU_ROWS
     ]
     assert ADMIN_MENU_ROWS == (
         (BTN_DASHBOARD, BTN_NUMBERS),
@@ -355,10 +353,7 @@ async def test_menu_start_and_persistent_buttons(bot_settings) -> None:
     await menu_handler.cmd_start(message, state)
     assert state.cleared == 1
     assert _reply_rows(sent[0]["reply_markup"]) == [
-        ["📊 Dashboard", "📱 Numbers & Sync"],
-        ["💸 Withdraws", "👥 Users"],
-        ["⚙️ Settings", "📢 Broadcast"],
-        ["💬 Support Tickets", "🧪 Audit"],
+        [plain_button_text(label) for label in row] for row in ADMIN_MENU_ROWS
     ]
     assert "Trust OTP Admin Panel" in sent[0]["text"]
 
@@ -461,17 +456,17 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
 
     withdraw = withdraw_action_keyboard(42)
     rows = [[b.text for b in row] for row in withdraw.inline_keyboard]
-    assert rows[0] == ["✅ Approve", "❌ Reject & Refund"]
+    assert rows[0] == ["Approve", "Reject & Refund"]
     assert _callback_data(withdraw) == ["wd_approve:42", "wd_reject:42"]
 
     ticket = admin_ticket_keyboard(7, 555)
     assert _callback_data(ticket) == ["adm_support_reply:7:555"]
-    assert "💬 Reply" in _labels(ticket)
+    assert "Reply" in _labels(ticket)
 
     card = user_card_keyboard(555, is_banned=False, has_locked=True)
     card_labels = _labels(card)
     for expected in [
-        "➕ Add Balance",
+        "Add Balance",
         "➖ Cut Balance",
         "🚫 Ban",
         "🔓 Release Number",
@@ -486,7 +481,7 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert f"{CB_USER_VIEW_PREFIX}555" in card_callbacks
     assert CB_USERS_SEARCH in card_callbacks
     banned_card = user_card_keyboard(555, is_banned=True, has_locked=False)
-    assert "✅ Unban" in _labels(banned_card)
+    assert "Unban" in _labels(banned_card)
 
     # Semantic Bot API 9.4 styles across admin actions.
     assert dashboard.inline_keyboard[0][0].style == "success"
@@ -500,7 +495,7 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
         for row in card.inline_keyboard
         for button in row
     }
-    assert card_styles["➕ Add Balance"] == "success"
+    assert card_styles["Add Balance"] == "success"
     assert card_styles["➖ Cut Balance"] == "danger"
     assert card_styles["🚫 Ban"] == "danger"
 
@@ -1225,7 +1220,7 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             assert f"{CB_RANGE_DETAIL_PREFIX}r2" in callbacks
             labels = _labels(edits[-1]["reply_markup"])
             assert any(
-                "🇬🇧 United Kingdom (1 avail / 1 used)" in label
+                "United Kingdom (1 avail / 1 used)" in label
                 for label in labels
             )
             assert any("PK (1 avail / 0 used)" in label for label in labels)
@@ -2916,7 +2911,7 @@ async def test_manage_services_add_duplicate_and_remove(app_settings) -> None:
             labels = _labels(edits[-1]["reply_markup"])
             assert any("Remove Service: Facebook" in label for label in labels)
             assert any("Remove Service: WhatsApp" in label for label in labels)
-            assert "➕ Add Service" in labels
+            assert "Add Service" in labels
             assert "🔙 Back" in labels
 
             add_msg, add_edits = make_editable_message(chat_id=111)
@@ -3720,7 +3715,7 @@ async def test_audit_custom_sms_survives_country_edit_and_reaches_group(
             assert italian in group["text"]
             assert "is your WhatsApp code" not in group["text"]
             language_btn = group["reply_markup"].inline_keyboard[0][1]
-            assert language_btn.text == "🇮🇹 Italian"
+            assert language_btn.text == "Italian"
             assert language_btn.style == "primary"
             assert language_btn.copy_text.text == italian
 

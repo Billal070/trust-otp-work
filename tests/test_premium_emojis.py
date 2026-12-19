@@ -1,0 +1,185 @@
+"""Premium custom emoji registry, HTML injection and styled-button tests."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from aiogram.enums import ParseMode
+from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendMessage
+
+from app.button_styles import styled_inline_btn, styled_reply_btn
+from app.emojis import (
+    EMOJI_VARIANTS,
+    PREMIUM_EMOJI_MAP,
+    PremiumEmojiMiddleware,
+    apply_premium_emojis,
+    button_icon,
+    normalize_emoji,
+)
+from app.premium_emoji_data import PREMIUM_EMOJI_ROWS
+
+ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
+
+
+def test_registry_loads_all_ui_icons_and_country_flags() -> None:
+    assert len(PREMIUM_EMOJI_ROWS) == 226
+    assert len(PREMIUM_EMOJI_MAP) >= 226
+
+    for emoji in ["🔥", "⚙️", "✅", "✔️", "❌", "🔔", "⭐", "⚠️", "💬", "💎", "🌐", "📊", "❗️", "💵", "📌", "➕", "✉️", "🥇", "🥈", "🥉"]:
+        assert emoji in PREMIUM_EMOJI_MAP, emoji
+        assert PREMIUM_EMOJI_MAP[emoji].isdigit()
+
+    for flag in ["🇧🇩", "🇩🇿", "🇮🇹", "🇻🇳", "🇬🇧", "🇺🇸", ENGLAND_FLAG]:
+        assert flag in PREMIUM_EMOJI_MAP, flag
+        assert PREMIUM_EMOJI_MAP[flag].isdigit()
+
+    # Alternate IDs for duplicated emojis are preserved, default first.
+    for emoji in ["🔥", "⚠️", "💬", "💎"]:
+        key = normalize_emoji(emoji)
+        assert key in EMOJI_VARIANTS
+        assert len(EMOJI_VARIANTS[key]) >= 2
+        assert PREMIUM_EMOJI_MAP[emoji] == EMOJI_VARIANTS[key][0]
+
+
+def test_variation_selector_normalization() -> None:
+    assert normalize_emoji("⚙️") == "⚙"
+    for with_selector, without in [
+        ("⚙️", "⚙"),
+        ("⚠️", "⚠"),
+        ("✔️", "✔"),
+        ("✉️", "✉"),
+        ("❗️", "❗"),
+        ("🎚️", "🎚"),
+    ]:
+        assert PREMIUM_EMOJI_MAP[with_selector] == PREMIUM_EMOJI_MAP[without]
+
+
+def test_apply_wraps_mapped_emojis_and_multi_codepoint_flags() -> None:
+    text = apply_premium_emojis("✅ done 🇧🇩 🇩🇿 🇮🇹 🇻🇳")
+    assert f'<tg-emoji emoji-id="{PREMIUM_EMOJI_MAP["✅"]}">✅</tg-emoji> done' in text
+    for flag in ["🇧🇩", "🇩🇿", "🇮🇹", "🇻🇳"]:
+        assert (
+            f'<tg-emoji emoji-id="{PREMIUM_EMOJI_MAP[flag]}">{flag}</tg-emoji>'
+            in text
+        )
+
+    england = apply_premium_emojis(f"Flag {ENGLAND_FLAG}")
+    assert (
+        f'<tg-emoji emoji-id="{PREMIUM_EMOJI_MAP[ENGLAND_FLAG]}">{ENGLAND_FLAG}'
+        "</tg-emoji>" in england
+    )
+
+
+def test_apply_handles_fe0f_variants() -> None:
+    for raw in ["⚙️ Settings", "⚙ Settings"]:
+        text = apply_premium_emojis(raw)
+        assert (
+            f'<tg-emoji emoji-id="{PREMIUM_EMOJI_MAP["⚙"]}">' in text
+        )
+        assert "Settings" in text
+
+
+def test_apply_skips_code_pre_attributes_and_existing_wrappers() -> None:
+    html = (
+        '<a href="https://t.me/🇧🇩">link</a> '
+        "<code>🔥 123456</code> "
+        "<pre><code class=\"language-copy\">✅ 53326</code></pre> "
+        "⚠️ warning"
+    )
+    result = apply_premium_emojis(html)
+    assert 'href="https://t.me/🇧🇩"' in result
+    assert "<code>🔥 123456</code>" in result
+    assert 'class="language-copy">✅ 53326</code></pre>' in result
+    assert (
+        f'<tg-emoji emoji-id="{PREMIUM_EMOJI_MAP["⚠️"]}">⚠️</tg-emoji> warning'
+        in result
+    )
+
+    once = apply_premium_emojis("🔥 fire")
+    twice = apply_premium_emojis(once)
+    assert once == twice
+    assert twice.count("<tg-emoji") == 1
+
+
+@pytest.mark.asyncio
+async def test_request_middleware_injects_only_html_messages() -> None:
+    seen = []
+
+    async def make_request(bot, method):
+        seen.append(method)
+        return "ok"
+
+    bot = SimpleNamespace(default=SimpleNamespace(parse_mode=ParseMode.HTML))
+    middleware = PremiumEmojiMiddleware(enabled=True)
+
+    send = SendMessage(chat_id=1, text="✅ done", parse_mode="HTML")
+    await middleware(make_request, bot, send)
+    assert send.text.startswith('<tg-emoji emoji-id="')
+
+    edit = EditMessageText(
+        chat_id=1, message_id=2, text="⚙️ Settings", parse_mode=ParseMode.HTML
+    )
+    await middleware(make_request, bot, edit)
+    assert edit.text.startswith('<tg-emoji emoji-id="')
+
+    # Default parse mode HTML from the bot is honoured too.
+    implicit = SendMessage(chat_id=1, text="🔥 fire")
+    await middleware(make_request, bot, implicit)
+    assert implicit.text.startswith('<tg-emoji emoji-id="')
+
+    # Callback alerts are plain text and must NEVER be modified.
+    alert = AnswerCallbackQuery(callback_query_id="cb", text="✅ done", show_alert=True)
+    original = alert.text
+    await middleware(make_request, bot, alert)
+    assert alert.text == original
+
+    # Non-HTML messages are untouched.
+    plain = SendMessage(chat_id=1, text="✅ done", parse_mode=None)
+    plain_bot = SimpleNamespace(default=SimpleNamespace(parse_mode=None))
+    await middleware(make_request, plain_bot, plain)
+    assert plain.text == "✅ done"
+
+    # Feature flag off means no injection at all.
+    disabled = SendMessage(chat_id=1, text="✅ done", parse_mode="HTML")
+    await PremiumEmojiMiddleware(enabled=False)(make_request, bot, disabled)
+    assert disabled.text == "✅ done"
+
+    assert len(seen) == 6
+
+
+def test_styled_buttons_attach_premium_icon_and_strip_duplicate() -> None:
+    approve = styled_inline_btn("✅ Approve", "success", callback_data="approve")
+    assert approve.text == "Approve"
+    assert approve.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
+    assert approve.style == "success"
+    assert approve.callback_data == "approve"
+
+    algeria = styled_inline_btn("🇩🇿 Algeria", "primary", callback_data="dz")
+    assert algeria.text == "Algeria"
+    assert algeria.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇩🇿"]
+    assert algeria.style == "primary"
+
+    warning = styled_inline_btn("⚠️ Danger", "danger", callback_data="warn")
+    assert warning.text == "Danger"
+    assert warning.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["⚠️"]
+
+    # Emoji-only labels are never stripped to an empty string.
+    only = styled_inline_btn("✅", "success", callback_data="only")
+    assert only.text == "✅"
+    assert only.icon_custom_emoji_id is None
+
+    plain = styled_inline_btn("Plain label", "danger", callback_data="plain")
+    assert plain.text == "Plain label"
+    assert plain.icon_custom_emoji_id is None
+    assert plain.style == "danger"
+
+    reply = styled_reply_btn("📊 Dashboard", "primary")
+    assert reply.text == "Dashboard"
+    assert reply.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["📊"]
+    assert reply.style == "primary"
+
+
+def test_button_icon_returns_clean_label_for_all_buttons() -> None:
+    assert button_icon("❌ Cancel") == ("Cancel", PREMIUM_EMOJI_MAP["❌"])
+    assert button_icon("Plain") == ("Plain", None)

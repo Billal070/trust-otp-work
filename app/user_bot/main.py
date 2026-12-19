@@ -15,6 +15,7 @@ from aiogram.types import BotCommand
 from app.config import Settings, get_settings
 from app.db.migrate import run_migrations
 from app.db.session import AsyncSessionLocal, dispose_engine
+from app.emojis import register_premium_emoji_middleware
 from app.logging_config import configure_logging
 from app.services.lamix_client import LamixClient
 from app.services.number_sync import NumberSyncService
@@ -56,6 +57,9 @@ async def run_bot(app_settings: Settings | None = None) -> None:
     bot = Bot(
         token=app_settings.user_bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    register_premium_emoji_middleware(
+        bot, enabled=app_settings.premium_emojis_enabled
     )
     lamix = LamixClient(
         base_url=app_settings.lamix_api_base_url,

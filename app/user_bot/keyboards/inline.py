@@ -10,6 +10,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
 )
 
+from app.button_styles import styled_inline_btn
 from app.db.models import Number, WithdrawMethod
 from app.db.repositories.number_repo import RangeOption
 from app.services.settings_service import BotSettings
@@ -53,13 +54,9 @@ from app.utils import format_msisdn, service_label, split_leading_flag, truncate
 
 
 def _button(
-    text: str, callback_data: str, style: str | None = None
+    text: str, callback_data: str, style: str
 ) -> InlineKeyboardButton:
-    if style is None:
-        return InlineKeyboardButton(text=text, callback_data=callback_data)
-    return InlineKeyboardButton(
-        text=text, callback_data=callback_data, style=style
-    )
+    return styled_inline_btn(text, style, callback_data=callback_data)
 
 
 def back_button(callback_data: str = CB_HOME) -> InlineKeyboardButton:
@@ -149,18 +146,16 @@ def numbers_keyboard(
         label = f"{flag} {text}".strip() if flag else text
         rows.append(
             [
-                InlineKeyboardButton(
-                    text=truncate(label, 64),
+                styled_inline_btn(
+                    truncate(label, 64),
+                    "success",
                     copy_text=CopyTextButton(text=text),
-                    style="success",
                 )
             ]
         )
 
     otp_button = (
-        InlineKeyboardButton(
-            text=BTN_VIEW_OTP, url=settings.otp_group_url, style="primary"
-        )
+        styled_inline_btn(BTN_VIEW_OTP, "primary", url=settings.otp_group_url)
         if settings.otp_group_url
         else _button(BTN_VIEW_OTP, CB_VIEW_OTP, "primary")
     )

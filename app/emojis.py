@@ -1,0 +1,212 @@
+"""Telegram Premium custom emoji registry and HTML injection helpers.
+
+The data comes from ``premium_emojis.txt`` (generated into
+:mod:`app.premium_emoji_data`). Variation selectors (``\ufe0f``) are treated
+as optional everywhere, and multi-codepoint sequences (country flags, tag
+flags such as England/Scotland/Wales) are matched longest-first.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+
+from aiogram import Bot
+from aiogram.client.default import Default
+from aiogram.client.session.middlewares.base import BaseRequestMiddleware
+from aiogram.enums import ParseMode
+from aiogram.methods import EditMessageText, SendMessage
+
+from app.premium_emoji_data import PREMIUM_EMOJI_ROWS
+
+_VARIATION_SELECTORS = ("\ufe0f", "\ufe0e")
+
+
+def normalize_emoji(value: str) -> str:
+    """Drop Unicode variation selectors so ⚙️ and ⚙ compare equal."""
+    text = value or ""
+    for selector in _VARIATION_SELECTORS:
+        text = text.replace(selector, "")
+    return text
+
+
+# Primary ID per emoji (first occurrence wins). Both the raw file form and
+# the variation-selector-free form are valid lookup keys.
+PREMIUM_EMOJI_MAP: dict[str, str] = {}
+_IDS_BY_NORMALIZED: dict[str, list[str]] = {}
+
+for _emoji, _emoji_id in PREMIUM_EMOJI_ROWS:
+    _normalized = normalize_emoji(_emoji)
+    PREMIUM_EMOJI_MAP.setdefault(_emoji, _emoji_id)
+    PREMIUM_EMOJI_MAP.setdefault(_normalized, _emoji_id)
+    _IDS_BY_NORMALIZED.setdefault(_normalized, []).append(_emoji_id)
+
+# Multiple IDs from the file (e.g. 🔥, ⚠️, 💬, 💎), default first.
+EMOJI_VARIANTS: dict[str, tuple[str, ...]] = {
+    key: tuple(ids) for key, ids in _IDS_BY_NORMALIZED.items() if len(ids) > 1
+}
+
+# Longest-first match table: raw form, normalized form and normalized+FE0F.
+_MATCH_VARIANTS: dict[str, str] = {}
+for _emoji, _emoji_id in PREMIUM_EMOJI_ROWS:
+    _normalized = normalize_emoji(_emoji)
+    for _variant in (_emoji, _normalized, f"{_normalized}\ufe0f"):
+        if _variant:
+            _MATCH_VARIANTS.setdefault(_variant, _emoji_id)
+_SORTED_MATCHES: tuple[tuple[str, str], ...] = tuple(
+    sorted(_MATCH_VARIANTS.items(), key=lambda item: len(item[0]), reverse=True)
+)
+
+_TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
+_TAG_NAME_RE = re.compile(r"^</?\s*([A-Za-z][\w-]*)")
+
+
+def find_leading_emoji(text: str) -> tuple[str, str | None]:
+    """Return the longest mapped emoji at the start of ``text``."""
+    for variant, emoji_id in _SORTED_MATCHES:
+        if text.startswith(variant):
+            return variant, emoji_id
+    return "", None
+
+
+def button_icon(text: str) -> tuple[str, str | None]:
+    """Split a leading premium emoji off a button label.
+
+    Returns ``(clean_text, icon_custom_emoji_id)``. A button containing only
+    an emoji is left untouched (never stripped to an empty label).
+    """
+    variant, emoji_id = find_leading_emoji(text or "")
+    if not variant or emoji_id is None:
+        return text, None
+    rest = (text or "")[len(variant) :]
+    if rest.startswith(" "):
+        rest = rest[1:]
+    if not rest.strip():
+        return text, None
+    return rest, emoji_id
+
+
+def plain_button_text(text: str) -> str:
+    """Reply-keyboard text Telegram sends back after icon stripping."""
+    return button_icon(text)[0]
+
+
+def _convert_text_segment(segment: str) -> str:
+    if not segment:
+        return segment
+    result: list[str] = []
+    index = 0
+    length = len(segment)
+    while index < length:
+        for variant, emoji_id in _SORTED_MATCHES:
+            if segment.startswith(variant, index):
+                result.append(
+                    f'<tg-emoji emoji-id="{emoji_id}">{variant}</tg-emoji>'
+                )
+                index += len(variant)
+                break
+        else:
+            result.append(segment[index])
+            index += 1
+    return "".join(result)
+
+
+def apply_premium_emojis(html_text: str) -> str:
+    """Wrap mapped emojis in ``<tg-emoji>`` without touching markup.
+
+    HTML tags/attributes are left untouched, existing ``<tg-emoji>`` content
+    is never double-wrapped, and ``<code>`` / ``<pre>`` blocks stay plain.
+    """
+    if not html_text:
+        return html_text
+
+    output: list[str] = []
+    position = 0
+    code_depth = 0
+    pre_depth = 0
+    tg_depth = 0
+
+    for match in _TAG_RE.finditer(html_text):
+        segment = html_text[position : match.start()]
+        if code_depth == 0 and pre_depth == 0 and tg_depth == 0:
+            output.append(_convert_text_segment(segment))
+        else:
+            output.append(segment)
+
+        tag = match.group(0)
+        output.append(tag)
+        name_match = _TAG_NAME_RE.match(tag)
+        name = (name_match.group(1) if name_match else "").lower()
+        closing = tag.startswith("</")
+        if name == "code":
+            code_depth = max(0, code_depth + (-1 if closing else 1))
+        elif name == "pre":
+            pre_depth = max(0, pre_depth + (-1 if closing else 1))
+        elif name == "tg-emoji":
+            tg_depth = max(0, tg_depth + (-1 if closing else 1))
+        position = match.end()
+
+    tail = html_text[position:]
+    if code_depth == 0 and pre_depth == 0 and tg_depth == 0:
+        output.append(_convert_text_segment(tail))
+    else:
+        output.append(tail)
+    return "".join(output)
+
+
+def _effective_parse_mode(bot: Bot, method) -> str | None:
+    parse_mode = getattr(method, "parse_mode", None)
+    if isinstance(parse_mode, Default):
+        parse_mode = bot.default.parse_mode
+    if parse_mode is None:
+        parse_mode = bot.default.parse_mode
+    if isinstance(parse_mode, ParseMode):
+        return parse_mode.value
+    return str(parse_mode) if parse_mode is not None else None
+
+
+class PremiumEmojiMiddleware(BaseRequestMiddleware):
+    """Inject premium emojis into outgoing HTML Send/EditMessage requests.
+
+    ``AnswerCallbackQuery`` is deliberately not handled: alert popups are
+    plain text and would show raw ``<tg-emoji>`` tags.
+    """
+
+    def __init__(self, *, enabled: bool = True) -> None:
+        self.enabled = enabled
+
+    async def __call__(self, make_request, bot: Bot, method):  # type: ignore[override]
+        if (
+            self.enabled
+            and isinstance(method, (SendMessage, EditMessageText))
+            and (_effective_parse_mode(bot, method) or "").lower() == "html"
+        ):
+            text = getattr(method, "text", None)
+            if isinstance(text, str) and text:
+                method.text = apply_premium_emojis(text)
+        return await make_request(bot, method)
+
+
+def register_premium_emoji_middleware(bot: Bot, *, enabled: bool = True) -> None:
+    """Attach the HTML premium-emoji injector to a bot's request pipeline."""
+    bot.session.middleware.register(PremiumEmojiMiddleware(enabled=enabled))
+
+
+def iter_premium_emojis() -> Iterator[tuple[str, str]]:
+    """Iterate every raw ``(emoji, id)`` row from the source file."""
+    yield from PREMIUM_EMOJI_ROWS
+
+
+# Convenience for callers that want both button types without importing them.
+__all__ = [
+    "EMOJI_VARIANTS",
+    "PREMIUM_EMOJI_MAP",
+    "PremiumEmojiMiddleware",
+    "apply_premium_emojis",
+    "button_icon",
+    "find_leading_emoji",
+    "iter_premium_emojis",
+    "normalize_emoji",
+    "plain_button_text",
+    "register_premium_emoji_middleware",
+]

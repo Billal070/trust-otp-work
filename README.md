@@ -163,6 +163,16 @@ every keyboard builder and fails if any button has `style=None`.
 The main reply keyboards set `is_persistent=False` so clients show the
 hide/show keyboard toggle.
 
+### Telegram Premium custom emojis
+
+`app/emojis.py` loads the registry generated from `premium_emojis.txt`
+(`app/premium_emoji_data.py`) and normalizes optional `\ufe0f` variation
+selectors. An aiogram request middleware injects `<tg-emoji>` tags into
+outgoing HTML `SendMessage` / `EditMessageText` requests only (callback alerts
+are never touched, and `<code>`/`<pre>` blocks stay plain). Styled buttons move
+a leading mapped emoji into `icon_custom_emoji_id`. Set
+`PREMIUM_EMOJIS_ENABLED=false` to disable message injection.
+
 Stack: Python 3.11+, aiogram 3 (async), PostgreSQL, SQLAlchemy 2 async +
 asyncpg, Alembic, httpx, Pydantic Settings. Deployed as a single Railway web
 process (`python -m app.main`): the health server, OTP poller, number sync,
@@ -190,6 +200,7 @@ Copy `.env.example` to `.env` for local development.
 | `OTP_POLL_INITIAL_LOOKBACK_SECONDS` | no | `60` | First poll window size. |
 | `OTP_POLL_OVERLAP_SECONDS` | no | `15` | Overlap between consecutive poll windows. |
 | `NUMBER_SYNC_INTERVAL_SECONDS` | no | `900` | Number/range sync interval (min 60 s). |
+| `PREMIUM_EMOJIS_ENABLED` | no | `true` | Inject Telegram Premium custom emojis into outgoing HTML messages and styled buttons. |
 | `LOG_LEVEL` | no | `INFO` | Python log level. |
 | `PORT` | Railway sets it | unset | When set, starts the `/health` HTTP listener on `0.0.0.0:$PORT`. |
 

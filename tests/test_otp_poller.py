@@ -351,7 +351,7 @@ async def test_new_credited_otp_forwards_to_group_and_user_with_exact_credit_lin
     assert "+447700900123-481920" in user_msg["text"]
     assert "💰 <b>Earned: 2.00 BDT</b> 💵" in user_msg["text"]
     copy_button = user_msg["reply_markup"].inline_keyboard[0][0]
-    assert copy_button.text == "✅ 481920"
+    assert copy_button.text == "481920"
     assert copy_button.copy_text.text == "481920"
     assert copy_button.style == "success"
 

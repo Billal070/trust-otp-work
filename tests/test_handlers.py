@@ -502,7 +502,7 @@ async def test_support_message_creates_ticket_and_notifies_admins(
     assert "New Support Ticket #5" in notified["text"]
     assert "My number is not receiving OTP" in notified["text"]
     button = notified["markup"].inline_keyboard[0][0]
-    assert button.text == "💬 Reply"
+    assert button.text == "Reply"
     assert button.callback_data == "support_reply:5:555"
     assert admin_msg_ids == [(5, 99)]
     assert state.cleared == 1

@@ -474,17 +474,17 @@ def withdraw_detail_keyboard(request: WithdrawRequest) -> InlineKeyboardMarkup:
     if request.status == "pending":
         rows.append(
             [
-                InlineKeyboardButton(
-                    text="📋 Copy Number",
+                styled_inline_btn(
+                    "📋 Copy Number",
+                    "primary",
                     copy_text=CopyTextButton(text=str(request.account_info)),
-                    style="primary",
                 ),
-                InlineKeyboardButton(
-                    text="💰 Copy Amount",
+                styled_inline_btn(
+                    "💰 Copy Amount",
+                    "primary",
                     copy_text=CopyTextButton(
                         text=str(request.amount_bdt)
                     ),
-                    style="primary",
                 ),
             ]
         )
@@ -514,10 +514,10 @@ def withdraw_detail_keyboard(request: WithdrawRequest) -> InlineKeyboardMarkup:
     else:
         rows.append(
             [
-                InlineKeyboardButton(
-                    text="📋 Copy Number",
+                styled_inline_btn(
+                    "📋 Copy Number",
+                    "primary",
                     copy_text=CopyTextButton(text=str(request.account_info)),
-                    style="primary",
                 )
             ]
         )

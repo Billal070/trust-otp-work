@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.emojis import PREMIUM_EMOJI_MAP
 from app.services.otp_formatting import (
     build_credit_notification,
     build_group_card,
@@ -309,7 +310,8 @@ def test_user_inbox_card_format_and_copy_button() -> None:
         "💰 <b>Earned: 2.00 BDT</b> 💵",
     ]
     button = card.reply_markup.inline_keyboard[0][0]
-    assert button.text == "✅ 53326"
+    assert button.text == "53326"
+    assert button.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
     assert button.copy_text.text == "53326"
     assert button.style == "success"
 
@@ -342,10 +344,12 @@ def test_group_forward_card_format_and_buttons() -> None:
     )
 
     code_btn, language_btn = card.reply_markup.inline_keyboard[0]
-    assert code_btn.text == "💬 53326"
+    assert code_btn.text == "53326"
+    assert code_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["💬"]
     assert code_btn.copy_text.text == "53326"
     assert code_btn.style == "primary"
-    assert language_btn.text == "🇬🇧 English"
+    assert language_btn.text == "English"
+    assert language_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇬🇧"]
     assert language_btn.copy_text.text == "53326 is your Facebook code"
     assert language_btn.style == "primary"
     get_number = card.reply_markup.inline_keyboard[1][0]
@@ -410,7 +414,8 @@ def test_group_language_copy_button_truncates_to_256_chars() -> None:
         user_bot_username="TrustOtpBot",
     )
     language_btn = card.reply_markup.inline_keyboard[0][1]
-    assert language_btn.text == "🌐 English"
+    assert language_btn.text == "English"
+    assert language_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🌐"]
     assert language_btn.style == "primary"
     assert len(language_btn.copy_text.text) == 256
     assert language_btn.copy_text.text == content[:256]

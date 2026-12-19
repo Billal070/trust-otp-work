@@ -15,6 +15,8 @@ from typing import Any, Literal
 
 from aiogram.types import InlineKeyboardButton, KeyboardButton
 
+from app.emojis import button_icon
+
 ButtonStyleValue = Literal["primary", "success", "danger"]
 
 PRIMARY: ButtonStyleValue = "primary"
@@ -41,13 +43,19 @@ def styled_inline_btn(
     copy_text: Any = None,
     **kwargs: Any,
 ) -> InlineKeyboardButton:
-    """Build an inline button with a mandatory semantic style."""
+    """Build an inline button with a mandatory semantic style.
+
+    A leading mapped Unicode emoji is moved to ``icon_custom_emoji_id`` and
+    stripped from the label (unless the label is emoji-only).
+    """
+    clean_text, icon_id = button_icon(text)
     return InlineKeyboardButton(
-        text=text,
+        text=clean_text,
         style=_validate_style(style),
         callback_data=callback_data,
         url=url,
         copy_text=copy_text,
+        icon_custom_emoji_id=icon_id,
         **kwargs,
     )
 
@@ -56,4 +64,9 @@ def styled_reply_btn(
     text: str, style: ButtonStyleValue | str
 ) -> KeyboardButton:
     """Build a reply-keyboard button with a mandatory semantic style."""
-    return KeyboardButton(text=text, style=_validate_style(style))
+    clean_text, icon_id = button_icon(text)
+    return KeyboardButton(
+        text=clean_text,
+        style=_validate_style(style),
+        icon_custom_emoji_id=icon_id,
+    )

@@ -27,6 +27,7 @@ from app.admin_bot.main import ADMIN_COMMANDS, build_admin_dispatcher
 from app.config import Settings, get_settings
 from app.db.migrate import run_migrations
 from app.db.session import AsyncSessionLocal, dispose_engine
+from app.emojis import register_premium_emoji_middleware
 from app.logging_config import configure_logging
 from app.services.lamix_client import LamixClient
 from app.services.number_sync import NumberSyncService
@@ -48,11 +49,17 @@ def create_bots(app_settings: Settings) -> tuple[Bot, Bot | None]:
     """Create the user bot and (if configured) the admin panel bot."""
     properties = DefaultBotProperties(parse_mode=ParseMode.HTML)
     user_bot = Bot(token=app_settings.user_bot_token, default=properties)
+    register_premium_emoji_middleware(
+        user_bot, enabled=app_settings.premium_emojis_enabled
+    )
 
     admin_bot: Bot | None = None
     admin_token = (app_settings.admin_bot_token or "").strip()
     if admin_token:
         admin_bot = Bot(token=admin_token, default=properties)
+        register_premium_emoji_middleware(
+            admin_bot, enabled=app_settings.premium_emojis_enabled
+        )
     else:
         logger.warning(
             "ADMIN_BOT_TOKEN is not configured: admin panel bot polling is "

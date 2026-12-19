@@ -467,11 +467,11 @@ async def test_cmd_start_sends_welcome_with_menu_and_inline_quick_start(
     layout = [[b.text for b in row] for row in welcome["reply_markup"].keyboard]
     assert layout == [
         ["➡️ Get Number"],
-        ["📊 Live Traffic", "💰 Balance"],
+        ["Live Traffic", "💰 Balance"],
         ["🏆 Leaderboard", "🔴 Support"],
     ]
     assert "svc:list" in _callbacks(quickstart["reply_markup"])
-    assert quickstart["reply_markup"].inline_keyboard[0][0].text == "✅ Select Service"
+    assert quickstart["reply_markup"].inline_keyboard[0][0].text == "Select Service"
 
 
 @pytest.mark.asyncio
