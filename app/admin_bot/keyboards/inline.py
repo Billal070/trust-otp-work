@@ -40,6 +40,8 @@ from app.admin_bot.constants import (
     CB_RANGE_DELETE_PREFIX,
     CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
+    CB_RANGE_SERVICE_PREFIX,
+    CB_RANGE_SERVICE_SET_PREFIX,
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
     CB_SET_NUMBERS_PER_ALLOC,
@@ -158,7 +160,7 @@ def upload_services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         buttons[index : index + 2] for index in range(0, len(buttons), 2)
     ]
-    rows.append([_button("🌐 All Services (Generic)", CB_UPLOAD_ALL, "primary")])
+    rows.append([_button("🚫 Unassigned (Hidden)", CB_UPLOAD_ALL, "primary")])
     rows.append([back_button(CB_NUMBERS)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -225,14 +227,59 @@ def range_detail_keyboard(stock: RangeStock) -> InlineKeyboardMarkup:
                     "primary",
                 ),
                 _button(
+                    "🧩 Assign Service",
+                    f"{CB_RANGE_SERVICE_PREFIX}{stock.key}",
+                    "primary",
+                ),
+            ],
+            [
+                _button(
                     "🗑️ Delete Range",
                     f"{CB_RANGE_DELETE_PREFIX}{stock.key}",
                     "danger",
-                ),
+                )
             ],
             [back_button(CB_RANGES)],
         ]
     )
+
+
+def range_service_keyboard(
+    range_key: str,
+    services: Sequence[str],
+    current_service: str | None = None,
+) -> InlineKeyboardMarkup:
+    """2-column service picker for one range plus Unassign / Back."""
+    buttons = [
+        _button(
+            f"✅ {name}" if name == current_service else name,
+            f"{CB_RANGE_SERVICE_SET_PREFIX}{range_key}:{index}",
+            "success" if name == current_service else "primary",
+        )
+        for index, name in enumerate(services)
+    ]
+    rows: list[list[InlineKeyboardButton]] = [
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    ]
+    rows.append(
+        [
+            _button(
+                "🚫 Unassign (Hide)",
+                f"{CB_RANGE_SERVICE_SET_PREFIX}{range_key}:none",
+                "danger",
+            )
+        ]
+    )
+    rows.append(
+        [
+            _button(
+                BTN_BACK,
+                f"{CB_RANGE_DETAIL_PREFIX}{range_key}",
+                "danger",
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def range_delete_confirm_keyboard(range_key: str) -> InlineKeyboardMarkup:

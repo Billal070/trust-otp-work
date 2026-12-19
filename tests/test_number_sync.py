@@ -128,6 +128,7 @@ def test_build_records_maps_ranges_and_statuses() -> None:
         "msisdn": "447700900001",
         "range_name": "UK Mobile",
         "range_id": "r1",
+        "service_name": None,
         "active": True,
     }
     # Range flagged inactive by /ranges overrides an "active" number record.
@@ -138,6 +139,13 @@ def test_build_records_maps_ranges_and_statuses() -> None:
     assert by_number["447700900005"]["range_name"] == "No Id"
     assert by_number["447700900005"]["range_id"] is None
     assert by_number["447700900005"]["active"] is True
+
+    assigned = NumberSyncService._build_records(
+        numbers, ranges, {"UK Mobile": "Facebook"}
+    )
+    assigned_by_number = {record["msisdn"]: record for record in assigned}
+    assert assigned_by_number["447700900001"]["service_name"] == "Facebook"
+    assert assigned_by_number["447700900002"]["service_name"] is None
 
 
 @pytest.mark.asyncio

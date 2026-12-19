@@ -69,8 +69,9 @@ and the health server inside one Railway service.
     (`cdrs` / `generated`), forced `🔄 Sync Now` (bypasses interval and
     cooldown), source toggle, `📤 Upload Numbers` FSM (service → range name →
     paste or `.txt` file; bulk upsert `available`, skip duplicates, preserve
-    used numbers), `📋 Ranges & Stock` with confirmed range deletion that
-    preserves used numbers.
+    used numbers), `📋 Ranges & Stock` with per-range service assignment
+    (unassigned ranges stay hidden from users) and confirmed range deletion
+    that preserves used numbers.
   - **Withdraws**: instant admin-bot cards with `✅ Approve` /
     `❌ Reject & Refund`; atomic processing only while `pending`; reject
     refunds `amount_bdt`; user notified via the user bot.
@@ -360,6 +361,7 @@ change them via SQL or a future admin bot):
 | `numbers_per_allocation` | `3` | How many numbers are assigned per request (1–10). Assignments are permanent; previous batches are never released. |
 | `otp_group_url` | `""` | URL opened by the user bot's `📩 VIEW OTP` button (e.g. `https://t.me/your_otp_group`). Empty renders a callback with a "not configured" alert. |
 | `range_display_labels` | `{}` | JSON object mapping raw `range_name` → custom country button label (e.g. `{"BD Robi": "🇧🇩 Bangladesh"}`). Leading flags are reused on allocated number buttons. |
+| `range_service_map` | `{}` | JSON object mapping each `range_name` → one service. Unassigned ranges have `service_name = NULL` and are hidden from users. Edited per range in the admin panel. |
 
 Money values are stored as text, parsed to `Decimal`, quantized to 4 places
 and validated; invalid values log a warning and fall back to defaults.

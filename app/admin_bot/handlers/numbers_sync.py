@@ -21,6 +21,8 @@ from app.admin_bot.constants import (
     CB_RANGE_DELETE_PREFIX,
     CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
+    CB_RANGE_SERVICE_PREFIX,
+    CB_RANGE_SERVICE_SET_PREFIX,
     CB_SOURCE_TOGGLE,
     CB_SYNC_NOW,
     CB_UPLOAD,
@@ -32,6 +34,7 @@ from app.admin_bot.keyboards.inline import (
     numbers_result_keyboard,
     range_delete_confirm_keyboard,
     range_detail_keyboard,
+    range_service_keyboard,
     ranges_keyboard,
     upload_cancel_keyboard,
     upload_services_keyboard,
@@ -50,6 +53,7 @@ from app.admin_bot.views import (
 from app.config import Settings
 from app.db.repositories import number_repo, settings_repo
 from app.services import settings_service
+from app.services.range_assignment import assign_range_service
 from app.services.settings_service import BotSettings, load_settings
 from app.user_bot.utils import answer_callback, safe_edit
 from app.utils import esc, truncate
@@ -361,6 +365,13 @@ async def _load_labels(session: AsyncSession) -> dict[str, str]:
     )
 
 
+async def _load_service_map(session: AsyncSession) -> dict[str, str]:
+    raw = await settings_repo.get_all(session)
+    return settings_service.parse_range_service_map(
+        raw.get("range_service_map")
+    )
+
+
 @router.callback_query(F.data == CB_RANGES)
 async def cb_ranges(
     call: CallbackQuery,
@@ -370,8 +381,11 @@ async def cb_ranges(
     await state.clear()
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
+    service_map = await _load_service_map(session)
     await safe_edit(
-        call, build_ranges_text(stocks, labels), ranges_keyboard(stocks, labels)
+        call,
+        build_ranges_text(stocks, labels, service_map),
+        ranges_keyboard(stocks, labels),
     )
     await answer_callback(call)
 
@@ -387,9 +401,10 @@ async def cb_ranges_page(
     page = int(raw) if raw.isdigit() else 0
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
+    service_map = await _load_service_map(session)
     await safe_edit(
         call,
-        build_ranges_text(stocks, labels),
+        build_ranges_text(stocks, labels, service_map),
         ranges_keyboard(stocks, labels, page=page),
     )
     await answer_callback(call)
@@ -410,12 +425,127 @@ async def cb_range_detail(
         )
         return
     labels = await _load_labels(session)
+    service_map = await _load_service_map(session)
     await safe_edit(
         call,
-        build_range_detail_text(stock, labels.get(stock.range_name)),
+        build_range_detail_text(
+            stock,
+            labels.get(stock.range_name),
+            service_map.get(stock.range_name),
+        ),
         range_detail_keyboard(stock),
     )
     await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_SERVICE_PREFIX))
+async def cb_range_service(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    range_key = (call.data or "")[len(CB_RANGE_SERVICE_PREFIX) :]
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+    service_map = await _load_service_map(session)
+    current = service_map.get(stock.range_name)
+    current_text = (
+        esc(current) if current else "<i>Unassigned (Hidden)</i>"
+    )
+    await safe_edit(
+        call,
+        "🧩 <b>Assign Service</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🌍 <b>Range:</b> <code>{esc(stock.range_name)}</code>\n"
+        f"🧩 <b>Current:</b> {current_text}\n\n"
+        "Pick the service that should see this range in the User Bot. "
+        "Unassigned ranges stay hidden.",
+        range_service_keyboard(
+            stock.key, settings.enabled_services, current
+        ),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_SERVICE_SET_PREFIX))
+async def cb_range_service_set(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: BotSettings,
+) -> None:
+    await state.clear()
+    payload = (call.data or "")[len(CB_RANGE_SERVICE_SET_PREFIX) :]
+    range_key, _, raw_service = payload.rpartition(":")
+    if not range_key:
+        await answer_callback(call, "⚠️ Invalid service button.", show_alert=True)
+        return
+
+    service_name: str | None
+    if raw_service == "none":
+        service_name = None
+    else:
+        if not raw_service.isdigit():
+            await answer_callback(call, "⚠️ Invalid service button.", show_alert=True)
+            return
+        index = int(raw_service)
+        if index < 0 or index >= len(settings.enabled_services):
+            await answer_callback(
+                call,
+                "⚠️ The service list changed. Please open Assign Service again.",
+                show_alert=True,
+            )
+            return
+        service_name = settings.enabled_services[index]
+
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+
+    updated, _ = await assign_range_service(
+        session, range_name=stock.range_name, service_name=service_name
+    )
+    stocks = await number_repo.get_range_stock(session)
+    fresh = next((item for item in stocks if item.key == stock.key), stock)
+    labels = await _load_labels(session)
+    service_map = await _load_service_map(session)
+    if service_name:
+        notice = (
+            f"✅ <b>{esc(service_name)}</b> assigned to "
+            f"<code>{esc(stock.range_name)}</code> "
+            f"({updated} unused number(s) updated)."
+        )
+    else:
+        notice = (
+            f"🚫 <code>{esc(stock.range_name)}</code> unassigned and hidden "
+            f"({updated} unused number(s) updated)."
+        )
+    await safe_edit(
+        call,
+        notice
+        + "\n\n"
+        + build_range_detail_text(
+            fresh,
+            labels.get(fresh.range_name),
+            service_map.get(fresh.range_name),
+        ),
+        range_detail_keyboard(fresh),
+    )
+    await answer_callback(
+        call,
+        "✅ Service assigned."
+        if service_name
+        else "🚫 Range unassigned.",
+    )
 
 
 async def _find_stock(session: AsyncSession, range_key: str):
@@ -468,6 +598,7 @@ async def cb_range_delete_confirm(
     )
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
+    service_map = await _load_service_map(session)
     banner = (
         f"🗑️ <b>Deleted {deleted} unlocked number(s)</b> from "
         f"<code>{esc(truncate(stock.range_name, 60))}</code>. "
@@ -475,7 +606,7 @@ async def cb_range_delete_confirm(
     )
     await safe_edit(
         call,
-        banner + build_ranges_text(stocks, labels),
+        banner + build_ranges_text(stocks, labels, service_map),
         ranges_keyboard(stocks, labels),
     )
     await answer_callback(
@@ -556,13 +687,14 @@ async def _finish_range_label(
         return
     labels = await _save_range_label(session, str(range_name), value)
     stocks = await number_repo.get_range_stock(session)
+    service_map = await _load_service_map(session)
     await state.clear()
     if value is None:
         banner = f"↩️ Label reset for <code>{esc(range_name)}</code>.\n\n"
     else:
         banner = f"✅ Label saved: {esc(value)}\n\n"
     await message.answer(
-        banner + build_ranges_text(stocks, labels),
+        banner + build_ranges_text(stocks, labels, service_map),
         reply_markup=ranges_keyboard(stocks, labels),
         parse_mode="HTML",
     )

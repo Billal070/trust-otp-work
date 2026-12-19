@@ -47,6 +47,7 @@ from app.admin_bot.views import (
 from app.config import Settings
 from app.db.repositories import settings_repo
 from app.services import settings_service
+from app.services.range_assignment import unassign_service_everywhere
 from app.services.settings_service import (
     MAX_NUMBERS_PER_ALLOCATION,
     MIN_NUMBERS_PER_ALLOCATION,
@@ -358,11 +359,17 @@ async def cb_delete_service(
     await update_setting(
         session, "enabled_services", json.dumps(services, ensure_ascii=False)
     )
+    unassigned = await unassign_service_everywhere(session, removed)
     current = await load_settings(session, app_settings)
+    notice = f"➖ <b>Service removed:</b> {removed}"
+    if unassigned:
+        notice += (
+            f"\n🚫 Unassigned {len(unassigned)} range(s): "
+            f"{esc(', '.join(unassigned[:5]))}"
+        )
     await safe_edit(
         call,
-        f"➖ <b>Service removed:</b> {removed}\n\n"
-        + build_services_manage_text(current),
+        notice + "\n\n" + build_services_manage_text(current),
         services_manage_keyboard(current.enabled_services),
     )
     await answer_callback(call, f"➖ Removed {removed}.")

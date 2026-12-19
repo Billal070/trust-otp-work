@@ -21,7 +21,7 @@ def _user(telegram_id: int = 555) -> User:
     )
 
 
-def _number(index: int, *, service: str | None = None) -> Number:
+def _number(index: int, *, service: str | None = "Facebook") -> Number:
     return Number(
         id=index,
         msisdn=f"88017000000{index:02d}",
@@ -86,7 +86,7 @@ async def test_batch_allocation_partial_stock_and_empty_stock() -> None:
             partial = await number_repo.request_numbers(
                 session,
                 user_id=555,
-                service_name="WhatsApp",
+                service_name="Facebook",
                 range_key="range-1",
                 range_name="BD Robi",
                 count=5,
@@ -97,7 +97,7 @@ async def test_batch_allocation_partial_stock_and_empty_stock() -> None:
             empty = await number_repo.request_numbers(
                 session,
                 user_id=555,
-                service_name="WhatsApp",
+                service_name="Facebook",
                 range_key="range-1",
                 range_name="BD Robi",
                 count=5,
@@ -233,12 +233,12 @@ async def test_repeated_change_number_consumes_the_whole_pool_permanently() -> N
 
 
 @pytest.mark.asyncio
-async def test_batch_allocation_prefers_service_specific_numbers() -> None:
+async def test_batch_allocation_strictly_filters_assigned_service() -> None:
     async with sqlite_factory() as factory:
         await seed_rows(
             factory,
             _user(),
-            _number(1),
+            _number(1, service="Instagram"),
             _number(2, service="Facebook"),
         )
         async with factory() as session:
@@ -248,6 +248,7 @@ async def test_batch_allocation_prefers_service_specific_numbers() -> None:
                 service_name="Facebook",
                 range_key="range-1",
                 range_name="BD Robi",
-                count=1,
+                count=5,
             )
+            assert [number.msisdn for number in allocated] == ["8801700000002"]
             assert [number.service_name for number in allocated] == ["Facebook"]

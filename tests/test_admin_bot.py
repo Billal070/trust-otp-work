@@ -42,6 +42,8 @@ from app.admin_bot.constants import (
     CB_RANGE_DELETE_PREFIX,
     CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
+    CB_RANGE_SERVICE_PREFIX,
+    CB_RANGE_SERVICE_SET_PREFIX,
     CB_SET_MIN_WITHDRAW,
     CB_SET_NUMBERS_PER_ALLOC,
     CB_SET_OTP_GROUP_URL,
@@ -323,6 +325,15 @@ def test_admin_main_menu_exact_rows() -> None:
     assert markup.one_time_keyboard is False
 
 
+def test_service_buttons_render_exact_names_without_default_emoji() -> None:
+    upload = _labels(admin_kb.upload_services_keyboard(("Instagram",)))
+    assert "Instagram" in upload
+    assert all("📱 Instagram" != label for label in upload)
+    manage = _labels(admin_kb.services_manage_keyboard(("Instagram",)))
+    assert "➖ Remove Service: Instagram" in manage
+    assert all("📱" not in label for label in manage)
+
+
 @pytest.mark.asyncio
 async def test_menu_start_and_persistent_buttons(bot_settings) -> None:
     message, sent = make_message("/start", user_id=111)
@@ -404,7 +415,10 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert CB_RANGES in _callback_data(numbers)
 
     upload = upload_services_keyboard(bot_settings.enabled_services)
-    assert "🌐 All Services (Generic)" in _labels(upload)
+    assert "🚫 Unassigned (Hidden)" in _labels(upload)
+    assert all(
+        not label.startswith("📱") for label in _labels(upload)
+    )
     assert CB_UPLOAD_ALL in _callback_data(upload)
     assert f"{CB_UPLOAD_SERVICE_PREFIX}0" in _callback_data(upload)
 
@@ -517,6 +531,12 @@ def test_every_admin_keyboard_button_is_styled(bot_settings) -> None:
             [stock], {"BD Robi": "🇧🇩 Bangladesh"}
         ),
         "range_detail": admin_kb.range_detail_keyboard(stock),
+        "range_service": admin_kb.range_service_keyboard(
+            "r1", bot_settings.enabled_services, "Facebook"
+        ),
+        "range_service_unassigned": admin_kb.range_service_keyboard(
+            "r1", bot_settings.enabled_services, None
+        ),
         "range_confirm": admin_kb.range_delete_confirm_keyboard("r1"),
         "withdraw_action": admin_kb.withdraw_action_keyboard(1),
         "withdraw_page": admin_kb.withdraw_page_keyboard(0, 2, [request]),
@@ -1028,7 +1048,7 @@ async def test_upload_numbers_via_txt_document_generic_and_validation() -> None:
             assert state.state is None
             assert "Added:</b> 3" in sent[0]["text"]
             assert "Skipped:</b> 1" in sent[0]["text"]
-            assert "All Services (Generic)" in sent[0]["text"]
+            assert "Unassigned (Hidden)" in sent[0]["text"]
 
             stocks = await number_repo.get_range_stock(session)
             assert len(stocks) == 1
@@ -1079,7 +1099,7 @@ async def test_upload_choose_service_handles_all_and_invalid_indexes(
     )
     assert state.state == NumberUploadStates.waiting_range
     assert state.data["upload_service"] is None
-    assert "All Services (Generic)" in edits[-1]["text"]
+    assert "Unassigned (Hidden)" in edits[-1]["text"]
 
     msg2, _ = make_editable_message(chat_id=111)
     callback2, answered2 = make_callback(
@@ -2772,6 +2792,152 @@ async def test_ranges_edit_custom_country_label_and_reset() -> None:
                 missing_cb, state=FakeState(), session=session
             )
             assert missing_answered[-1]["show_alert"] is True
+
+
+@pytest.mark.asyncio
+async def test_range_assign_service_menu_and_unassign(bot_settings) -> None:
+    custom = replace(
+        bot_settings, enabled_services=("Facebook", "Instagram")
+    )
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            Number(
+                id=1,
+                msisdn="213100000001",
+                range_name="Algeria 1",
+                range_id="r1",
+                status=NumberStatus.AVAILABLE,
+            ),
+        )
+        async with factory() as session:
+            menu_msg, menu_edits = make_editable_message(chat_id=111)
+            menu_cb, _ = make_callback(
+                f"{CB_RANGE_SERVICE_PREFIX}r1",
+                user_id=111,
+                message=menu_msg,
+            )
+            await numbers_handler.cb_range_service(
+                menu_cb,
+                state=FakeState(),
+                session=session,
+                settings=custom,
+            )
+            assert "Assign Service" in menu_edits[-1]["text"]
+            callbacks = _callback_data(menu_edits[-1]["reply_markup"])
+            assert f"{CB_RANGE_SERVICE_SET_PREFIX}r1:0" in callbacks
+            assert f"{CB_RANGE_SERVICE_SET_PREFIX}r1:1" in callbacks
+            assert f"{CB_RANGE_SERVICE_SET_PREFIX}r1:none" in callbacks
+            assert f"{CB_RANGE_DETAIL_PREFIX}r1" in callbacks
+
+            assign_msg, assign_edits = make_editable_message(chat_id=111)
+            assign_cb, _ = make_callback(
+                f"{CB_RANGE_SERVICE_SET_PREFIX}r1:1",
+                user_id=111,
+                message=assign_msg,
+            )
+            await numbers_handler.cb_range_service_set(
+                assign_cb,
+                state=FakeState(),
+                session=session,
+                settings=custom,
+            )
+            assert "Service:</b> Instagram" in assign_edits[-1]["text"]
+            mapping = json.loads(
+                (await settings_repo.get_all(session))["range_service_map"]
+            )
+            assert mapping == {"Algeria 1": "Instagram"}
+            row = (
+                await session.scalars(
+                    select(Number)
+                    .where(Number.id == 1)
+                    .execution_options(populate_existing=True)
+                )
+            ).one()
+            assert row.service_name == "Instagram"
+
+            # A used row is never reassigned by the admin mapping action.
+            row.status = NumberStatus.LOCKED
+            row.locked_by_user_id = 555
+            row.service_name = "Facebook"
+            await session.commit()
+
+            off_msg, off_edits = make_editable_message(chat_id=111)
+            off_cb, _ = make_callback(
+                f"{CB_RANGE_SERVICE_SET_PREFIX}r1:none",
+                user_id=111,
+                message=off_msg,
+            )
+            await numbers_handler.cb_range_service_set(
+                off_cb,
+                state=FakeState(),
+                session=session,
+                settings=custom,
+            )
+            assert "Unassigned (Hidden)" in off_edits[-1]["text"]
+            mapping = json.loads(
+                (await settings_repo.get_all(session))["range_service_map"]
+            )
+            assert mapping == {}
+            row = (
+                await session.scalars(
+                    select(Number)
+                    .where(Number.id == 1)
+                    .execution_options(populate_existing=True)
+                )
+            ).one()
+            assert row.status == NumberStatus.LOCKED
+            assert row.service_name == "Facebook"
+
+
+@pytest.mark.asyncio
+async def test_removing_service_unassigns_its_ranges(app_settings) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(),
+            Number(
+                id=1,
+                msisdn="213100000001",
+                range_name="Algeria 1",
+                range_id="r1",
+                service_name="Instagram",
+                status=NumberStatus.AVAILABLE,
+            ),
+        )
+        await seed_settings(
+            factory,
+            {
+                "enabled_services": json.dumps(["Facebook", "Instagram"]),
+                "range_service_map": json.dumps({"Algeria 1": "Instagram"}),
+            },
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            cb, _ = make_callback(
+                f"{CB_SET_SERVICE_DELETE_PREFIX}1",
+                user_id=111,
+                message=msg,
+            )
+            await settings_handler.cb_delete_service(
+                cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            raw = await settings_repo.get_all(session)
+            assert json.loads(raw["enabled_services"]) == ["Facebook"]
+            assert json.loads(raw["range_service_map"]) == {}
+            assert "Unassigned 1 range(s)" in edits[-1]["text"]
+            row = (
+                await session.scalars(
+                    select(Number)
+                    .where(Number.id == 1)
+                    .execution_options(populate_existing=True)
+                )
+            ).one()
+            assert row.service_name is None
 
 
 # ─────────────────────────────────────────────────────────────────────────────

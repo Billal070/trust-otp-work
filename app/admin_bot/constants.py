@@ -46,6 +46,8 @@ CB_RANGE_DETAIL_PREFIX = "adm:rng:view:"  # + range_key
 CB_RANGE_DELETE_PREFIX = "adm:rng:del:"  # + range_key
 CB_RANGE_CONFIRM_PREFIX = "adm:rng:ok:"  # + range_key
 CB_RANGE_LABEL_PREFIX = "adm_edit_range_label:"  # + range_key
+CB_RANGE_SERVICE_PREFIX = "adm:rng:svc:"  # + range_key (open assign menu)
+CB_RANGE_SERVICE_SET_PREFIX = "adm:rng:svcset:"  # + range_key:service_index|none
 
 # Withdraws (exact callback prefixes required)
 CB_WITHDRAW_LIST = "adm:withdraws"

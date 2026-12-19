@@ -6,13 +6,15 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
 from app.db.models import Number, NumberStatus, User
 from app.db.repositories import number_repo, otp_repo
 from app.services.number_sync import NumberSyncService
 from app.services.otp_poller import OTPPoller
+from app.services.range_assignment import assign_range_service
 from app.utils import normalize_msisdn
-from tests.admin_helpers import seed_rows, sqlite_factory
+from tests.admin_helpers import seed_rows, seed_settings, sqlite_factory
 
 
 def _user(telegram_id: int = 555) -> User:
@@ -47,6 +49,9 @@ async def test_algeria_sync_keeps_locked_stock_after_resync() -> None:
     ]
     async with sqlite_factory() as factory:
         await seed_rows(factory, _user())
+        await seed_settings(
+            factory, {"range_service_map": '{"Algeria": "Facebook"}'}
+        )
         client = StubLamix(records)
         service = NumberSyncService(
             client=client, session_factory=factory, interval_seconds=900
@@ -107,6 +112,14 @@ async def test_permanent_allocation_across_countries_and_otp_matching(app_settin
     ]
     async with sqlite_factory() as factory:
         await seed_rows(factory, _user(555), _user(666))
+        await seed_settings(
+            factory,
+            {
+                "range_service_map": (
+                    '{"Algeria": "Facebook", "Vietnam": "Facebook"}'
+                )
+            },
+        )
         client = StubLamix(records, ranges)
         service = NumberSyncService(
             client=client, session_factory=factory, interval_seconds=900
@@ -245,6 +258,204 @@ async def test_sync_deactivates_stale_numbers_but_keeps_locked_and_manual() -> N
             assert stale_locked.status == NumberStatus.LOCKED
             assert stale_locked.locked_by_user_id == 555
             assert (await session.get(Number, 4)).status == NumberStatus.AVAILABLE
+
+
+def _range_numbers() -> tuple[list[dict], list[dict]]:
+    ranges = [
+        {"id": "dz1", "name": "Algeria 1", "active": True},
+        {"id": "dz2", "name": "Algeria 2", "active": True},
+        {"id": "dz3", "name": "Algeria 3", "active": True},
+    ]
+    numbers = [
+        *(
+            {
+                "number": f"2131000{index:05d}",
+                "rangeId": "dz1",
+                "status": "active",
+            }
+            for index in range(1, 11)
+        ),
+        *(
+            {
+                "number": f"2132000{index:05d}",
+                "rangeId": "dz2",
+                "status": "active",
+            }
+            for index in range(1, 11)
+        ),
+        *(
+            {
+                "number": f"2133000{index:05d}",
+                "rangeId": "dz3",
+                "status": "active",
+            }
+            for index in range(1, 4)
+        ),
+    ]
+    return numbers, ranges
+
+
+async def _sync(factory, numbers, ranges) -> NumberSyncService:
+    service = NumberSyncService(
+        client=StubLamix(numbers, ranges),
+        session_factory=factory,
+        interval_seconds=900,
+    )
+    assert await service.sync_once(force=True) is True
+    return service
+
+
+@pytest.mark.asyncio
+async def test_synced_ranges_are_unassigned_and_hidden_until_admin_maps_them() -> None:
+    numbers, ranges = _range_numbers()
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        await _sync(factory, numbers, ranges)
+        async with factory() as session:
+            assert await number_repo.get_available_ranges(session, "Facebook") == []
+            assert await number_repo.get_available_ranges(session, "Instagram") == []
+            allocated = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="dz1",
+                range_name="Algeria 1",
+                count=2,
+            )
+            assert allocated == []
+            rows = (await session.scalars(select(Number))).all()
+            assert {row.service_name for row in rows} == {None}
+
+
+@pytest.mark.asyncio
+async def test_admin_mapping_shows_each_range_only_under_its_service() -> None:
+    numbers, ranges = _range_numbers()
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        await _sync(factory, numbers, ranges)
+        async with factory() as session:
+            await assign_range_service(
+                session, range_name="Algeria 1", service_name="Facebook"
+            )
+            await assign_range_service(
+                session, range_name="Algeria 2", service_name="Instagram"
+            )
+
+        async with factory() as session:
+            facebook = await number_repo.get_available_ranges(session, "Facebook")
+            instagram = await number_repo.get_available_ranges(session, "Instagram")
+            assert [item.range_name for item in facebook] == ["Algeria 1"]
+            assert [item.range_name for item in instagram] == ["Algeria 2"]
+
+            allocated = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Instagram",
+                range_key="dz2",
+                range_name="Algeria 2",
+                count=2,
+            )
+            assert len(allocated) == 2
+            assert all(number.range_name == "Algeria 2" for number in allocated)
+            assert all(
+                number.service_name == "Instagram" for number in allocated
+            )
+
+
+@pytest.mark.asyncio
+async def test_resync_preserves_assignments_and_new_range_stays_hidden() -> None:
+    numbers, ranges = _range_numbers()
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        service = await _sync(factory, numbers, ranges)
+        async with factory() as session:
+            await assign_range_service(
+                session, range_name="Algeria 1", service_name="Facebook"
+            )
+            await assign_range_service(
+                session, range_name="Algeria 2", service_name="Instagram"
+            )
+            used = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="dz1",
+                range_name="Algeria 1",
+                count=1,
+            )
+            assert len(used) == 1
+            used_number = used[0]
+            used_number.service_name = "Legacy"
+            await session.commit()
+            used_msisdn = used_number.msisdn
+
+        assert await service.sync_once(force=True) is True
+
+        async with factory() as session:
+            rows = (await session.scalars(select(Number))).all()
+            by_range: dict[str, set[str | None]] = {}
+            for row in rows:
+                by_range.setdefault(row.range_name, set()).add(row.service_name)
+            assert by_range["Algeria 1"] == {"Facebook", "Legacy"}
+            assert by_range["Algeria 2"] == {"Instagram"}
+            assert by_range["Algeria 3"] == {None}
+
+            preserved = (
+                await session.scalars(
+                    select(Number).where(Number.msisdn == used_msisdn)
+                )
+            ).one()
+            assert preserved.status == NumberStatus.LOCKED
+            assert preserved.service_name == "Legacy"
+            facebook = await number_repo.get_available_ranges(session, "Facebook")
+            assert [item.range_name for item in facebook] == ["Algeria 1"]
+
+
+@pytest.mark.asyncio
+async def test_unassign_hides_range_without_touching_used_numbers() -> None:
+    numbers, ranges = _range_numbers()
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        await _sync(factory, numbers, ranges)
+        async with factory() as session:
+            await assign_range_service(
+                session, range_name="Algeria 1", service_name="Facebook"
+            )
+            used = await number_repo.request_numbers(
+                session,
+                user_id=555,
+                service_name="Facebook",
+                range_key="dz1",
+                range_name="Algeria 1",
+                count=1,
+            )
+            used_number = used[0]
+            used_number.service_name = "Legacy"
+            await session.commit()
+            used_msisdn = used_number.msisdn
+
+            await assign_range_service(
+                session, range_name="Algeria 1", service_name=None
+            )
+
+        async with factory() as session:
+            assert await number_repo.get_available_ranges(session, "Facebook") == []
+            available_rows = (
+                await session.scalars(
+                    select(Number).where(
+                        Number.range_name == "Algeria 1",
+                        Number.status != NumberStatus.LOCKED,
+                    )
+                )
+            ).all()
+            assert {row.service_name for row in available_rows} == {None}
+            preserved = (
+                await session.scalars(
+                    select(Number).where(Number.msisdn == used_msisdn)
+                )
+            ).one()
+            assert preserved.status == NumberStatus.LOCKED
+            assert preserved.service_name == "Legacy"
 
 
 @pytest.mark.asyncio

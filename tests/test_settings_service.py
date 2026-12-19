@@ -48,6 +48,7 @@ def test_default_db_values_seed_all_required_keys() -> None:
         "numbers_per_allocation",
         "otp_group_url",
         "range_display_labels",
+        "range_service_map",
     }
     assert DEFAULT_DB_VALUES["otp_reward_bdt"] == "2.00"
     assert DEFAULT_DB_VALUES["min_withdraw_bdt"] == "50.00"
@@ -57,6 +58,7 @@ def test_default_db_values_seed_all_required_keys() -> None:
     assert DEFAULT_DB_VALUES["numbers_per_allocation"] == "3"
     assert DEFAULT_DB_VALUES["otp_group_url"] == ""
     assert DEFAULT_DB_VALUES["range_display_labels"] == "{}"
+    assert DEFAULT_DB_VALUES["range_service_map"] == "{}"
 
 
 def test_parse_settings_custom_values(app_settings: Settings) -> None:
@@ -87,6 +89,7 @@ def test_parse_new_allocation_url_and_label_settings(app_settings: Settings) -> 
             "numbers_per_allocation": "7",
             "otp_group_url": "https://t.me/otp_group",
             "range_display_labels": '{"BD Robi": "🇧🇩 Bangladesh", "Italy 1": "🇮🇹 Italy v1 (IT)", "bad": 5}',
+            "range_service_map": '{"BD Robi": "Facebook", "Italy 1": "Instagram", "bad": 5}',
         },
         app_settings,
     )
@@ -98,6 +101,10 @@ def test_parse_new_allocation_url_and_label_settings(app_settings: Settings) -> 
     }
     assert settings.range_label("BD Robi") == "🇧🇩 Bangladesh"
     assert settings.range_label("Unknown") == "Unknown"
+    assert settings.range_service_map == {
+        "BD Robi": "Facebook",
+        "Italy 1": "Instagram",
+    }
 
     for raw, expected in [(None, 3), ("", 3), ("0", 3), ("11", 3), ("abc", 3), ("10", 10), ("1", 1)]:
         assert parse_settings(

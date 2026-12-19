@@ -48,6 +48,7 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "numbers_per_allocation": str(DEFAULT_NUMBERS_PER_ALLOCATION),
     "otp_group_url": DEFAULT_OTP_GROUP_URL,
     "range_display_labels": "{}",
+    "range_service_map": "{}",
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -69,6 +70,7 @@ class BotSettings:
     numbers_per_allocation: int = DEFAULT_NUMBERS_PER_ALLOCATION
     otp_group_url: str = DEFAULT_OTP_GROUP_URL
     range_display_labels: dict[str, str] = field(default_factory=dict)
+    range_service_map: dict[str, str] = field(default_factory=dict)
 
     @property
     def admin_id_set(self) -> frozenset[int]:
@@ -205,6 +207,29 @@ def parse_range_display_labels(raw: str | None) -> dict[str, str]:
     return labels
 
 
+def parse_range_service_map(raw: str | None) -> dict[str, str]:
+    """Parse ``range_service_map`` (range_name -> assigned service_name)."""
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Invalid range_service_map JSON; using no assignments")
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning("range_service_map is not a JSON object; using none")
+        return {}
+    mapping: dict[str, str] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        clean_key = key.strip()
+        clean_value = value.strip()
+        if clean_key and clean_value:
+            mapping[clean_key] = clean_value
+    return mapping
+
+
 def _parse_group_id(raw: str | None, env_fallback: int | None) -> int | None:
     if raw is not None and raw.strip():
         try:
@@ -250,6 +275,7 @@ def parse_settings(
         range_display_labels=parse_range_display_labels(
             raw.get("range_display_labels")
         ),
+        range_service_map=parse_range_service_map(raw.get("range_service_map")),
     )
 
 

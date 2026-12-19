@@ -205,15 +205,16 @@ def build_upload_services_text(settings: BotSettings) -> str:
     return (
         "📤 <b>Upload Numbers</b>\n"
         "<b>Step 1 of 3 · Choose target service</b>\n\n"
-        "Pick a service or upload generic numbers visible to every service. "
-        "Uploaded numbers are stored as <b>available</b>; existing numbers "
-        "(including locked ones) are left untouched."
+        "Pick a service, or upload unassigned numbers that stay hidden from "
+        "users until the range is assigned. Uploaded numbers are stored as "
+        "<b>available</b>; existing numbers (including used ones) are left "
+        "untouched."
     )
 
 
 def build_upload_range_prompt(service_name: str | None) -> str:
     target = (
-        "🌐 All Services (Generic)"
+        "🚫 Unassigned (Hidden)"
         if service_name is None
         else service_label(service_name)
     )
@@ -228,7 +229,7 @@ def build_upload_range_prompt(service_name: str | None) -> str:
 
 def build_upload_numbers_prompt(range_name: str, service_name: str | None) -> str:
     target = (
-        "🌐 All Services (Generic)"
+        "🚫 Unassigned (Hidden)"
         if service_name is None
         else service_label(service_name)
     )
@@ -251,7 +252,7 @@ def build_upload_result_text(
     skipped: int,
 ) -> str:
     target = (
-        "🌐 All Services (Generic)"
+        "🚫 Unassigned (Hidden)"
         if service_name is None
         else service_label(service_name)
     )
@@ -267,7 +268,9 @@ def build_upload_result_text(
 
 
 def build_ranges_text(
-    stocks: Sequence[RangeStock], labels: Mapping[str, str] | None = None
+    stocks: Sequence[RangeStock],
+    labels: Mapping[str, str] | None = None,
+    service_map: Mapping[str, str] | None = None,
 ) -> str:
     lines = [
         "📋 <b>Ranges & Stock</b>",
@@ -286,6 +289,7 @@ def build_ranges_text(
     )
     lines.append("")
     custom = labels or {}
+    assigned_services = service_map or {}
     for stock in stocks:
         display = custom.get(stock.range_name, stock.range_name)
         label_line = (
@@ -293,8 +297,15 @@ def build_ranges_text(
             if stock.range_name in custom
             else ""
         )
+        assigned = assigned_services.get(stock.range_name)
+        service_line = (
+            f"\n   🧩 Service: {esc(truncate(assigned, 40))}"
+            if assigned
+            else "\n   🧩 Service: <i>Unassigned (Hidden)</i>"
+        )
         lines.append(
-            f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>{label_line}\n"
+            f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>{label_line}"
+            f"{service_line}\n"
             f"   ✅ {stock.available_count} avail · "
             f"🔑 {stock.locked_count} used · "
             f"⏸ {stock.inactive_count} inactive"
@@ -309,14 +320,24 @@ def build_ranges_text(
     return "\n".join(lines)
 
 
-def build_range_detail_text(stock: RangeStock, label: str | None = None) -> str:
+def build_range_detail_text(
+    stock: RangeStock,
+    label: str | None = None,
+    service_name: str | None = None,
+) -> str:
     display = label or stock.range_name
+    service_line = (
+        f"🧩 <b>Service:</b> {esc(truncate(service_name, 48))}"
+        if service_name
+        else "🧩 <b>Service:</b> <i>Unassigned (Hidden)</i>"
+    )
     return (
         "🌍 <b>Range Detail</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"🏷️ <b>Display Label:</b> {esc(truncate(display, 60))}\n"
         f"📛 <b>Raw Name:</b> <code>{esc(truncate(stock.range_name, 60))}</code>\n"
-        f"🔑 <b>Range Key:</b> <code>{esc(truncate(stock.key, 48))}</code>\n\n"
+        f"🔑 <b>Range Key:</b> <code>{esc(truncate(stock.key, 48))}</code>\n"
+        f"{service_line}\n\n"
         f"✅ <b>Available:</b> {stock.available_count}\n"
         f"🔑 <b>Used:</b> {stock.locked_count}\n"
         f"⏸ <b>Inactive:</b> {stock.inactive_count}\n"

@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,7 +49,8 @@ def make_range_key(range_id: str | None, range_name: str) -> str:
 
 
 def _service_filter(service_name: str):
-    return or_(Number.service_name == service_name, Number.service_name.is_(None))
+    """Strict per-range assignment: unassigned stock is hidden."""
+    return Number.service_name == service_name
 
 
 async def get_available_ranges(
@@ -291,6 +292,26 @@ async def get_range_stock(session: AsyncSession) -> list[RangeStock]:
     ]
 
 
+async def set_service_for_range(
+    session: AsyncSession, *, range_name: str, service_name: str | None
+) -> int:
+    """Assign one range to a service (used rows are never modified).
+
+    The caller is responsible for the surrounding transaction so the
+    ``range_service_map`` setting and the number rows commit together.
+    """
+    result = await session.execute(
+        update(Number)
+        .where(
+            Number.range_name == range_name,
+            Number.status != NumberStatus.LOCKED,
+        )
+        .values(service_name=service_name)
+        .execution_options(synchronize_session=False)
+    )
+    return int(result.rowcount or 0)
+
+
 async def delete_unlocked_numbers_in_range(
     session: AsyncSession,
     *,
@@ -420,12 +441,19 @@ async def upsert_synced_numbers(
             set_={
                 "range_name": stmt.excluded.range_name,
                 "range_id": stmt.excluded.range_id,
-                # Never reset a held number: locked rows keep their status.
-                # locked_by_user_id / locked_at / service_name are deliberately
-                # absent from this SET clause so they are never overwritten.
+                # Never reset a held number: locked rows keep their status and
+                # service assignment. locked_by_user_id / locked_at are
+                # deliberately absent from this SET clause.
                 "status": case(
                     (Number.status == NumberStatus.LOCKED, NumberStatus.LOCKED),
                     else_=stmt.excluded.status,
+                ),
+                "service_name": case(
+                    (
+                        Number.status == NumberStatus.LOCKED,
+                        Number.service_name,
+                    ),
+                    else_=stmt.excluded.service_name,
                 ),
             },
         )

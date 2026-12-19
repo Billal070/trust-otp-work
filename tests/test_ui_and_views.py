@@ -96,8 +96,14 @@ def test_main_menu_keyboard_matches_required_layout() -> None:
 def test_home_and_services_keyboards() -> None:
     assert _rows(kb.home_keyboard()) == [[(BTN_SELECT_SERVICE, CB_SERVICES)]]
 
-    markup = kb.services_keyboard(("Facebook", "WhatsApp", "Telegram"))
+    markup = kb.services_keyboard(("Facebook", "Instagram", "Telegram"))
     rows = _rows(markup)
+    # Exact stored service names: no automatic 📱 (or any) emoji prefix.
+    assert [row[0][0] for row in rows[:-1]] == [
+        "Facebook",
+        "Instagram",
+        "Telegram",
+    ]
     assert rows[0][0][1] == "svc:0"
     assert rows[1][0][1] == "svc:1"
     assert rows[2][0][1] == "svc:2"
@@ -321,7 +327,7 @@ def test_ranges_and_number_text(bot_settings) -> None:
     # Legacy single-number card remains available for older callers.
     legacy = views.build_number_text(number, "WhatsApp", bot_settings)
     assert "<code>8801496610532</code>" in legacy
-    assert "💬" in legacy
+    assert "WhatsApp" in legacy
     assert "2.00 BDT" in legacy
 
 

@@ -35,6 +35,7 @@ from app.services.lamix_client import (
 from app.services.settings_service import (
     DEFAULT_NUMBER_SOURCE,
     parse_number_source,
+    parse_range_service_map,
 )
 from app.utils import normalize_msisdn
 
@@ -123,8 +124,11 @@ class NumberSyncService:
 
     @staticmethod
     def _build_records(
-        numbers: list[dict[str, Any]], ranges: list[dict[str, Any]]
+        numbers: list[dict[str, Any]],
+        ranges: list[dict[str, Any]],
+        range_service_map: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
+        service_map = range_service_map or {}
         range_map: dict[str, dict[str, Any]] = {}
         for item in ranges:
             range_id = str(item.get("id") or "").strip()
@@ -148,30 +152,40 @@ class NumberSyncService:
             is_active = str(item.get("status") or "").lower() == "active"
             if range_info is not None and range_info.get("active") is False:
                 is_active = False
+            clean_range_name = str(range_name).strip() or "Unknown Range"
             records.append(
                 {
                     "msisdn": msisdn,
-                    "range_name": str(range_name).strip() or "Unknown Range",
+                    "range_name": clean_range_name,
                     "range_id": range_id,
+                    "service_name": service_map.get(clean_range_name),
                     "active": is_active,
                 }
             )
         return records
 
-    async def _resolve_source(self) -> str:
-        """Read ``lamix_number_source`` from bot_settings before each sync."""
+    async def _resolve_runtime_config(self) -> tuple[str, dict[str, str]]:
+        """Read the dynamic number source and range→service map."""
         try:
             async with self._session_factory() as session:
                 raw = await settings_repo.get_all(session)
-            return parse_number_source(raw.get("lamix_number_source"))
-        except Exception:  # noqa: BLE001 - fall back to the safe default
+            return (
+                parse_number_source(raw.get("lamix_number_source")),
+                parse_range_service_map(raw.get("range_service_map")),
+            )
+        except Exception:  # noqa: BLE001 - fall back to the safe defaults
             logger.warning(
-                "Could not read lamix_number_source from bot_settings; "
-                "using %r for this sync",
+                "Could not read number sync settings from bot_settings; "
+                "using %r and no service assignments for this sync",
                 DEFAULT_NUMBER_SOURCE,
                 exc_info=True,
             )
-            return DEFAULT_NUMBER_SOURCE
+            return DEFAULT_NUMBER_SOURCE, {}
+
+    async def _resolve_source(self) -> str:
+        """Backwards-compatible helper returning just the number source."""
+        source, _ = await self._resolve_runtime_config()
+        return source
 
     # ─────────────────────────────────────────────────────────────────────
     # Sync
@@ -196,7 +210,7 @@ class NumberSyncService:
             self._last_result = None
             self._synced_count = None
             try:
-                source = await self._resolve_source()
+                source, range_service_map = await self._resolve_runtime_config()
                 self._last_source = source
 
                 try:
@@ -266,7 +280,9 @@ class NumberSyncService:
                 # again, regardless of whether this run was forced.
                 self._extended_disabled_until = 0.0
 
-                records = self._build_records(numbers, ranges)
+                records = self._build_records(
+                    numbers, ranges, range_service_map
+                )
                 if not records:
                     self._last_result = "Lamix returned no numbers to sync"
                     self._last_error = None

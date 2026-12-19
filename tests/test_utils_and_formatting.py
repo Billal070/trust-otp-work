@@ -113,8 +113,10 @@ def test_esc_truncate_and_service_label() -> None:
     assert truncate("hello", 10) == "hello"
     assert truncate("hello world", 8) == "hello w…"
     assert truncate("hello", 0) == ""
-    assert service_label("Facebook") == "📘 Facebook"
-    assert service_label("SomeNewService") == "📱 SomeNewService"
+    # No automatic/default emoji is prepended to service names.
+    assert service_label("Facebook") == "Facebook"
+    assert service_label("SomeNewService") == "SomeNewService"
+    assert service_label("🧪 Custom") == "🧪 Custom"
 
 
 def test_render_welcome_escapes_and_keeps_unknown_placeholders() -> None:

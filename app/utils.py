@@ -184,7 +184,8 @@ def service_emoji(service_name: str) -> str:
 
 
 def service_label(service_name: str) -> str:
-    return f"{service_emoji(service_name)} {service_name}"
+    """Exact service string for buttons (no automatic emoji prefix)."""
+    return service_name or ""
 
 
 def full_name_from_telegram(

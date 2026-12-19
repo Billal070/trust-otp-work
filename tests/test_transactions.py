@@ -89,6 +89,17 @@ async def _seed_inventory(factory) -> None:
                     status=NumberStatus.AVAILABLE,
                 )
             )
+            # Another Facebook number in the same range for multi-allocation.
+            session.add(
+                Number(
+                    id=4,
+                    msisdn="447700900004",
+                    range_name="UK Mobile",
+                    range_id="r1",
+                    service_name="Facebook",
+                    status=NumberStatus.AVAILABLE,
+                )
+            )
             # Another service's number in a different range: must stay untouched.
             session.add(
                 Number(
@@ -238,8 +249,8 @@ async def test_cb_select_range_read_then_request_number_on_real_session(
         # id=9 stays assigned, so only the two still-available r1 numbers are
         # allocated in this batch.
         assert set(copy_texts) == {
-            "+447700900001",
             "+447700900002",
+            "+447700900004",
         }
         assert "2 number(s) assigned" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
@@ -247,7 +258,7 @@ async def test_cb_select_range_read_then_request_number_on_real_session(
 
     async with session_factory() as verify:
         locked = await number_repo.get_locked_numbers(verify, 555)
-        assert {number.id for number in locked} == {1, 2, 9}
+        assert {number.id for number in locked} == {2, 4, 9}
         assert {number.status for number in locked} == {NumberStatus.LOCKED}
         assert all(number.locked_at is not None for number in locked)
 
@@ -300,14 +311,14 @@ async def test_cb_change_number_read_then_request_number_on_real_session(
             for button in row
             if button.copy_text is not None
         }
-        assert copy_texts == {"+447700900001"}
+        assert copy_texts == {"+447700900004"}
         assert "Changed to 1 new number(s)" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
         assert session.in_transaction() is False
 
     async with session_factory() as verify:
         locked = await number_repo.get_locked_numbers(verify, 555)
-        assert {number.id for number in locked} == {1, 2}
+        assert {number.id for number in locked} == {2, 4}
         assert all(number.status == NumberStatus.LOCKED for number in locked)
         previous = await verify.get(Number, 2)
         assert previous is not None
