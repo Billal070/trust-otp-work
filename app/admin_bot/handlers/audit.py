@@ -34,6 +34,7 @@ from app.services.otp_formatting import (
     build_group_forward_card,
     build_user_inbox_card,
     digits_only,
+    extract_otp,
     get_user_bot_username,
     set_user_bot_username,
 )
@@ -77,6 +78,7 @@ async def _default_draft(
         "service": service,
         "range_label": range_label,
         "credit_bdt": True,
+        "custom_sms": False,
     }
 
 
@@ -219,19 +221,59 @@ async def otp_input(
         await message.answer("⚠️ Audit session expired. Open 🧪 Audit again.")
         return
     raw = (message.text or "").strip()
-    code_part, _, sms_part = raw.partition("|")
-    code = digits_only(code_part)
-    if not 4 <= len(code) <= 8:
-        await message.answer(
-            "❌ Send a 4–8 digit OTP code (optionally <code>code | SMS</code>).",
-            reply_markup=fsm_cancel_keyboard(),
-            parse_mode="HTML",
-        )
-        return
-    draft["otp_code"] = code
-    draft["sms_content"] = (
-        sms_part.strip() or f"{code} is your {draft.get('service')} code"
-    )
+    old_code = str(draft.get("otp_code") or "")
+    old_sms = str(draft.get("sms_content") or "")
+
+    if "|" in raw:
+        # Explicit ``code | SMS`` form.
+        code_part, _, sms_part = raw.partition("|")
+        code = digits_only(code_part)
+        custom_sms = sms_part.strip()
+        if not 4 <= len(code) <= 8:
+            extracted = extract_otp(custom_sms)
+            code = extracted or old_code
+        if not 4 <= len(code) <= 8:
+            await message.answer(
+                "❌ Send a 4–8 digit OTP code (optionally <code>code | SMS</code>).",
+                reply_markup=fsm_cancel_keyboard(),
+                parse_mode="HTML",
+            )
+            return
+        draft["otp_code"] = code
+        if custom_sms:
+            draft["sms_content"] = custom_sms
+            draft["custom_sms"] = True
+        else:
+            draft["sms_content"] = (
+                f"{code} is your {draft.get('service')} code"
+            )
+            draft["custom_sms"] = False
+    elif digits_only(raw) and not any(char.isalpha() for char in raw):
+        # Case A: digits only -> new OTP, keeping a custom SMS in sync.
+        code = digits_only(raw)
+        if not 4 <= len(code) <= 8:
+            await message.answer(
+                "❌ Send a 4–8 digit OTP code.",
+                reply_markup=fsm_cancel_keyboard(),
+                parse_mode="HTML",
+            )
+            return
+        draft["otp_code"] = code
+        if draft.get("custom_sms") and old_code and old_code in old_sms:
+            draft["sms_content"] = old_sms.replace(old_code, code)
+        else:
+            draft["sms_content"] = (
+                f"{code} is your {draft.get('service')} code"
+            )
+            draft["custom_sms"] = False
+    else:
+        # Case B: full SMS text -> preserve it exactly and extract the OTP.
+        draft["sms_content"] = raw
+        draft["custom_sms"] = True
+        extracted = extract_otp(raw)
+        if extracted:
+            draft["otp_code"] = extracted
+
     await state.set_state(None)
     await _send_panel(message, state, draft, settings, "✅ OTP / SMS updated.")
 

@@ -2996,6 +2996,105 @@ async def test_audit_panel_edits_toggle_and_end_to_end_send_credits(
             assert target.balance_bdt == balance_before
 
 
+@pytest.mark.asyncio
+async def test_audit_custom_sms_survives_country_edit_and_reaches_group(
+    bot_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(111, username="admin", balance="10.00"))
+        async with factory() as session:
+            settings = replace(
+                bot_settings,
+                otp_group_id=-1001234567890,
+                otp_reward_bdt=Decimal("2.0000"),
+            )
+            state = FakeState()
+            message, _ = make_message(BTN_AUDIT, user_id=111)
+            await audit_handler.menu_audit(
+                message, state, session=session, settings=settings
+            )
+
+            italian = "556328 è il tuo codice Facebook"
+            otp_msg, _ = make_editable_message(chat_id=111)
+            otp_cb, _ = make_callback(
+                CB_AUDIT_EDIT_OTP, user_id=111, message=otp_msg
+            )
+            await audit_handler.cb_edit_otp(otp_cb, state=state)
+            otp_input, otp_sent = make_message(italian, user_id=111)
+            await audit_handler.otp_input(otp_input, state, settings)
+
+            draft = state.data["audit_draft"]
+            assert draft["otp_code"] == "556328"
+            assert draft["sms_content"] == italian
+            assert draft["custom_sms"] is True
+            assert italian in otp_sent[-1]["text"]
+            assert "🇮🇹 Italian" in otp_sent[-1]["text"]
+
+            # Country/service edit must not overwrite the custom SMS.
+            country_msg, _ = make_editable_message(chat_id=111)
+            country_cb, _ = make_callback(
+                CB_AUDIT_EDIT_COUNTRY, user_id=111, message=country_msg
+            )
+            await audit_handler.cb_edit_country(country_cb, state=state)
+            country_input, _ = make_message(
+                "🇮🇹 Italy v1 (IT) | WhatsApp", user_id=111
+            )
+            await audit_handler.country_input(country_input, state, settings)
+            draft = state.data["audit_draft"]
+            assert draft["sms_content"] == italian
+            assert draft["custom_sms"] is True
+            assert draft["service"] == "WhatsApp"
+
+            # Group-only send uses the exact custom SMS, not the default template.
+            user_bot = FakeBot()
+            send_msg, _ = make_editable_message(chat_id=111)
+            send_cb, _ = make_callback(
+                CB_AUDIT_SEND_GROUP, user_id=111, message=send_msg
+            )
+            await audit_handler.cb_audit_send(
+                send_cb,
+                state=state,
+                session=session,
+                settings=settings,
+                user_bot=user_bot,
+            )
+            group = user_bot.sent[-1]
+            assert group["chat_id"] == -1001234567890
+            assert italian in group["text"]
+            assert "is your WhatsApp code" not in group["text"]
+            language_btn = group["reply_markup"].inline_keyboard[0][1]
+            assert language_btn.text == "🇮🇹 Italian"
+            assert language_btn.style == "primary"
+            assert language_btn.copy_text.text == italian
+
+
+@pytest.mark.asyncio
+async def test_audit_digits_only_otp_updates_default_sms(bot_settings) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(111, username="admin", balance="10.00"))
+        async with factory() as session:
+            settings = replace(bot_settings, otp_group_id=-1001234567890)
+            state = FakeState()
+            message, _ = make_message(BTN_AUDIT, user_id=111)
+            await audit_handler.menu_audit(
+                message, state, session=session, settings=settings
+            )
+
+            otp_msg, _ = make_editable_message(chat_id=111)
+            otp_cb, _ = make_callback(
+                CB_AUDIT_EDIT_OTP, user_id=111, message=otp_msg
+            )
+            await audit_handler.cb_edit_otp(otp_cb, state=state)
+            otp_input, otp_sent = make_message("998877", user_id=111)
+            await audit_handler.otp_input(otp_input, state, settings)
+
+            draft = state.data["audit_draft"]
+            assert draft["otp_code"] == "998877"
+            assert draft["sms_content"] == "998877 is your Facebook code"
+            assert draft["custom_sms"] is False
+            assert "998877 is your Facebook code" in otp_sent[-1]["text"]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Broadcast
 # ─────────────────────────────────────────────────────────────────────────────

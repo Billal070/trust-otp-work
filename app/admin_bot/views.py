@@ -19,7 +19,7 @@ from app.db.models import Number, User, WithdrawRequest
 from app.db.repositories.number_repo import RangeStock
 from app.db.repositories.stats_repo import DashboardStats
 from app.services.number_sync import SyncStatus
-from app.services.otp_formatting import mask_group_number
+from app.services.otp_formatting import detect_sms_language, mask_group_number
 from app.services.settings_service import BotSettings
 from app.user_bot.utils import method_emoji
 from app.user_bot.views import (
@@ -630,6 +630,8 @@ def build_audit_panel_text(
     credit_line = "ON" if credit_on else "OFF"
     if reward_bdt is not None:
         credit_line += f" ({format_reward(reward_bdt)} BDT)"
+    sms_content = str(draft.get("sms_content") or "")
+    language_flag, language_name = detect_sms_language(sms_content)
     return "\n".join(
         [
             "🧪 <b>Audit · End-to-End OTP Test</b>",
@@ -638,7 +640,8 @@ def build_audit_panel_text(
             f"👤 <b>Target User:</b> <code>{esc(draft.get('target_user_id'))}</code>",
             f"📱 <b>Number:</b> <code>+{esc(draft.get('msisdn'))}</code>",
             f"🔢 <b>OTP Code:</b> <code>{esc(draft.get('otp_code'))}</code>",
-            f"💬 <b>SMS:</b> <i>{esc(truncate(str(draft.get('sms_content') or ''), 120))}</i>",
+            f"💬 <b>SMS:</b> <i>{esc(truncate(sms_content, 120))}</i>",
+            f"🗣️ <b>Detected Language:</b> {language_flag} {language_name}",
             f"🌍 <b>Country Label:</b> {esc(truncate(str(draft.get('range_label') or ''), 60))}",
             f"🧩 <b>Service:</b> {esc(draft.get('service'))}",
             f"💰 <b>Credit BDT:</b> {credit_line}",
