@@ -89,9 +89,10 @@ async def menu_withdraws(
     message: Message,
     state: FSMContext,
     session: AsyncSession,
+    settings: BotSettings,
 ) -> None:
     await state.clear()
-    await show_withdraws_message(message, session=session)
+    await show_withdraws_message(message, session=session, settings=settings)
 
 
 @router.message(F.text == BTN_USERS)

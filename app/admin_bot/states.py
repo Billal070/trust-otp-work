@@ -27,6 +27,13 @@ class AdminSettingsStates(StatesGroup):
     entering_otp_group_url = State()
 
 
+class AdminWithdrawStates(StatesGroup):
+    waiting_search = State()
+    entering_trx = State()
+    entering_reject_reason = State()
+    entering_method_name = State()
+
+
 class AdminSupportReplyStates(StatesGroup):
     waiting_reply = State()
 

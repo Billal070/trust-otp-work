@@ -72,9 +72,12 @@ and the health server inside one Railway service.
     used numbers), `📋 Ranges & Stock` with per-range service assignment
     (unassigned ranges stay hidden from users) and confirmed range deletion
     that preserves used numbers.
-  - **Withdraws**: instant admin-bot cards with `✅ Approve` /
-    `❌ Reject & Refund`; atomic processing only while `pending`; reject
-    refunds `amount_bdt`; user notified via the user bot.
+  - **Withdraws**: summary hub with pending/paid/rejected tabs, user/ID
+    search, detail card with trust snapshot and copy buttons, quick approve,
+    approve with TrxID, reject with preset/custom reason, pause/resume toggle
+    and payment-method management. Processing is atomic and only while
+    `pending`; rejection refunds `amount_bdt`; the user is notified via the
+    user bot.
   - **Support Tickets**: instant forward of user tickets with `💬 Reply`;
     admin reply FSM delivered to the user via the user bot; ticket marked
     `replied` only after delivery.
@@ -362,6 +365,8 @@ change them via SQL or a future admin bot):
 | `otp_group_url` | `""` | URL opened by the user bot's `📩 VIEW OTP` button (e.g. `https://t.me/your_otp_group`). Empty renders a callback with a "not configured" alert. |
 | `range_display_labels` | `{}` | JSON object mapping raw `range_name` → custom country button label (e.g. `{"BD Robi": "🇧🇩 Bangladesh"}`). Leading flags are reused on allocated number buttons. |
 | `range_service_map` | `{}` | JSON object mapping each `range_name` → one service. Unassigned ranges have `service_name = NULL` and are hidden from users. Edited per range in the admin panel. |
+| `withdraws_paused` | `false` | When `true`, the User Bot blocks new withdrawal requests (checked again inside the write transaction). |
+| `withdraw_methods` | bKash/Nagad/Binance enabled | JSON list of `{"name": str, "enabled": bool}`. The User Bot renders only enabled methods; the Admin Bot can add/toggle/delete them. |
 
 Money values are stored as text, parsed to `Decimal`, quantized to 4 places
 and validated; invalid values log a warning and fall back to defaults.
@@ -454,9 +459,10 @@ If the Extended API is enabled later, the sync upsert refreshes
 - `otp_logs`: message + extracted OTP fields, `api_status`, `user_id`,
   `reward_bdt`, `credited_at`, `forwarded_to_group`, `forwarded_to_user`;
   unique `(msisdn, cli, api_time, content)`.
-- `withdraw_requests`: `user_id`, `method` (`bKash`/`Nagad`/`Binance`),
+- `withdraw_requests`: `user_id`, `method` (any admin-configured name),
   `account_info`, `amount_bdt > 0`, `status`
-  (`pending`/`approved`/`rejected`), `created_at`, `processed_at`.
+  (`pending`/`approved`/`rejected`), `created_at`, `processed_at`,
+  `admin_note` (TrxID/note), `reject_reason`.
 - `support_tickets`: `user_id`, message ids, `message_text`, `status`
   (`open`/`replied`), `created_at`.
 

@@ -432,9 +432,9 @@ async def test_withdraw_start_opens_method_selection(bot_settings) -> None:
         for row in edits[0]["reply_markup"].inline_keyboard
         for b in row
     ]
-    assert "wd:method:bkash" in method_callbacks
-    assert "wd:method:nagad" in method_callbacks
-    assert "wd:method:binance" in method_callbacks
+    assert "wd:method:bKash" in method_callbacks
+    assert "wd:method:Nagad" in method_callbacks
+    assert "wd:method:Binance" in method_callbacks
     assert answered[0]["show_alert"] is False
 
 

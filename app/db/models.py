@@ -218,7 +218,7 @@ class WithdrawRequest(Base):
         ForeignKey("users.telegram_id", ondelete="CASCADE"),
         nullable=False,
     )
-    method: Mapped[str] = mapped_column(String(16), nullable=False)
+    method: Mapped[str] = mapped_column(String(64), nullable=False)
     account_info: Mapped[str] = mapped_column(String(255), nullable=False)
     amount_bdt: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     status: Mapped[str] = mapped_column(
@@ -236,12 +236,10 @@ class WithdrawRequest(Base):
     processed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    admin_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reject_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     __table_args__ = (
-        CheckConstraint(
-            "method IN ('bKash', 'Nagad', 'Binance')",
-            name="method_valid",
-        ),
         CheckConstraint(
             "status IN ('pending', 'approved', 'rejected')",
             name="status_valid",

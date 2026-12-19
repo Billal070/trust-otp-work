@@ -10,7 +10,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from math import ceil
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    CopyTextButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 
 from app.admin_bot.constants import (
     BTN_BACK,
@@ -72,8 +76,20 @@ from app.admin_bot.constants import (
     CB_USER_CUT_PREFIX,
     CB_USER_RELEASE_PREFIX,
     CB_USER_VIEW_PREFIX,
+    CB_WD_ADMIN_APPROVE_PREFIX,
+    CB_WD_ADMIN_APPROVE_TRX_PREFIX,
+    CB_WD_ADMIN_REJECT_PREFIX,
     CB_WD_APPROVE_PREFIX,
+    CB_WD_METHOD_ADD,
+    CB_WD_METHOD_DELETE_PREFIX,
+    CB_WD_METHOD_TOGGLE_PREFIX,
+    CB_WD_METHODS,
+    CB_WD_PAUSE,
+    CB_WD_REASON_PREFIX,
     CB_WD_REJECT_PREFIX,
+    CB_WD_SEARCH,
+    CB_WD_TAB_PREFIX,
+    CB_WD_VIEW_PREFIX,
     CB_WITHDRAW_LIST,
     CB_WITHDRAW_PAGE_PREFIX,
     MAX_BUTTON_TEXT,
@@ -82,7 +98,7 @@ from app.button_styles import styled_inline_btn
 from app.db.models import SupportTicket, WithdrawRequest
 from app.db.repositories.number_repo import RangeStock
 from app.services.settings_service import BotSettings
-from app.utils import service_label, truncate
+from app.utils import format_bdt, service_label, truncate
 
 RANGES_PER_PAGE = 8
 WITHDRAWS_PER_PAGE = 5
@@ -343,6 +359,234 @@ def withdraw_page_keyboard(
     rows.extend(_pagination_rows(CB_WITHDRAW_PAGE_PREFIX, page, total_pages))
     rows.append([_button(BTN_REFRESH, CB_WITHDRAW_LIST, "success")])
     rows.append([back_button(CB_ADMIN_HOME)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def withdraw_hub_keyboard(
+    summary, paused: bool = False
+) -> InlineKeyboardMarkup:
+    pause_button = (
+        _button("▶️ Resume Withdraws", CB_WD_PAUSE, "success")
+        if paused
+        else _button("⏸️ Pause Withdraws", CB_WD_PAUSE, "danger")
+    )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    f"⏳ Pending ({summary.pending_count})",
+                    f"{CB_WD_TAB_PREFIX}pending",
+                    "primary",
+                ),
+                _button(
+                    "✅ Paid / Approved",
+                    f"{CB_WD_TAB_PREFIX}approved",
+                    "success",
+                ),
+            ],
+            [
+                _button(
+                    "❌ Rejected", f"{CB_WD_TAB_PREFIX}rejected", "danger"
+                ),
+                _button("🔍 Search User / ID", CB_WD_SEARCH, "primary"),
+            ],
+            [
+                pause_button,
+                _button("💳 Payment Methods", CB_WD_METHODS, "primary"),
+            ],
+            [
+                _button(BTN_REFRESH, CB_WITHDRAW_LIST, "success"),
+                back_button(CB_ADMIN_HOME),
+            ],
+        ]
+    )
+
+
+def withdraw_tab_keyboard(
+    status: str,
+    page: int,
+    total_pages: int,
+    requests: Sequence[WithdrawRequest] = (),
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            _button(
+                truncate(
+                    f"#{request.id} • {format_bdt(request.amount_bdt)} BDT • "
+                    f"{request.method}",
+                    MAX_BUTTON_TEXT,
+                ),
+                f"{CB_WD_VIEW_PREFIX}{request.id}",
+                "primary",
+            )
+        ]
+        for request in requests
+    ]
+    pagination: list[InlineKeyboardButton] = []
+    if page > 0:
+        pagination.append(
+            _button(
+                "⬅️ Prev",
+                f"{CB_WITHDRAW_PAGE_PREFIX}{status}:{page - 1}",
+                "primary",
+            )
+        )
+    if page < total_pages - 1:
+        pagination.append(
+            _button(
+                "➡️ Next",
+                f"{CB_WITHDRAW_PAGE_PREFIX}{status}:{page + 1}",
+                "primary",
+            )
+        )
+    if pagination:
+        rows.append(pagination)
+    rows.append(
+        [_button(BTN_REFRESH, f"{CB_WD_TAB_PREFIX}{status}", "success")]
+    )
+    rows.append([back_button(CB_WITHDRAW_LIST)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def withdraw_history_keyboard(
+    requests: Sequence[WithdrawRequest] = (),
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            _button(
+                truncate(
+                    f"#{request.id} • {request.status.title()} • "
+                    f"{format_bdt(request.amount_bdt)} BDT",
+                    MAX_BUTTON_TEXT,
+                ),
+                f"{CB_WD_VIEW_PREFIX}{request.id}",
+                "primary",
+            )
+        ]
+        for request in requests
+    ]
+    rows.append([back_button(CB_WITHDRAW_LIST)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def withdraw_detail_keyboard(request: WithdrawRequest) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if request.status == "pending":
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="📋 Copy Number",
+                    copy_text=CopyTextButton(text=str(request.account_info)),
+                    style="primary",
+                ),
+                InlineKeyboardButton(
+                    text="💰 Copy Amount",
+                    copy_text=CopyTextButton(
+                        text=str(request.amount_bdt)
+                    ),
+                    style="primary",
+                ),
+            ]
+        )
+        rows.append(
+            [
+                _button(
+                    "✅ Quick Approve",
+                    f"{CB_WD_ADMIN_APPROVE_PREFIX}{request.id}",
+                    "success",
+                ),
+                _button(
+                    "🧾 Approve + TrxID",
+                    f"{CB_WD_ADMIN_APPROVE_TRX_PREFIX}{request.id}",
+                    "success",
+                ),
+            ]
+        )
+        rows.append(
+            [
+                _button(
+                    "❌ Reject & Refund",
+                    f"{CB_WD_ADMIN_REJECT_PREFIX}{request.id}",
+                    "danger",
+                )
+            ]
+        )
+    else:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="📋 Copy Number",
+                    copy_text=CopyTextButton(text=str(request.account_info)),
+                    style="primary",
+                )
+            ]
+        )
+    rows.append(
+        [
+            _button(
+                "👤 View User",
+                f"{CB_USER_VIEW_PREFIX}{request.user_id}",
+                "primary",
+            ),
+            _button(
+                "🔙 Back to List",
+                f"{CB_WD_TAB_PREFIX}pending",
+                "danger",
+            ),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def reject_reason_keyboard(request_id: int) -> InlineKeyboardMarkup:
+    def reason(label: str, key: str, style: str) -> InlineKeyboardButton:
+        return _button(
+            label, f"{CB_WD_REASON_PREFIX}{request_id}:{key}", style
+        )
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                reason("Wrong Number", "wrong", "danger"),
+                reason("Not Personal Account", "notpersonal", "danger"),
+            ],
+            [
+                reason("Suspicious Activity", "suspicious", "danger"),
+                reason("✏️ Custom Reason", "custom", "primary"),
+            ],
+            [
+                reason("❌ Reject (No Reason)", "none", "danger"),
+                _button(
+                    "🔙 Cancel",
+                    f"{CB_WD_VIEW_PREFIX}{request_id}",
+                    "primary",
+                ),
+            ],
+        ]
+    )
+
+
+def payment_methods_keyboard(
+    methods: Mapping[str, bool],
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for index, (name, enabled) in enumerate(methods.items()):
+        rows.append(
+            [
+                _button(
+                    f"{'✅' if enabled else '🚫'} {name}",
+                    f"{CB_WD_METHOD_TOGGLE_PREFIX}{index}",
+                    "success" if enabled else "primary",
+                ),
+                _button(
+                    "🗑️ Delete",
+                    f"{CB_WD_METHOD_DELETE_PREFIX}{index}",
+                    "danger",
+                ),
+            ]
+        )
+    rows.append([_button("➕ Add Method", CB_WD_METHOD_ADD, "success")])
+    rows.append([back_button(CB_WITHDRAW_LIST)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

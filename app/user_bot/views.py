@@ -254,10 +254,12 @@ def build_withdraw_account_prompt(method: str) -> str:
             "Enter the <b>Nagad personal number</b> (11 digits, e.g. "
             "<code>01XXXXXXXXX</code>)."
         )
-    else:
+    elif method == "Binance":
         detail = (
             "Enter your <b>Binance Pay ID</b> (your Binance Pay email or numeric ID)."
         )
+    else:
+        detail = f"Enter your <b>{esc(method)}</b> account details."
     return (
         f"💳 <b>{method_emoji(method)} {esc(method)} Withdrawal</b>\n"
         "<b>Step 2 of 3 · Account details</b>\n\n"

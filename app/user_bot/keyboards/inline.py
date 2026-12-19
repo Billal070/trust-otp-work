@@ -10,7 +10,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
 )
 
-from app.db.models import Number
+from app.db.models import Number, WithdrawMethod
 from app.db.repositories.number_repo import RangeOption
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
@@ -210,21 +210,30 @@ def balance_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def withdraw_methods_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                _button("🩷 bKash", f"{CB_WITHDRAW_METHOD_PREFIX}bkash", "primary"),
-                _button("🧡 Nagad", f"{CB_WITHDRAW_METHOD_PREFIX}nagad", "primary"),
-            ],
-            [
-                _button(
-                    "💛 Binance", f"{CB_WITHDRAW_METHOD_PREFIX}binance", "primary"
-                )
-            ],
-            [back_button(CB_NAV_BALANCE)],
-        ]
-    )
+_METHOD_ICONS = {"bkash": "🩷", "nagad": "🧡", "binance": "💛"}
+
+
+def withdraw_methods_keyboard(
+    methods: Sequence[str] | None = None,
+) -> InlineKeyboardMarkup:
+    names = list(methods) if methods is not None else list(WithdrawMethod.ALL)
+    buttons = [
+        _button(
+            (
+                f"{_METHOD_ICONS[name.casefold()]} {name}"
+                if name.casefold() in _METHOD_ICONS
+                else name
+            ),
+            f"{CB_WITHDRAW_METHOD_PREFIX}{name}",
+            "primary",
+        )
+        for name in names
+    ]
+    rows: list[list[InlineKeyboardButton]] = [
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    ]
+    rows.append([back_button(CB_NAV_BALANCE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def withdraw_input_keyboard(back_callback: str) -> InlineKeyboardMarkup:

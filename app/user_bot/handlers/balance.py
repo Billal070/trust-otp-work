@@ -18,7 +18,9 @@ from app.db.repositories.withdraw_repo import (
     ERR_BELOW_MINIMUM,
     ERR_INSUFFICIENT_BALANCE,
     ERR_INVALID_AMOUNT,
+    ERR_METHOD_DISABLED,
     ERR_USER_NOT_FOUND,
+    ERR_WITHDRAWS_PAUSED,
 )
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
@@ -53,11 +55,6 @@ from app.utils import format_bdt, parse_bdt_amount
 logger = logging.getLogger(__name__)
 router = Router(name="balance")
 
-_METHOD_BY_KEY = {
-    "bkash": WithdrawMethod.BKASH,
-    "nagad": WithdrawMethod.NAGAD,
-    "binance": WithdrawMethod.BINANCE,
-}
 _BD_MOBILE_RE = re.compile(r"^01[3-9]\d{8}$")
 _BINANCE_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 _BINANCE_ID_RE = re.compile(r"^[A-Za-z0-9]{5,40}$")
@@ -69,6 +66,14 @@ async def _fresh_user(session: AsyncSession, telegram_id: int) -> User | None:
         .where(User.telegram_id == telegram_id)
         .execution_options(populate_existing=True)
     )
+
+
+def _resolve_method(raw: str, settings: BotSettings) -> str | None:
+    wanted = (raw or "").strip().casefold()
+    for name in settings.enabled_withdraw_methods:
+        if name.casefold() == wanted:
+            return name
+    return None
 
 
 def _normalise_account(method: str, raw: str) -> tuple[str | None, str | None]:
@@ -89,13 +94,19 @@ def _normalise_account(method: str, raw: str) -> tuple[str | None, str | None]:
             )
         return compact, None
 
-    compact = text.replace(" ", "")
-    if _BINANCE_EMAIL_RE.match(compact) or _BINANCE_ID_RE.match(compact):
-        return compact, None
-    return None, (
-        "❌ Please enter a valid <b>Binance Pay ID</b> "
-        "(your Binance Pay email or numeric Pay ID)."
-    )
+    if method == WithdrawMethod.BINANCE:
+        compact = text.replace(" ", "")
+        if _BINANCE_EMAIL_RE.match(compact) or _BINANCE_ID_RE.match(compact):
+            return compact, None
+        return None, (
+            "❌ Please enter a valid <b>Binance Pay ID</b> "
+            "(your Binance Pay email or numeric Pay ID)."
+        )
+
+    # Custom admin-configured methods accept free-form account details.
+    if not text:
+        return None, f"❌ Please enter your <b>{method}</b> account details."
+    return text[:255], None
 
 
 async def _session_expired(
@@ -126,6 +137,21 @@ async def cb_withdraw_start(
     settings: BotSettings,
 ) -> None:
     await state.clear()
+    if settings.withdraws_paused:
+        await answer_callback(
+            call,
+            "⏸️ Withdrawals are temporarily paused. Please try again later.",
+            show_alert=True,
+        )
+        return
+    enabled_methods = settings.enabled_withdraw_methods
+    if not enabled_methods:
+        await answer_callback(
+            call,
+            "😕 No withdrawal methods are available right now.",
+            show_alert=True,
+        )
+        return
     fresh = await _fresh_user(session, user.telegram_id) or user
     balance = fresh.balance_bdt
     if balance < settings.min_withdraw_bdt:
@@ -141,7 +167,7 @@ async def cb_withdraw_start(
     await safe_edit(
         call,
         build_withdraw_methods_text(balance, settings),
-        withdraw_methods_keyboard(),
+        withdraw_methods_keyboard(enabled_methods),
     )
     await answer_callback(call)
 
@@ -150,9 +176,10 @@ async def cb_withdraw_start(
 async def cb_withdraw_method(
     call: CallbackQuery,
     state: FSMContext,
+    settings: BotSettings,
 ) -> None:
-    key = (call.data or "")[len(CB_WITHDRAW_METHOD_PREFIX) :].strip().lower()
-    method = _METHOD_BY_KEY.get(key)
+    key = (call.data or "")[len(CB_WITHDRAW_METHOD_PREFIX) :]
+    method = _resolve_method(key, settings)
     if method is None:
         await answer_callback(call, "⚠️ Unknown withdrawal method.", show_alert=True)
         return
@@ -180,7 +207,7 @@ async def cb_withdraw_back_method(
     await safe_edit(
         call,
         build_withdraw_methods_text(fresh.balance_bdt, settings),
-        withdraw_methods_keyboard(),
+        withdraw_methods_keyboard(settings.enabled_withdraw_methods),
     )
     await answer_callback(call)
 
@@ -195,13 +222,13 @@ async def cb_withdraw_back_account(
 ) -> None:
     data = await state.get_data()
     method = data.get("method")
-    if method not in WithdrawMethod.ALL:
+    if method not in settings.enabled_withdraw_methods:
         await state.set_state(WithdrawStates.choosing_method)
         fresh = await _fresh_user(session, user.telegram_id) or user
         await safe_edit(
             call,
             build_withdraw_methods_text(fresh.balance_bdt, settings),
-            withdraw_methods_keyboard(),
+            withdraw_methods_keyboard(settings.enabled_withdraw_methods),
         )
         await answer_callback(
             call, "⚠️ Session expired — please choose a method again.", show_alert=True
@@ -266,7 +293,7 @@ async def withdraw_account_input(
 ) -> None:
     data = await state.get_data()
     method = data.get("method")
-    if method not in WithdrawMethod.ALL:
+    if method not in settings.enabled_withdraw_methods:
         await _session_expired(message, state, session, user, settings)
         return
 
@@ -313,11 +340,19 @@ async def withdraw_amount_input(
     data = await state.get_data()
     method = data.get("method")
     account = data.get("account_info")
-    if method not in WithdrawMethod.ALL or not account:
+    if method not in settings.enabled_withdraw_methods or not account:
         await _session_expired(message, state, session, user, settings)
         return
 
     input_keyboard = withdraw_input_keyboard(CB_WITHDRAW_BACK_ACCOUNT)
+    if settings.withdraws_paused:
+        await message.answer(
+            "⏸️ <b>Withdrawals are temporarily paused.</b>\n"
+            "Your balance is unchanged. Please try again later.",
+            reply_markup=input_keyboard,
+            parse_mode="HTML",
+        )
+        return
     if not message.text:
         await message.answer(
             "✍️ Please send the amount as a number (for example <code>500</code>).",
@@ -380,6 +415,16 @@ async def withdraw_amount_input(
             )
         elif error == ERR_INVALID_AMOUNT:
             text = "❌ <b>Invalid amount.</b> Please enter a positive amount."
+        elif error == ERR_WITHDRAWS_PAUSED:
+            text = (
+                "⏸️ <b>Withdrawals are temporarily paused.</b> "
+                "Your balance is unchanged; please try again later."
+            )
+        elif error == ERR_METHOD_DISABLED:
+            text = (
+                "⚠️ <b>This withdrawal method is no longer available.</b> "
+                "Please choose another method."
+            )
         else:
             text = "⚠️ Could not create the withdrawal request. Please try again."
         await message.answer(text, reply_markup=input_keyboard, parse_mode="HTML")

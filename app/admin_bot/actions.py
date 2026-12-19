@@ -65,6 +65,8 @@ async def apply_withdraw_decision(
     request_id: int,
     approve: bool,
     notify_bot: Bot,
+    admin_note: str | None = None,
+    reject_reason: str | None = None,
 ) -> WithdrawActionResult:
     """Atomically approve/reject a pending request, then notify the user.
 
@@ -74,7 +76,11 @@ async def apply_withdraw_decision(
     user bot instance).
     """
     outcome: WithdrawOutcome = await withdraw_repo.process_withdraw_request(
-        session, request_id=request_id, approve=approve
+        session,
+        request_id=request_id,
+        approve=approve,
+        admin_note=admin_note,
+        reject_reason=reject_reason,
     )
     if outcome.outcome == OUTCOME_NOT_FOUND:
         return WithdrawActionResult(outcome=OUTCOME_NOT_FOUND)

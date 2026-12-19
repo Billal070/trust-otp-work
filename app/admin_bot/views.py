@@ -411,6 +411,13 @@ def build_processed_withdraw_card(
     if not approved:
         refunded = refunded_amount if refunded_amount is not None else request.amount_bdt
         lines.append(f"💸 <b>Refunded:</b> <b>{format_bdt(refunded)} BDT</b>")
+        reason = getattr(request, "reject_reason", None)
+        if reason:
+            lines.append(f"📝 <b>Reason:</b> {esc(reason)}")
+    else:
+        note = getattr(request, "admin_note", None)
+        if note:
+            lines.append(f"🧾 <b>TrxID / Note:</b> <code>{esc(note)}</code>")
     lines.append(
         f"🕒 <b>Processed:</b> {esc(format_utc(processed_at or request.processed_at))}"
     )
@@ -425,15 +432,22 @@ def build_withdraw_user_notification(
     new_balance: Decimal | None = None,
 ) -> str:
     if approved:
-        return (
-            "✅ <b>Withdrawal Approved!</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"🆔 <b>Request ID:</b> #{request.id}\n"
-            f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}\n"
-            f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>\n"
-            f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>\n\n"
-            "Your withdrawal has been approved and is being processed."
+        lines = [
+            "✅ <b>Withdrawal Approved!</b>",
+            "━━━━━━━━━━━━━━━━━━━━",
+            "",
+            f"🆔 <b>Request ID:</b> #{request.id}",
+            f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}",
+            f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>",
+            f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>",
+        ]
+        note = getattr(request, "admin_note", None)
+        if note:
+            lines.append(f"🧾 <b>TrxID / Note:</b> <code>{esc(note)}</code>")
+        lines.extend(
+            ["", "Your withdrawal has been approved and is being processed."]
         )
+        return "\n".join(lines)
     refunded = refunded_amount if refunded_amount is not None else request.amount_bdt
     lines = [
         "❌ <b>Withdrawal Rejected</b>",
@@ -443,13 +457,157 @@ def build_withdraw_user_notification(
         f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}",
         f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>",
         f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>",
-        "",
-        f"💸 <b>{format_bdt(refunded)} BDT</b> has been refunded to your balance.",
     ]
+    reason = getattr(request, "reject_reason", None)
+    if reason:
+        lines.append(f"📝 <b>Reason:</b> {esc(reason)}")
+    lines.extend(
+        [
+            "",
+            f"💸 <b>{format_bdt(refunded)} BDT</b> has been refunded to your balance.",
+        ]
+    )
     if new_balance is not None:
         lines.append(
             f"💰 <b>Current Balance:</b> <code>{format_bdt(new_balance)} BDT</code>"
         )
+    return "\n".join(lines)
+
+
+def build_withdraw_hub_text(summary, paused: bool = False) -> str:
+    status = "⏸️ Paused" if paused else "🟢 Active"
+    return "\n".join(
+        [
+            "💸 <b>Withdraws Hub</b>",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"📡 <b>Status:</b> {status}",
+            "",
+            f"💵 <b>Today's Paid:</b> {summary.today_paid_count} reqs • "
+            f"{format_bdt(summary.today_paid_bdt)} BDT",
+            f"⏳ <b>Currently Pending:</b> {summary.pending_count} reqs • "
+            f"{format_bdt(summary.pending_bdt)} BDT",
+            f"🏦 <b>Lifetime Total Paid:</b> {summary.lifetime_paid_count} reqs • "
+            f"{format_bdt(summary.lifetime_paid_bdt)} BDT",
+        ]
+    )
+
+
+_STATUS_BADGES = {
+    "pending": "⏳ Pending",
+    "approved": "✅ Approved",
+    "rejected": "❌ Rejected",
+}
+
+
+def build_withdraw_tab_header(
+    status: str,
+    *,
+    count: int,
+    total_bdt: Decimal,
+    page: int = 0,
+    total_pages: int = 1,
+) -> str:
+    label = _STATUS_BADGES.get(status, status.title())
+    page_line = f"\n📄 <b>Page:</b> {page + 1}/{total_pages}" if total_pages > 1 else ""
+    return (
+        f"💸 <b>Withdraws · {label}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"📦 <b>Requests:</b> {count}\n"
+        f"💵 <b>Total:</b> <code>{format_bdt(total_bdt)} BDT</code>"
+        f"{page_line}\n\n"
+        "Tap a request to open its detail card."
+    )
+
+
+def build_withdraw_detail_text(
+    request: WithdrawRequest,
+    user: User | None,
+    *,
+    prior_approved_count: int = 0,
+    prior_approved_bdt: Decimal = Decimal("0.0000"),
+) -> str:
+    username = f"@{esc(user.username)}" if user and user.username else "—"
+    name = esc(user.full_name or "Unnamed user") if user else "Unknown user"
+    status = _STATUS_BADGES.get(request.status, request.status.title())
+    lines = [
+        f"💸 <b>Withdraw Request #{request.id}</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"📌 <b>Status:</b> {status}",
+        f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>",
+        f"🏦 <b>Method:</b> {esc(request.method)}",
+        f"📝 <b>Account / Wallet:</b> <code>{esc(request.account_info)}</code>",
+        "",
+        f"👤 <b>User:</b> {name}",
+        f"🆔 <b>User ID:</b> <code>{request.user_id}</code>",
+        f"🔗 <b>Username:</b> {username}",
+        f"🕒 <b>Created:</b> {esc(format_utc(request.created_at))}",
+        f"🕒 <b>Processed:</b> {esc(format_utc(request.processed_at))}",
+    ]
+    if request.status == "approved":
+        note = getattr(request, "admin_note", None)
+        lines.append(f"🧾 <b>TrxID / Note:</b> {esc(note) if note else '—'}")
+    elif request.status == "rejected":
+        reason = getattr(request, "reject_reason", None)
+        lines.append(f"📝 <b>Reason:</b> {esc(reason) if reason else '—'}")
+
+    balance = format_bdt(user.balance_bdt) if user else "0.00"
+    total_otps = user.total_otps if user else 0
+    total_earned = format_bdt(user.total_earned_bdt) if user else "0.00"
+    lines.extend(
+        [
+            "",
+            "🛡️ <b>User Trust Snapshot</b>",
+            f"• Current Balance: <code>{balance} BDT</code>",
+            f"• Total OTPs: <b>{total_otps}</b> · "
+            f"Total Earned: <code>{total_earned} BDT</code>",
+            f"• Previous Approved Withdraws: <b>{prior_approved_count}</b> · "
+            f"<code>{format_bdt(prior_approved_bdt)} BDT</code>",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def build_withdraw_reject_reason_text(request: WithdrawRequest) -> str:
+    return (
+        f"❌ <b>Reject Withdraw #{request.id}?</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>\n"
+        f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>\n\n"
+        "Pick a reason below. The amount is refunded to the user's balance "
+        "atomically."
+    )
+
+
+def build_withdraw_trx_prompt(request: WithdrawRequest) -> str:
+    return (
+        f"🧾 <b>Approve Withdraw #{request.id}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>\n\n"
+        "✍️ Send the TrxID / payment note shown to the user."
+    )
+
+
+def build_payment_methods_text(
+    methods: Mapping[str, bool], paused: bool = False
+) -> str:
+    lines = [
+        "💳 <b>Payment Methods</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"📡 <b>Withdraws:</b> {'⏸️ Paused' if paused else '🟢 Active'}",
+        "",
+    ]
+    if not methods:
+        lines.append("<i>No payment methods configured.</i>")
+    else:
+        for name, enabled in methods.items():
+            lines.append(f"{'✅' if enabled else '🚫'} {esc(name)}")
+    lines.extend(
+        [
+            "",
+            "<i>Toggle a method to enable/disable it, or delete it. "
+            "Changes apply to the User Bot immediately.</i>",
+        ]
+    )
     return "\n".join(lines)
 
 

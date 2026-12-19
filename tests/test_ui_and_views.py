@@ -233,10 +233,15 @@ def test_balance_withdraw_and_support_keyboards() -> None:
     ]
     methods = _rows(kb.withdraw_methods_keyboard())
     assert methods[0] == [
-        ("🩷 bKash", "wd:method:bkash"),
-        ("🧡 Nagad", "wd:method:nagad"),
+        ("🩷 bKash", "wd:method:bKash"),
+        ("🧡 Nagad", "wd:method:Nagad"),
     ]
-    assert methods[1] == [("💛 Binance", "wd:method:binance")]
+    assert methods[1] == [("💛 Binance", "wd:method:Binance")]
+    custom = _rows(kb.withdraw_methods_keyboard(("Binance", "Bank Transfer")))
+    assert custom[0] == [
+        ("💛 Binance", "wd:method:Binance"),
+        ("Bank Transfer", "wd:method:Bank Transfer"),
+    ]
     assert methods[2] == [(BTN_BACK, CB_NAV_BALANCE)]
 
     account_kb = _rows(kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD))

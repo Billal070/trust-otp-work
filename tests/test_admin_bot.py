@@ -69,8 +69,20 @@ from app.admin_bot.constants import (
     CB_USER_RELEASE_PREFIX,
     CB_USER_VIEW_PREFIX,
     CB_USERS_SEARCH,
+    CB_WD_ADMIN_APPROVE_PREFIX,
+    CB_WD_ADMIN_APPROVE_TRX_PREFIX,
+    CB_WD_ADMIN_REJECT_PREFIX,
     CB_WD_APPROVE_PREFIX,
+    CB_WD_METHOD_ADD,
+    CB_WD_METHOD_DELETE_PREFIX,
+    CB_WD_METHOD_TOGGLE_PREFIX,
+    CB_WD_METHODS,
+    CB_WD_PAUSE,
+    CB_WD_REASON_PREFIX,
     CB_WD_REJECT_PREFIX,
+    CB_WD_SEARCH,
+    CB_WD_TAB_PREFIX,
+    CB_WD_VIEW_PREFIX,
     CB_WITHDRAW_LIST,
     CB_WITHDRAW_PAGE_PREFIX,
     CB_SUPPORT_PAGE_PREFIX,
@@ -107,6 +119,7 @@ from app.admin_bot.states import (
     AdminBroadcastStates,
     AdminSettingsStates,
     AdminSupportReplyStates,
+    AdminWithdrawStates,
     AdminUserStates,
     NumberUploadStates,
 )
@@ -138,6 +151,7 @@ from app.db.repositories.number_repo import RangeStock
 from app.services import settings_service
 from app.services.lamix_client import LamixExtendedAPIDisabledError
 from app.services.number_sync import NumberSyncService, SyncStatus
+from app.user_bot.constants import CB_WITHDRAW_START
 from app.user_bot.handlers import balance as user_balance
 from app.user_bot.handlers import support as user_support
 from app.user_bot.notifications import notify_admins_withdraw
@@ -567,6 +581,24 @@ def test_every_admin_keyboard_button_is_styled(bot_settings) -> None:
         "broadcast_done": admin_kb.broadcast_done_keyboard(),
         "audit": admin_kb.audit_keyboard(True),
         "audit_off": admin_kb.audit_keyboard(False),
+        "withdraw_hub": admin_kb.withdraw_hub_keyboard(
+            SimpleNamespace(pending_count=2), False
+        ),
+        "withdraw_hub_paused": admin_kb.withdraw_hub_keyboard(
+            SimpleNamespace(pending_count=0), True
+        ),
+        "withdraw_tab": admin_kb.withdraw_tab_keyboard(
+            "pending", 0, 2, [request]
+        ),
+        "withdraw_detail": admin_kb.withdraw_detail_keyboard(request),
+        "withdraw_detail_done": admin_kb.withdraw_detail_keyboard(
+            _withdraw(2, status=WithdrawStatus.APPROVED)
+        ),
+        "reject_reason": admin_kb.reject_reason_keyboard(1),
+        "payment_methods": admin_kb.payment_methods_keyboard(
+            {"bKash": True, "Nagad": False}
+        ),
+        "withdraw_history": admin_kb.withdraw_history_keyboard([request]),
     }
     allowed = {"primary", "success", "danger"}
     for name, markup in markups.items():
@@ -1316,7 +1348,9 @@ async def test_withdraw_approve_updates_status_and_notifies_user_via_user_bot() 
             assert user_bot.sent[0]["chat_id"] == 555
             assert "Withdrawal Approved" in user_bot.sent[0]["text"]
             assert "#7" in user_bot.sent[0]["text"]
-            assert edits[-1]["reply_markup"] is None
+            assert edits[-1]["reply_markup"] is not None
+            detail_callbacks = _callback_data(edits[-1]["reply_markup"])
+            assert f"{CB_USER_VIEW_PREFIX}555" in detail_callbacks
             assert "Withdraw Request #7 Approved" in edits[-1]["text"]
             assert "approved" in answered[-1]["text"]
             assert answered[-1]["show_alert"] is False
@@ -1485,25 +1519,18 @@ async def test_withdraw_menu_lists_pending_cards_with_action_buttons() -> None:
             await withdraws_handler.show_withdraws_message(message, session=session)
             assert len(sent) == 1
             text = sent[0]["text"]
-            assert "Pending Withdraw Requests" in text
-            assert "Pending:</b> 2" in text
-            assert "125.00 BDT" in text
+            assert "Withdraws Hub" in text
+            assert "Currently Pending:</b> 2 reqs • 125.00 BDT" in text
+            assert "Lifetime Total Paid:</b> 1 reqs • 20.00 BDT" in text
             callbacks = _callback_data(sent[0]["reply_markup"])
-            assert "wd_approve:11" in callbacks
-            assert "wd_reject:11" in callbacks
-            assert "wd_approve:12" in callbacks
-            assert "wd_reject:12" in callbacks
-            assert "wd_approve:13" not in callbacks
+            assert f"{CB_WD_TAB_PREFIX}pending" in callbacks
+            assert f"{CB_WD_TAB_PREFIX}approved" in callbacks
+            assert f"{CB_WD_TAB_PREFIX}rejected" in callbacks
+            assert CB_WD_SEARCH in callbacks
+            assert CB_WD_PAUSE in callbacks
+            assert CB_WD_METHODS in callbacks
             assert CB_WITHDRAW_LIST in callbacks
             assert CB_ADMIN_HOME in callbacks
-            for field in [
-                "User ID:",
-                "Method:",
-                "Account Info:",
-                "Amount:",
-                "Request ID:",
-            ]:
-                assert field in text
 
     async with sqlite_factory() as factory:
         await seed_rows(factory, _user(balance="0.00"))
@@ -1511,7 +1538,8 @@ async def test_withdraw_menu_lists_pending_cards_with_action_buttons() -> None:
             message, sent = make_message(BTN_WITHDRAWS, user_id=111)
             await withdraws_handler.show_withdraws_message(message, session=session)
             assert len(sent) == 1
-            assert "No pending withdrawal requests" in sent[0]["text"]
+            assert "Withdraws Hub" in sent[0]["text"]
+            assert "Currently Pending:</b> 0 reqs • 0.00 BDT" in sent[0]["text"]
             assert CB_ADMIN_HOME in _callback_data(sent[0]["reply_markup"])
 
 
@@ -1536,17 +1564,28 @@ async def test_withdraw_and_support_views_paginate() -> None:
         async with factory() as session:
             message, sent = make_message(BTN_WITHDRAWS, user_id=111)
             await withdraws_handler.show_withdraws_message(message, session=session)
-            text = sent[0]["text"]
+            tab_msg, tab_edits = make_editable_message(chat_id=111)
+            tab_cb, _ = make_callback(
+                f"{CB_WD_TAB_PREFIX}pending",
+                user_id=111,
+                message=tab_msg,
+            )
+            await withdraws_handler.cb_withdraw_tab(
+                tab_cb, state=FakeState(), session=session
+            )
+            text = tab_edits[-1]["text"]
             assert "Page:</b> 1/2" in text
-            callbacks = _callback_data(sent[0]["reply_markup"])
-            assert "wd_approve:1" in callbacks
-            assert "wd_approve:5" in callbacks
-            assert "wd_approve:6" not in callbacks
-            assert f"{CB_WITHDRAW_PAGE_PREFIX}1" in callbacks
+            callbacks = _callback_data(tab_edits[-1]["reply_markup"])
+            detail_callbacks = [
+                data for data in callbacks if data.startswith(CB_WD_VIEW_PREFIX)
+            ]
+            assert len(detail_callbacks) == 5
+            assert f"{CB_WITHDRAW_PAGE_PREFIX}pending:1" in callbacks
+            assert f"{CB_WITHDRAW_PAGE_PREFIX}pending:0" not in callbacks
 
             page_msg, page_edits = make_editable_message(chat_id=111)
             page_cb, _ = make_callback(
-                f"{CB_WITHDRAW_PAGE_PREFIX}1",
+                f"{CB_WITHDRAW_PAGE_PREFIX}pending:1",
                 user_id=111,
                 message=page_msg,
             )
@@ -1555,8 +1594,17 @@ async def test_withdraw_and_support_views_paginate() -> None:
             )
             assert "Page:</b> 2/2" in page_edits[-1]["text"]
             page_callbacks = _callback_data(page_edits[-1]["reply_markup"])
-            assert "wd_approve:6" in page_callbacks
-            assert f"{CB_WITHDRAW_PAGE_PREFIX}0" in page_callbacks
+            assert (
+                len(
+                    [
+                        data
+                        for data in page_callbacks
+                        if data.startswith(CB_WD_VIEW_PREFIX)
+                    ]
+                )
+                == 1
+            )
+            assert f"{CB_WITHDRAW_PAGE_PREFIX}pending:0" in page_callbacks
 
             support_msg, support_sent = make_message(
                 BTN_SUPPORT_TICKETS, user_id=111
@@ -1585,6 +1633,430 @@ async def test_withdraw_and_support_views_paginate() -> None:
             assert f"{CB_SUPPORT_REPLY_PREFIX}6:555" in _callback_data(
                 sup_edits[-1]["reply_markup"]
             )
+
+
+@pytest.mark.asyncio
+async def test_withdraw_detail_card_shows_trust_snapshot_and_copy_payloads() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(
+                balance="50.00", total_otps=5, total_earned="10.00"
+            ),
+            _withdraw(
+                20,
+                amount="100.00",
+                method=WithdrawMethod.BKASH,
+                account="01712345678",
+            ),
+            _withdraw(19, amount="30.00", status=WithdrawStatus.APPROVED),
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            cb, answered = make_callback(
+                f"{CB_WD_VIEW_PREFIX}20", user_id=111, message=msg
+            )
+            await withdraws_handler.cb_withdraw_view(
+                cb, state=FakeState(), session=session
+            )
+            text = edits[-1]["text"]
+            for expected in [
+                "Withdraw Request #20",
+                "Amount:</b> <code>100.00 BDT",
+                "Method:</b> bKash",
+                "01712345678",
+                "User ID:</b> <code>555</code>",
+                "Created:",
+                "Processed:</b> —",
+                "Current Balance: <code>50.00 BDT</code>",
+                "Total OTPs: <b>5</b>",
+                "Total Earned: <code>10.00 BDT</code>",
+                "Previous Approved Withdraws: <b>1</b>",
+                "30.00 BDT",
+            ]:
+                assert expected in text, expected
+
+            buttons = [
+                button
+                for row in edits[-1]["reply_markup"].inline_keyboard
+                for button in row
+            ]
+            by_text = {button.text: button for button in buttons}
+            assert by_text["📋 Copy Number"].copy_text.text == "01712345678"
+            assert by_text["💰 Copy Amount"].copy_text.text == "100.0000"
+            assert by_text["📋 Copy Number"].style == "primary"
+            callbacks = _callback_data(edits[-1]["reply_markup"])
+            assert f"{CB_WD_ADMIN_APPROVE_PREFIX}20" in callbacks
+            assert f"{CB_WD_ADMIN_APPROVE_TRX_PREFIX}20" in callbacks
+            assert f"{CB_WD_ADMIN_REJECT_PREFIX}20" in callbacks
+            assert f"{CB_USER_VIEW_PREFIX}555" in callbacks
+            assert answered[-1]["show_alert"] is False
+
+
+@pytest.mark.asyncio
+async def test_quick_approve_and_approve_with_trx_id_prevent_double_action(
+    app_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(balance="400.00"),
+            _withdraw(30, amount="50.00"),
+            _withdraw(31, amount="60.00"),
+        )
+        async with factory() as session:
+            user_bot = FakeBot()
+            msg, edits = make_editable_message(chat_id=111)
+            cb, answered = make_callback(
+                f"{CB_WD_ADMIN_APPROVE_PREFIX}30",
+                user_id=111,
+                message=msg,
+            )
+            await withdraws_handler.cb_admin_quick_approve(
+                cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            stored = await session.get(WithdrawRequest, 30)
+            assert stored.status == WithdrawStatus.APPROVED
+            assert stored.processed_at is not None
+            assert stored.admin_note is None
+            assert len(user_bot.sent) == 1
+            assert "Withdrawal Approved" in user_bot.sent[0]["text"]
+            assert "Approved" in edits[-1]["text"]
+
+            # Double approve is blocked and sends no second notification.
+            msg2, _ = make_editable_message(chat_id=111)
+            cb2, answered2 = make_callback(
+                f"{CB_WD_ADMIN_APPROVE_PREFIX}30",
+                user_id=111,
+                message=msg2,
+            )
+            await withdraws_handler.cb_admin_quick_approve(
+                cb2,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert len(user_bot.sent) == 1
+            assert answered2[-1]["show_alert"] is True
+            assert "already approved" in answered2[-1]["text"]
+
+            # Approve + TrxID FSM persists the note.
+            trx_msg, _ = make_editable_message(chat_id=111)
+            trx_cb, _ = make_callback(
+                f"{CB_WD_ADMIN_APPROVE_TRX_PREFIX}31",
+                user_id=111,
+                message=trx_msg,
+            )
+            state = FakeState()
+            await withdraws_handler.cb_admin_approve_trx(
+                trx_cb, state=state, session=session
+            )
+            assert state.state == AdminWithdrawStates.entering_trx
+            note_message, note_sent = make_message("TRX-9988", user_id=111)
+            await withdraws_handler.trx_input(
+                note_message,
+                state=state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            stored = await session.get(WithdrawRequest, 31)
+            assert stored.status == WithdrawStatus.APPROVED
+            assert stored.admin_note == "TRX-9988"
+            assert len(user_bot.sent) == 2
+            assert "TRX-9988" in user_bot.sent[-1]["text"]
+            assert "approved" in note_sent[-1]["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_reject_with_preset_and_custom_reason_refunds_once() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(balance="400.00"),
+            _withdraw(40, amount="100.00"),
+            _withdraw(41, amount="50.00"),
+        )
+        async with factory() as session:
+            user_bot = FakeBot()
+            reason_msg, _ = make_editable_message(chat_id=111)
+            reason_cb, _ = make_callback(
+                f"{CB_WD_ADMIN_REJECT_PREFIX}40",
+                user_id=111,
+                message=reason_msg,
+            )
+            await withdraws_handler.cb_admin_reject(
+                reason_cb, state=FakeState(), session=session
+            )
+
+            preset_msg, _ = make_editable_message(chat_id=111)
+            preset_cb, _ = make_callback(
+                f"{CB_WD_REASON_PREFIX}40:suspicious",
+                user_id=111,
+                message=preset_msg,
+            )
+            await withdraws_handler.cb_reject_reason(
+                preset_cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            stored = await session.get(WithdrawRequest, 40)
+            assert stored.status == WithdrawStatus.REJECTED
+            assert stored.reject_reason == "Suspicious Activity"
+            assert stored.processed_at is not None
+            user = await session.get(User, 555)
+            assert user.balance_bdt == Decimal("500.0000")
+            assert "Suspicious Activity" in user_bot.sent[-1]["text"]
+            assert "100.00 BDT" in user_bot.sent[-1]["text"]
+
+            # Double reject cannot refund twice.
+            sent_before = len(user_bot.sent)
+            again_msg, _ = make_editable_message(chat_id=111)
+            again_cb, again_answered = make_callback(
+                f"{CB_WD_REASON_PREFIX}40:wrong",
+                user_id=111,
+                message=again_msg,
+            )
+            await withdraws_handler.cb_reject_reason(
+                again_cb,
+                state=FakeState(),
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert len(user_bot.sent) == sent_before
+            assert (await session.get(User, 555)).balance_bdt == Decimal(
+                "500.0000"
+            )
+            assert again_answered[-1]["show_alert"] is True
+
+            # Custom reason path.
+            custom_open_msg, _ = make_editable_message(chat_id=111)
+            custom_open_cb, _ = make_callback(
+                f"{CB_WD_ADMIN_REJECT_PREFIX}41",
+                user_id=111,
+                message=custom_open_msg,
+            )
+            await withdraws_handler.cb_admin_reject(
+                custom_open_cb, state=FakeState(), session=session
+            )
+            custom_msg, _ = make_editable_message(chat_id=111)
+            custom_cb, _ = make_callback(
+                f"{CB_WD_REASON_PREFIX}41:custom",
+                user_id=111,
+                message=custom_msg,
+            )
+            custom_state = FakeState()
+            await withdraws_handler.cb_reject_reason(
+                custom_cb,
+                state=custom_state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            assert custom_state.state == AdminWithdrawStates.entering_reject_reason
+            reason_text, _ = make_message("Details do not match", user_id=111)
+            await withdraws_handler.reject_reason_input(
+                reason_text,
+                state=custom_state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=user_bot,
+            )
+            stored = await session.get(WithdrawRequest, 41)
+            assert stored.reject_reason == "Details do not match"
+            assert (await session.get(User, 555)).balance_bdt == Decimal(
+                "550.0000"
+            )
+
+
+@pytest.mark.asyncio
+async def test_pause_toggle_and_payment_method_management(
+    app_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_settings(factory, {"withdraws_paused": "false"})
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            cb, answered = make_callback(CB_WD_PAUSE, user_id=111, message=msg)
+            await withdraws_handler.cb_withdraw_pause(
+                cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            assert (await settings_repo.get_all(session))["withdraws_paused"] == "true"
+            assert "⏸️ Paused" in edits[-1]["text"]
+            assert any(
+                "Resume Withdraws" in label
+                for label in _labels(edits[-1]["reply_markup"])
+            )
+            assert "paused" in answered[-1]["text"].lower()
+
+            resume_msg, resume_edits = make_editable_message(chat_id=111)
+            resume_cb, _ = make_callback(
+                CB_WD_PAUSE, user_id=111, message=resume_msg
+            )
+            await withdraws_handler.cb_withdraw_pause(
+                resume_cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            assert (await settings_repo.get_all(session))["withdraws_paused"] == "false"
+            assert "🟢 Active" in resume_edits[-1]["text"]
+
+            methods_msg, methods_edits = make_editable_message(chat_id=111)
+            methods_cb, _ = make_callback(
+                CB_WD_METHODS, user_id=111, message=methods_msg
+            )
+            await withdraws_handler.cb_payment_methods(
+                methods_cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            assert "bKash" in methods_edits[-1]["text"]
+            assert "Nagad" in methods_edits[-1]["text"]
+
+            toggle_msg, _ = make_editable_message(chat_id=111)
+            toggle_cb, _ = make_callback(
+                f"{CB_WD_METHOD_TOGGLE_PREFIX}0",
+                user_id=111,
+                message=toggle_msg,
+            )
+            await withdraws_handler.cb_method_toggle(
+                toggle_cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            methods = json.loads(
+                (await settings_repo.get_all(session))["withdraw_methods"]
+            )
+            assert methods[0] == {"name": "bKash", "enabled": False}
+
+            delete_msg, _ = make_editable_message(chat_id=111)
+            delete_cb, _ = make_callback(
+                f"{CB_WD_METHOD_DELETE_PREFIX}1",
+                user_id=111,
+                message=delete_msg,
+            )
+            await withdraws_handler.cb_method_delete(
+                delete_cb,
+                state=FakeState(),
+                session=session,
+                app_settings=app_settings,
+            )
+            methods = json.loads(
+                (await settings_repo.get_all(session))["withdraw_methods"]
+            )
+            assert all(item["name"] != "Nagad" for item in methods)
+
+            add_msg, _ = make_editable_message(chat_id=111)
+            add_cb, _ = make_callback(
+                CB_WD_METHOD_ADD, user_id=111, message=add_msg
+            )
+            add_state = FakeState()
+            await withdraws_handler.cb_method_add(add_cb, state=add_state)
+            assert add_state.state == AdminWithdrawStates.entering_method_name
+            name_message, name_sent = make_message("Bank Transfer", user_id=111)
+            await withdraws_handler.method_name_input(
+                name_message,
+                state=add_state,
+                session=session,
+                app_settings=app_settings,
+            )
+            methods = json.loads(
+                (await settings_repo.get_all(session))["withdraw_methods"]
+            )
+            assert {"name": "Bank Transfer", "enabled": True} in methods
+            assert "Bank Transfer" in name_sent[-1]["text"]
+            assert "📱 Bank Transfer" not in name_sent[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_paused_withdraws_block_user_flow_and_methods_filter_keyboard(
+    app_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user(balance="1000.00"))
+        await seed_settings(
+            factory,
+            {
+                "withdraws_paused": "true",
+                "withdraw_methods": json.dumps(
+                    [
+                        {"name": "bKash", "enabled": True},
+                        {"name": "Nagad", "enabled": False},
+                        {"name": "Bank Transfer", "enabled": True},
+                    ]
+                ),
+            },
+        )
+        async with factory() as session:
+            user = await session.get(User, 555)
+            settings = await settings_service.load_settings(session, app_settings)
+
+            start_msg, _ = make_editable_message(chat_id=555)
+            start_cb, start_answered = make_callback(
+                CB_WITHDRAW_START, user_id=555, message=start_msg
+            )
+            await user_balance.cb_withdraw_start(
+                start_cb,
+                state=FakeState(),
+                session=session,
+                user=user,
+                settings=settings,
+            )
+            assert start_answered[-1]["show_alert"] is True
+            assert "paused" in start_answered[-1]["text"].lower()
+
+            amount_msg, amount_sent = make_message("100", user_id=555)
+            amount_state = FakeState(
+                {
+                    "method": "bKash",
+                    "account_info": "01712345678",
+                },
+                state=WithdrawStates.entering_amount,
+            )
+            await user_balance.withdraw_amount_input(
+                amount_msg,
+                state=amount_state,
+                session=session,
+                user=user,
+                settings=settings,
+                bot=FakeBot(),
+            )
+            assert "paused" in amount_sent[0]["text"].lower()
+            assert await withdraw_repo.get_pending_requests(session) == []
+            assert (await session.get(User, 555)).balance_bdt == Decimal(
+                "1000.0000"
+            )
+
+            resumed = replace(settings, withdraws_paused=False)
+            resumed_msg, resumed_edits = make_editable_message(chat_id=555)
+            resumed_cb, _ = make_callback(
+                CB_WITHDRAW_START, user_id=555, message=resumed_msg
+            )
+            await user_balance.cb_withdraw_start(
+                resumed_cb,
+                state=FakeState(),
+                session=session,
+                user=user,
+                settings=resumed,
+            )
+            method_callbacks = _callback_data(resumed_edits[-1]["reply_markup"])
+            assert "wd:method:bKash" in method_callbacks
+            assert "wd:method:Bank Transfer" in method_callbacks
+            assert "wd:method:Nagad" not in method_callbacks
 
 
 def test_processed_withdraw_card_and_user_notification_formatting() -> None:

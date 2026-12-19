@@ -51,7 +51,19 @@ CB_RANGE_SERVICE_SET_PREFIX = "adm:rng:svcset:"  # + range_key:service_index|non
 
 # Withdraws (exact callback prefixes required)
 CB_WITHDRAW_LIST = "adm:withdraws"
-CB_WITHDRAW_PAGE_PREFIX = "adm:wd:page:"  # + page index
+CB_WITHDRAW_PAGE_PREFIX = "adm:wd:page:"  # + status:page
+CB_WD_TAB_PREFIX = "adm:wd:tab:"  # + pending|approved|rejected
+CB_WD_VIEW_PREFIX = "adm:wd:view:"  # + request_id
+CB_WD_SEARCH = "adm:wd:search"
+CB_WD_PAUSE = "adm:wd:pause"
+CB_WD_METHODS = "adm:wd:methods"
+CB_WD_METHOD_TOGGLE_PREFIX = "adm:wd:meth:toggle:"  # + index
+CB_WD_METHOD_DELETE_PREFIX = "adm:wd:meth:del:"  # + index
+CB_WD_METHOD_ADD = "adm:wd:meth:add"
+CB_WD_ADMIN_APPROVE_PREFIX = "adm:wd:approve:"  # + request_id
+CB_WD_ADMIN_APPROVE_TRX_PREFIX = "adm:wd:approve_trx:"  # + request_id
+CB_WD_ADMIN_REJECT_PREFIX = "adm:wd:reject:"  # + request_id
+CB_WD_REASON_PREFIX = "adm:wd:reason:"  # + request_id:preset
 CB_WD_APPROVE_PREFIX = "wd_approve:"  # wd_approve:{request_id}
 CB_WD_REJECT_PREFIX = "wd_reject:"  # wd_reject:{request_id}
 

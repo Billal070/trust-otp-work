@@ -34,6 +34,12 @@ DEFAULT_NUMBERS_PER_ALLOCATION = 3
 MIN_NUMBERS_PER_ALLOCATION = 1
 MAX_NUMBERS_PER_ALLOCATION = 10
 DEFAULT_OTP_GROUP_URL = ""
+DEFAULT_WITHDRAW_METHODS: tuple[tuple[str, bool], ...] = (
+    ("bKash", True),
+    ("Nagad", True),
+    ("Binance", True),
+)
+MAX_WITHDRAW_METHOD_NAME = 40
 
 # Every key the bot reads. Values are stored as text in bot_settings.
 DEFAULT_DB_VALUES: dict[str, str] = {
@@ -49,6 +55,10 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "otp_group_url": DEFAULT_OTP_GROUP_URL,
     "range_display_labels": "{}",
     "range_service_map": "{}",
+    "withdraws_paused": "false",
+    "withdraw_methods": json.dumps(
+        [{"name": name, "enabled": enabled} for name, enabled in DEFAULT_WITHDRAW_METHODS]
+    ),
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -71,6 +81,14 @@ class BotSettings:
     otp_group_url: str = DEFAULT_OTP_GROUP_URL
     range_display_labels: dict[str, str] = field(default_factory=dict)
     range_service_map: dict[str, str] = field(default_factory=dict)
+    withdraws_paused: bool = False
+    withdraw_methods: dict[str, bool] = field(
+        default_factory=lambda: dict(DEFAULT_WITHDRAW_METHODS)
+    )
+
+    @property
+    def enabled_withdraw_methods(self) -> tuple[str, ...]:
+        return tuple(name for name, enabled in self.withdraw_methods.items() if enabled)
 
     @property
     def admin_id_set(self) -> frozenset[int]:
@@ -230,6 +248,40 @@ def parse_range_service_map(raw: str | None) -> dict[str, str]:
     return mapping
 
 
+def parse_bool_setting(raw: str | None, fallback: bool = False) -> bool:
+    """Public boolean parser for repositories that read bot_settings."""
+    return _parse_bool(raw, fallback)
+
+
+def parse_withdraw_methods(raw: str | None) -> dict[str, bool]:
+    """Parse ``withdraw_methods`` JSON into an ordered ``name -> enabled``."""
+    default = dict(DEFAULT_WITHDRAW_METHODS)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Invalid withdraw_methods JSON; using defaults")
+        return default
+    if not isinstance(parsed, list):
+        logger.warning("withdraw_methods is not a JSON list; using defaults")
+        return default
+
+    methods: dict[str, bool] = {}
+    for item in parsed:
+        if isinstance(item, str):
+            name, enabled = item.strip(), True
+        elif isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            enabled = bool(item.get("enabled", True))
+        else:
+            continue
+        if not name or name in methods:
+            continue
+        methods[name[:MAX_WITHDRAW_METHOD_NAME]] = enabled
+    return methods
+
+
 def _parse_group_id(raw: str | None, env_fallback: int | None) -> int | None:
     if raw is not None and raw.strip():
         try:
@@ -276,6 +328,8 @@ def parse_settings(
             raw.get("range_display_labels")
         ),
         range_service_map=parse_range_service_map(raw.get("range_service_map")),
+        withdraws_paused=_parse_bool(raw.get("withdraws_paused"), False),
+        withdraw_methods=parse_withdraw_methods(raw.get("withdraw_methods")),
     )
 
 
