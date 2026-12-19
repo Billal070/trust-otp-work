@@ -23,8 +23,8 @@ ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
 
 
 def test_registry_loads_all_ui_icons_and_country_flags() -> None:
-    assert len(PREMIUM_EMOJI_ROWS) == 234
-    assert len(PREMIUM_EMOJI_MAP) >= 234
+    assert len(PREMIUM_EMOJI_ROWS) == 235
+    assert len(PREMIUM_EMOJI_MAP) >= 235
 
     for emoji in ["🔥", "⚙️", "✅", "✔️", "❌", "🔔", "⭐", "⚠️", "💬", "💎", "🌐", "📊", "❗️", "💵", "📌", "➕", "✉️", "🥇", "🥈", "🥉"]:
         assert emoji in PREMIUM_EMOJI_MAP, emoji
@@ -205,6 +205,9 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
     leaderboard = main_menu_keyboard().keyboard[2][0]
     assert leaderboard.text == "Leaderboard"
     assert leaderboard.icon_custom_emoji_id == "5188344996356448758"
+    balance = main_menu_keyboard().keyboard[1][1]
+    assert balance.text == "Balance"
+    assert balance.icon_custom_emoji_id == "6235459831302460476"
 
     home = user_kb.home_keyboard().inline_keyboard[0][0]
     assert home.icon_custom_emoji_id == "5211112665237175703"
