@@ -205,20 +205,15 @@ def balance_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-_METHOD_ICONS = {"bkash": "🩷", "nagad": "🧡", "binance": "💛"}
-
-
 def withdraw_methods_keyboard(
     methods: Sequence[str] | None = None,
 ) -> InlineKeyboardMarkup:
+    # Custom/admin-configured method names stay exactly as stored (no forced
+    # emoji prefix).
     names = list(methods) if methods is not None else list(WithdrawMethod.ALL)
     buttons = [
         _button(
-            (
-                f"{_METHOD_ICONS[name.casefold()]} {name}"
-                if name.casefold() in _METHOD_ICONS
-                else name
-            ),
+            name,
             f"{CB_WITHDRAW_METHOD_PREFIX}{name}",
             "primary",
         )

@@ -311,6 +311,7 @@ def test_user_inbox_card_format_and_copy_button() -> None:
     ]
     button = card.reply_markup.inline_keyboard[0][0]
     assert button.text == "53326"
+    assert button.icon_custom_emoji_id == "5895665142946859880"
     assert button.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
     assert button.copy_text.text == "53326"
     assert button.style == "success"
@@ -345,7 +346,8 @@ def test_group_forward_card_format_and_buttons() -> None:
 
     code_btn, language_btn = card.reply_markup.inline_keyboard[0]
     assert code_btn.text == "53326"
-    assert code_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["💬"]
+    assert code_btn.icon_custom_emoji_id == "5895665142946859880"
+    assert code_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
     assert code_btn.copy_text.text == "53326"
     assert code_btn.style == "primary"
     assert language_btn.text == "English"

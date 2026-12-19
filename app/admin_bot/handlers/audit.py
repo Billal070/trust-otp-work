@@ -38,6 +38,7 @@ from app.services.otp_formatting import (
     get_user_bot_username,
     set_user_bot_username,
 )
+from app.emojis import plain_button_text
 from app.services.settings_service import BotSettings
 from app.user_bot.utils import answer_callback, safe_edit
 from app.utils import esc, format_bdt, format_reward, truncate
@@ -132,7 +133,7 @@ async def _edit_panel(
 # ─────────────────────────────────────────────────────────────────────────────
 # Entry point
 # ─────────────────────────────────────────────────────────────────────────────
-@router.message(F.text == BTN_AUDIT)
+@router.message(F.text == plain_button_text(BTN_AUDIT))
 async def menu_audit(
     message: Message,
     state: FSMContext,

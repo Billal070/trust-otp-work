@@ -121,7 +121,7 @@ async def test_country_callback_returns_to_same_service_grid(
     assert edits[0]["text"] == "✅ <b>Select Country for: WhatsApp:</b>"
     rows = edits[0]["reply_markup"].inline_keyboard
     assert [b.callback_data for b in rows[0]] == ["rng:1:" + UUID, "rng:1:n:aa"]
-    assert rows[-1][0].text == "⏮️ BACK"
+    assert rows[-1][0].text == "BACK"
     assert rows[-1][0].callback_data == "svc:list"
     assert answered[0]["show_alert"] is False
 
@@ -466,9 +466,9 @@ async def test_cmd_start_sends_welcome_with_menu_and_inline_quick_start(
     assert isinstance(welcome["reply_markup"], ReplyKeyboardMarkup)
     layout = [[b.text for b in row] for row in welcome["reply_markup"].keyboard]
     assert layout == [
-        ["➡️ Get Number"],
-        ["Live Traffic", "💰 Balance"],
-        ["🏆 Leaderboard", "🔴 Support"],
+        ["Get Number"],
+        ["Live Traffic", "Balance"],
+        ["Leaderboard", "Support"],
     ]
     assert "svc:list" in _callbacks(quickstart["reply_markup"])
     assert quickstart["reply_markup"].inline_keyboard[0][0].text == "Select Service"

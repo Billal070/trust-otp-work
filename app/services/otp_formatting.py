@@ -571,7 +571,7 @@ def build_group_forward_card(
         inline_keyboard=[
             [
                 styled_inline_btn(
-                    f"💬 {code}",
+                    f"✅ {code}",
                     "primary",
                     copy_text=CopyTextButton(text=str(code)),
                 ),

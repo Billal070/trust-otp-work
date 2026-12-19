@@ -68,9 +68,9 @@ def test_main_menu_keyboard_matches_required_layout() -> None:
         [plain_button_text(BTN_LEADERBOARD), plain_button_text(BTN_SUPPORT)],
     ]
     assert labels == [
-        ["➡️ Get Number"],
-        ["Live Traffic", "💰 Balance"],
-        ["🏆 Leaderboard", "🔴 Support"],
+        ["Get Number"],
+        ["Live Traffic", "Balance"],
+        ["Leaderboard", "Support"],
     ]
     assert markup.is_persistent is False
     assert markup.resize_keyboard is True
@@ -110,7 +110,7 @@ def test_home_and_services_keyboards() -> None:
     assert rows[0][0][1] == "svc:0"
     assert rows[1][0][1] == "svc:1"
     assert rows[2][0][1] == "svc:2"
-    assert rows[-1] == [(BTN_BACK, CB_HOME)]
+    assert rows[-1] == [(plain_button_text(BTN_BACK), CB_HOME)]
     assert markup.inline_keyboard[0][0].style == "primary"
     assert markup.inline_keyboard[-1][0].style == "danger"
     assert max(len(c.encode()) for c in _all_callbacks(markup)) <= 64
@@ -140,7 +140,7 @@ def test_ranges_keyboard_supports_uuid_and_local_range_keys() -> None:
     assert rows[0][0][0] == "United Kingdom"
     assert rows[0][1][0] == "USA"
     assert len(rows[0][1][0]) <= 48
-    assert rows[-1] == [("⏮️ BACK", CB_SERVICES)]
+    assert rows[-1] == [("BACK", CB_SERVICES)]
     assert markup.inline_keyboard[0][0].style == "primary"
     assert markup.inline_keyboard[0][1].style == "primary"
     assert markup.inline_keyboard[-1][0].style == "danger"
@@ -149,9 +149,11 @@ def test_ranges_keyboard_supports_uuid_and_local_range_keys() -> None:
 
 def test_number_keyboard_has_change_release_and_back() -> None:
     rows = _rows(kb.number_keyboard(0, "n:deadbeef"))
-    assert rows[0] == [(BTN_CHANGE_NUMBER, "chg:0:n:deadbeef")]
-    assert rows[1] == [(BTN_RELEASE_NUMBER, CB_RELEASE)]
-    assert rows[2] == [(BTN_BACK, CB_SERVICES)]
+    assert rows[0] == [
+        (plain_button_text(BTN_CHANGE_NUMBER), "chg:0:n:deadbeef")
+    ]
+    assert rows[1] == [(plain_button_text(BTN_RELEASE_NUMBER), CB_RELEASE)]
+    assert rows[2] == [(plain_button_text(BTN_BACK), CB_SERVICES)]
 
     rows_uuid = _rows(
         kb.number_keyboard(2, "0f8b4a1e-6c2d-4a77-9d31-2b5e8c9a4f10")
@@ -182,10 +184,13 @@ def test_numbers_keyboard_tap_to_copy_flag_and_otp_url(bot_settings) -> None:
         "ctry:1",
     )
     assert rows[2][0].style == "primary"
-    assert (rows[2][1].text, rows[2][1].callback_data) == (BTN_VIEW_OTP, "otp:view")
+    assert (rows[2][1].text, rows[2][1].callback_data) == (
+        plain_button_text(BTN_VIEW_OTP),
+        "otp:view",
+    )
     assert rows[2][1].style == "primary"
     assert (rows[3][0].text, rows[3][0].callback_data) == (
-        BTN_CHANGE_NUMBER,
+        plain_button_text(BTN_CHANGE_NUMBER),
         "chg:1:n:abc",
     )
     assert rows[3][0].style == "danger"
@@ -196,7 +201,7 @@ def test_numbers_keyboard_tap_to_copy_flag_and_otp_url(bot_settings) -> None:
     )
     nav = markup_url.inline_keyboard[1]
     assert nav[0].callback_data == "ctry:0"
-    assert nav[1].text == BTN_VIEW_OTP
+    assert nav[1].text == plain_button_text(BTN_VIEW_OTP)
     assert nav[1].url == "https://t.me/otp_group"
     assert nav[1].callback_data is None
     assert nav[1].style == "primary"
@@ -224,41 +229,39 @@ def test_every_submenu_keyboard_has_back_button() -> None:
     }
     for name, markup in submenus.items():
         labels = [b.text for row in markup.inline_keyboard for b in row]
-        has_back = any(
-            label in {BTN_BACK, "⏮️ BACK", "🔙 Back"} for label in labels
-        )
+        has_back = any("back" in label.lower() for label in labels)
         assert has_back, f"{name} is missing a Back button"
         assert max(len(c.encode()) for c in _all_callbacks(markup)) <= 64, name
 
 
 def test_balance_withdraw_and_support_keyboards() -> None:
     assert _rows(kb.balance_keyboard()) == [
-        [(BTN_WITHDRAW, CB_WITHDRAW_START)],
-        [(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY)],
-        [(BTN_BACK, CB_HOME)],
+        [(plain_button_text(BTN_WITHDRAW), CB_WITHDRAW_START)],
+        [(plain_button_text(BTN_WITHDRAW_HISTORY), CB_WITHDRAW_HISTORY)],
+        [(plain_button_text(BTN_BACK), CB_HOME)],
     ]
     methods = _rows(kb.withdraw_methods_keyboard())
     assert methods[0] == [
-        ("🩷 bKash", "wd:method:bKash"),
-        ("🧡 Nagad", "wd:method:Nagad"),
+        ("bKash", "wd:method:bKash"),
+        ("Nagad", "wd:method:Nagad"),
     ]
-    assert methods[1] == [("💛 Binance", "wd:method:Binance")]
+    assert methods[1] == [("Binance", "wd:method:Binance")]
     custom = _rows(kb.withdraw_methods_keyboard(("Binance", "Bank Transfer")))
     assert custom[0] == [
-        ("💛 Binance", "wd:method:Binance"),
+        ("Binance", "wd:method:Binance"),
         ("Bank Transfer", "wd:method:Bank Transfer"),
     ]
-    assert methods[2] == [(BTN_BACK, CB_NAV_BALANCE)]
+    assert methods[2] == [(plain_button_text(BTN_BACK), CB_NAV_BALANCE)]
 
     account_kb = _rows(kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD))
     assert account_kb == [
         [
-            (BTN_BACK, CB_WITHDRAW_BACK_METHOD),
+            (plain_button_text(BTN_BACK), CB_WITHDRAW_BACK_METHOD),
             (plain_button_text("❌ Cancel"), CB_WITHDRAW_CANCEL),
         ]
     ]
     amount_kb = _rows(kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_ACCOUNT))
-    assert amount_kb[0][0] == (BTN_BACK, CB_WITHDRAW_BACK_ACCOUNT)
+    assert amount_kb[0][0] == (plain_button_text(BTN_BACK), CB_WITHDRAW_BACK_ACCOUNT)
 
     history = _rows(kb.withdraw_history_keyboard())
     assert history[0][0][1] == CB_WITHDRAW_HISTORY_REFRESH
@@ -269,7 +272,7 @@ def test_balance_withdraw_and_support_keyboards() -> None:
 
     support = _rows(kb.support_prompt_keyboard())
     assert support[0] == [
-        (BTN_BACK, CB_HOME),
+        (plain_button_text(BTN_BACK), CB_HOME),
         (plain_button_text("❌ Cancel"), "support:cancel"),
     ]
     admin_reply = _rows(kb.admin_reply_prompt_keyboard())

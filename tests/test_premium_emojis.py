@@ -34,6 +34,11 @@ def test_registry_loads_all_ui_icons_and_country_flags() -> None:
         assert flag in PREMIUM_EMOJI_MAP, flag
         assert PREMIUM_EMOJI_MAP[flag].isdigit()
 
+    assert PREMIUM_EMOJI_MAP["✅"] == "5895665142946859880"
+    assert PREMIUM_EMOJI_MAP["✔️"] == "6255591515544882364"
+    assert PREMIUM_EMOJI_MAP["💵"] == "5409048419211682843"
+    assert PREMIUM_EMOJI_MAP["🇧🇩"] == "5291824687096027834"
+
     # Alternate IDs for duplicated emojis are preserved, default first.
     for emoji in ["🔥", "⚠️", "💬", "💎"]:
         key = normalize_emoji(emoji)
@@ -183,3 +188,68 @@ def test_styled_buttons_attach_premium_icon_and_strip_duplicate() -> None:
 def test_button_icon_returns_clean_label_for_all_buttons() -> None:
     assert button_icon("❌ Cancel") == ("Cancel", PREMIUM_EMOJI_MAP["❌"])
     assert button_icon("Plain") == ("Plain", None)
+
+
+def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None:
+    from app.admin_bot.keyboards import inline as admin_kb
+    from app.db.repositories.number_repo import RangeOption
+    from app.user_bot.keyboards import inline as user_kb
+
+    home = user_kb.home_keyboard().inline_keyboard[0][0]
+    assert home.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
+    assert home.text == "Select Service"
+
+    ranges = user_kb.ranges_keyboard(
+        0,
+        [
+            RangeOption(
+                key="r1",
+                range_name="BD Robi",
+                range_id="r1",
+                available_count=2,
+            )
+        ],
+        {"BD Robi": "🇧🇩 Bangladesh"},
+    ).inline_keyboard[0][0]
+    assert ranges.text == "Bangladesh"
+    assert ranges.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇧🇩"]
+
+    allocated = user_kb.numbers_keyboard(
+        0,
+        "r1",
+        [SimpleNamespace(msisdn="8801496610532")],
+        bot_settings,
+        display_label="🇧🇩 Bangladesh",
+    ).inline_keyboard
+    assert allocated[0][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇧🇩"]
+    assert allocated[1][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🌐"]
+    assert allocated[2][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["⚙️"]
+
+    dashboard = admin_kb.dashboard_keyboard().inline_keyboard[0][0]
+    assert dashboard.text == "Refresh"
+    assert dashboard.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["⚙️"]
+
+    approve, reject = admin_kb.withdraw_action_keyboard(1).inline_keyboard[0]
+    assert approve.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
+    assert reject.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["❌"]
+
+
+def test_unmapped_emojis_are_upgraded_through_logical_aliases() -> None:
+    from app.emojis import EMOJI_ALIASES
+
+    assert EMOJI_ALIASES["📋"] == "✔️"
+    assert EMOJI_ALIASES["💰"] == "💵"
+    assert EMOJI_ALIASES["🔄"] == "⚙️"
+    assert EMOJI_ALIASES["🔙"] == "❌"
+
+    assert button_icon("📋 Copy Number") == (
+        "Copy Number",
+        PREMIUM_EMOJI_MAP["✔️"],
+    )
+    assert button_icon("💰 Copy Amount") == (
+        "Copy Amount",
+        PREMIUM_EMOJI_MAP["💵"],
+    )
+    text = apply_premium_emojis("📋 Copy ✅ done")
+    assert f'<tg-emoji emoji-id="{PREMIUM_EMOJI_MAP["✔️"]}">✔️</tg-emoji>' in text
+    assert f'<tg-emoji emoji-id="{PREMIUM_EMOJI_MAP["✅"]}">✅</tg-emoji>' in text

@@ -46,6 +46,64 @@ EMOJI_VARIANTS: dict[str, tuple[str, ...]] = {
     key: tuple(ids) for key, ids in _IDS_BY_NORMALIZED.items() if len(ids) > 1
 }
 
+# Logical upgrades for common emojis that are not in the premium file. The
+# button/text keeps its meaning while the registered premium icon is used.
+EMOJI_ALIASES: dict[str, str] = {
+    "📋": "✔️",
+    "💰": "💵",
+    "🔄": "⚙️",
+    "📱": "🌐",
+    "👤": "💎",
+    "👥": "💎",
+    "📢": "🔔",
+    "📤": "➕",
+    "⏳": "❗️",
+    "🔍": "📌",
+    "🧾": "💵",
+    "✏️": "🎚️",
+    "🗑️": "❌",
+    "🔙": "❌",
+    "➡️": "🔥",
+    "⬅️": "🎚️",
+    "🧩": "🎚️",
+    "⏸️": "🎚️",
+    "▶️": "🎚️",
+    "🚫": "❌",
+    "🏆": "🥇",
+    "🔴": "💬",
+    "📩": "✉️",
+    "📜": "📊",
+    "🛠️": "⚙️",
+    "🔗": "🌐",
+    "🔢": "🎚️",
+    "💳": "💵",
+    "🗣️": "💬",
+    "🔓": "✔️",
+    "🎁": "⭐",
+    "💸": "💵",
+    "📝": "✉️",
+    "🕒": "📌",
+    "🔐": "✔️",
+    "☎️": "📌",
+    "📦": "💎",
+    "🔑": "✔️",
+    "🗂️": "📊",
+    "👇": "❗️",
+    "🚀": "🔥",
+    "🏦": "💵",
+    "🪪": "💎",
+    "🆔": "📌",
+    "📄": "📊",
+    "📡": "🎚️",
+    "👁️": "📌",
+    "↩️": "❌",
+    "🔀": "🎚️",
+    "➖": "❌",
+    "🌍": "🌐",
+    "⏮️": "❌",
+    "🧪": "🎚️",
+}
+
 # Longest-first match table: raw form, normalized form and normalized+FE0F.
 _MATCH_VARIANTS: dict[str, str] = {}
 for _emoji, _emoji_id in PREMIUM_EMOJI_ROWS:
@@ -57,16 +115,38 @@ _SORTED_MATCHES: tuple[tuple[str, str], ...] = tuple(
     sorted(_MATCH_VARIANTS.items(), key=lambda item: len(item[0]), reverse=True)
 )
 
+_ALIAS_VARIANTS: dict[str, str] = {}
+for _source, _target in EMOJI_ALIASES.items():
+    for _variant in (_source, normalize_emoji(_source), f"{normalize_emoji(_source)}\ufe0f"):
+        if _variant:
+            _ALIAS_VARIANTS.setdefault(_variant, _target)
+_SORTED_ALIASES: tuple[tuple[str, str], ...] = tuple(
+    sorted(_ALIAS_VARIANTS.items(), key=lambda item: len(item[0]), reverse=True)
+)
+
 _TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
 _TAG_NAME_RE = re.compile(r"^</?\s*([A-Za-z][\w-]*)")
 
 
-def find_leading_emoji(text: str) -> tuple[str, str | None]:
-    """Return the longest mapped emoji at the start of ``text``."""
+def _match_at(text: str, index: int) -> tuple[int, str | None, str | None]:
+    """Return ``(consumed, fallback_text, emoji_id)`` at ``index``.
+
+    Direct registry matches win; unknown-but-aliased emojis are replaced by
+    their logical registered premium emoji.
+    """
     for variant, emoji_id in _SORTED_MATCHES:
-        if text.startswith(variant):
-            return variant, emoji_id
-    return "", None
+        if text.startswith(variant, index):
+            return len(variant), variant, emoji_id
+    for variant, target in _SORTED_ALIASES:
+        if text.startswith(variant, index):
+            return len(variant), target, PREMIUM_EMOJI_MAP.get(target)
+    return 0, None, None
+
+
+def find_leading_emoji(text: str) -> tuple[str, str | None]:
+    """Return the longest mapped/aliased emoji at the start of ``text``."""
+    consumed, _, emoji_id = _match_at(text, 0)
+    return text[:consumed], emoji_id
 
 
 def button_icon(text: str) -> tuple[str, str | None]:
@@ -98,13 +178,12 @@ def _convert_text_segment(segment: str) -> str:
     index = 0
     length = len(segment)
     while index < length:
-        for variant, emoji_id in _SORTED_MATCHES:
-            if segment.startswith(variant, index):
-                result.append(
-                    f'<tg-emoji emoji-id="{emoji_id}">{variant}</tg-emoji>'
-                )
-                index += len(variant)
-                break
+        consumed, fallback, emoji_id = _match_at(segment, index)
+        if consumed and emoji_id is not None and fallback is not None:
+            result.append(
+                f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
+            )
+            index += consumed
         else:
             result.append(segment[index])
             index += 1
@@ -199,6 +278,7 @@ def iter_premium_emojis() -> Iterator[tuple[str, str]]:
 
 # Convenience for callers that want both button types without importing them.
 __all__ = [
+    "EMOJI_ALIASES",
     "EMOJI_VARIANTS",
     "PREMIUM_EMOJI_MAP",
     "PremiumEmojiMiddleware",

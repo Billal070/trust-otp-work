@@ -342,7 +342,7 @@ def test_service_buttons_render_exact_names_without_default_emoji() -> None:
     assert "Instagram" in upload
     assert all("📱 Instagram" != label for label in upload)
     manage = _labels(admin_kb.services_manage_keyboard(("Instagram",)))
-    assert "➖ Remove Service: Instagram" in manage
+    assert "Remove Service: Instagram" in manage
     assert all("📱" not in label for label in manage)
 
 
@@ -404,18 +404,18 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
         assert all(len(data.encode("utf-8")) <= 64 for data in callbacks)
 
     dashboard = dashboard_keyboard()
-    assert "🔄 Refresh" in _labels(dashboard)
+    assert "Refresh" in _labels(dashboard)
     assert CB_DASH_REFRESH in _callback_data(dashboard)
     assert CB_ADMIN_HOME in _callback_data(dashboard)
 
     numbers = numbers_keyboard(bot_settings)
     labels = _labels(numbers)
     for expected in [
-        "🔄 Sync Now",
-        "🔀 Source: cdrs/generated",
-        "📤 Upload Numbers",
-        "📋 Ranges & Stock",
-        "🔙 Back",
+        "Sync Now",
+        "Source: cdrs/generated",
+        "Upload Numbers",
+        "Ranges & Stock",
+        "Back",
     ]:
         assert expected in labels
     assert CB_SYNC_NOW in _callback_data(numbers)
@@ -424,7 +424,7 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert CB_RANGES in _callback_data(numbers)
 
     upload = upload_services_keyboard(bot_settings.enabled_services)
-    assert "🚫 Unassigned (Hidden)" in _labels(upload)
+    assert "Unassigned (Hidden)" in _labels(upload)
     assert all(
         not label.startswith("📱") for label in _labels(upload)
     )
@@ -443,14 +443,14 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
         for label in _labels(keyboard)
     ]
     for expected in [
-        "💰 OTP Reward (BDT)",
-        "💸 Min Withdraw (BDT)",
-        "🧩 Manage Services",
-        "📝 Welcome Message",
-        "📢 OTP Group ID",
-        "⏳ Credit on Pending: ON",
-        "🛠️ Maintenance Mode: OFF",
-        "🔙 Back",
+        "OTP Reward (BDT)",
+        "Min Withdraw (BDT)",
+        "Manage Services",
+        "Welcome Message",
+        "OTP Group ID",
+        "Credit on Pending: ON",
+        "Maintenance Mode: OFF",
+        "Back",
     ]:
         assert any(label == expected or expected in label for label in setting_labels), expected
 
@@ -467,10 +467,10 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     card_labels = _labels(card)
     for expected in [
         "Add Balance",
-        "➖ Cut Balance",
-        "🚫 Ban",
-        "🔓 Release Number",
-        "🔙 Back",
+        "Cut Balance",
+        "Ban",
+        "Release Number",
+        "Back",
     ]:
         assert expected in card_labels
     card_callbacks = _callback_data(card)
@@ -496,8 +496,8 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
         for button in row
     }
     assert card_styles["Add Balance"] == "success"
-    assert card_styles["➖ Cut Balance"] == "danger"
-    assert card_styles["🚫 Ban"] == "danger"
+    assert card_styles["Cut Balance"] == "danger"
+    assert card_styles["Ban"] == "danger"
 
 
 def _markup_buttons(markup):
@@ -1677,9 +1677,9 @@ async def test_withdraw_detail_card_shows_trust_snapshot_and_copy_payloads() -> 
                 for button in row
             ]
             by_text = {button.text: button for button in buttons}
-            assert by_text["📋 Copy Number"].copy_text.text == "01712345678"
-            assert by_text["💰 Copy Amount"].copy_text.text == "100.0000"
-            assert by_text["📋 Copy Number"].style == "primary"
+            assert by_text["Copy Number"].copy_text.text == "01712345678"
+            assert by_text["Copy Amount"].copy_text.text == "100.0000"
+            assert by_text["Copy Number"].style == "primary"
             callbacks = _callback_data(edits[-1]["reply_markup"])
             assert f"{CB_WD_ADMIN_APPROVE_PREFIX}20" in callbacks
             assert f"{CB_WD_ADMIN_APPROVE_TRX_PREFIX}20" in callbacks
@@ -2912,7 +2912,7 @@ async def test_manage_services_add_duplicate_and_remove(app_settings) -> None:
             assert any("Remove Service: Facebook" in label for label in labels)
             assert any("Remove Service: WhatsApp" in label for label in labels)
             assert "Add Service" in labels
-            assert "🔙 Back" in labels
+            assert "Back" in labels
 
             add_msg, add_edits = make_editable_message(chat_id=111)
             add_cb, add_answered = make_callback(
