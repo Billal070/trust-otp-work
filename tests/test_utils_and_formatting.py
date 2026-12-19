@@ -15,6 +15,7 @@ from app.services.otp_formatting import (
     build_user_otp_card,
     country_for_number,
     detect_country_prefix,
+    detect_sms_language,
     extract_otp,
     flag_from_iso,
     iso_from_flag,
@@ -338,13 +339,13 @@ def test_group_forward_card_format_and_buttons() -> None:
         "</code></pre>" in card.text
     )
 
-    code_btn, service_btn = card.reply_markup.inline_keyboard[0]
+    code_btn, language_btn = card.reply_markup.inline_keyboard[0]
     assert code_btn.text == "💬 53326"
     assert code_btn.copy_text.text == "53326"
     assert code_btn.style == "primary"
-    assert service_btn.text == "🌐 Facebook"
-    assert service_btn.copy_text.text == "Facebook"
-    assert service_btn.style == "primary"
+    assert language_btn.text == "🇬🇧 English"
+    assert language_btn.copy_text.text == "53326 is your Facebook code"
+    assert language_btn.style == "primary"
     get_number = card.reply_markup.inline_keyboard[1][0]
     assert get_number.text == "✈️ GET NUMBER"
     assert get_number.url == "https://t.me/TrustOtpBot"
@@ -362,6 +363,55 @@ def test_group_forward_card_format_and_buttons() -> None:
     assert "<script>" not in evil.text
     assert "&lt;script&gt;" in evil.text
     assert "🇮🇹 <b>IT</b> ✈️ <b>+39XXXX5318</b>" in evil.text
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("556328 è il tuo codice Facebook", ("🇮🇹", "Italian")),
+        (
+            "123456 is your Facebook verification code",
+            ("🇬🇧", "English"),
+        ),
+        (
+            "123456 est votre code de vérification",
+            ("🇫🇷", "French"),
+        ),
+        (
+            "123456 es tu código de verificación",
+            ("🇪🇸", "Spanish"),
+        ),
+        ("Ihr Code lautet 123456", ("🇩🇪", "German")),
+        ("رمز التحقق الخاص بك هو 123456", ("🇸🇦", "Arabic")),
+        ("আপনার যাচাইকরণ কোড 123456", ("🇧🇩", "Bengali")),
+        ("Ваш код подтверждения: 123456", ("🇷🇺", "Russian")),
+        ("123456 is your code", ("🇬🇧", "English")),
+        ("Hello 123456", ("🌐", "English")),
+        ("123456", ("🌐", "SMS")),
+        ("", ("🌐", "SMS")),
+    ],
+)
+def test_detect_sms_language(
+    content: str, expected: tuple[str, str]
+) -> None:
+    assert detect_sms_language(content) == expected
+
+
+def test_group_language_copy_button_truncates_to_256_chars() -> None:
+    content = "A" * 300
+    card = build_group_forward_card(
+        msisdn="+393123455318",
+        cli="Telegram",
+        range_label="🇮🇹 Italy v1 (IT)",
+        otp_code="999111",
+        content=content,
+        user_bot_username="TrustOtpBot",
+    )
+    language_btn = card.reply_markup.inline_keyboard[0][1]
+    assert language_btn.text == "🌐 English"
+    assert language_btn.style == "primary"
+    assert len(language_btn.copy_text.text) == 256
+    assert language_btn.copy_text.text == content[:256]
 
 
 def test_credit_notification_first_line_is_exact() -> None:

@@ -338,6 +338,145 @@ def mask_group_number(msisdn: str | None) -> str:
     return f"<b>+{calling_code}XXXX{last4}</b>"
 
 
+_SCRIPT_LANGUAGES: tuple[tuple[str, str, str], ...] = (
+    # (language, flag, regex character class)
+    ("Arabic", "🇸🇦", r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]"),
+    ("Bengali", "🇧🇩", r"[\u0980-\u09FF]"),
+    ("Russian", "🇷🇺", r"[\u0400-\u04FF]"),
+    ("Hindi", "🇮🇳", r"[\u0900-\u097F]"),
+    ("Thai", "🇹🇭", r"[\u0E00-\u0E7F]"),
+    ("Chinese", "🇨🇳", r"[\u3400-\u4DBF\u4E00-\u9FFF]"),
+)
+_JAPANESE_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF]")
+_KOREAN_RE = re.compile(r"[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]")
+
+# Phrase hints for Latin-script languages. Longer, more specific phrases are
+# listed first; the language with the most matches wins.
+_LANGUAGE_HINTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "Italian",
+        "🇮🇹",
+        (
+            "è il tuo codice",
+            "e il tuo codice",
+            "codice di verifica",
+            "il tuo codice",
+            "codice otp",
+        ),
+    ),
+    (
+        "French",
+        "🇫🇷",
+        (
+            "est votre code",
+            "code de vérification",
+            "code de verification",
+            "votre code",
+        ),
+    ),
+    (
+        "Spanish",
+        "🇪🇸",
+        (
+            "es tu código",
+            "es tu codigo",
+            "código de verificación",
+            "codigo de verificacion",
+            "tu código",
+            "tu codigo",
+        ),
+    ),
+    (
+        "German",
+        "🇩🇪",
+        (
+            "ist dein",
+            "bestätigungscode",
+            "bestaetigungscode",
+            "ihr code",
+            "verifizierungscode",
+        ),
+    ),
+    (
+        "Portuguese",
+        "🇧🇷",
+        (
+            "é o seu código",
+            "e o seu codigo",
+            "código de verificação",
+            "codigo de verificacao",
+            "seu código",
+            "seu codigo",
+        ),
+    ),
+    (
+        "Turkish",
+        "🇹🇷",
+        ("doğrulama kodunuz", "dogrulama kodunuz", "kodunuz"),
+    ),
+    (
+        "Indonesian",
+        "🇮🇩",
+        ("adalah kode", "kode verifikasi", "kode anda"),
+    ),
+    (
+        "Vietnamese",
+        "🇻🇳",
+        ("mã xác nhận", "ma xac nhan", "là mã", "la ma"),
+    ),
+    (
+        "English",
+        "🇬🇧",
+        (
+            "is your",
+            "verification code",
+            "your code",
+            "your otp",
+            "one-time password",
+        ),
+    ),
+)
+
+_VIETNAMESE_CHARS = frozenset("đĐơƠưƯ")
+
+
+def detect_sms_language(content: str) -> tuple[str, str]:
+    """Return ``(flag, language_name)`` for an OTP SMS body.
+
+    Script detection runs first (Arabic, Bengali, Cyrillic, Devanagari, Thai,
+    Japanese, Korean, Chinese), then Latin-script phrase hints. No network or
+    ML model is involved.
+    """
+    text = content or ""
+    if not text.strip():
+        return "🌐", "SMS"
+
+    if _JAPANESE_RE.search(text):
+        return "🇯🇵", "Japanese"
+    if _KOREAN_RE.search(text):
+        return "🇰🇷", "Korean"
+    for language, flag, pattern in _SCRIPT_LANGUAGES:
+        if re.search(pattern, text):
+            return flag, language
+
+    lowered = text.casefold()
+    if _VIETNAMESE_CHARS & set(text):
+        return "🇻🇳", "Vietnamese"
+
+    scores: dict[str, tuple[int, str]] = {}
+    for language, flag, phrases in _LANGUAGE_HINTS:
+        score = sum(1 for phrase in phrases if phrase in lowered)
+        if score:
+            scores[language] = (score, flag)
+    if scores:
+        best = max(scores, key=lambda name: scores[name][0])
+        return scores[best][1], best
+
+    if re.search(r"[A-Za-z]", text):
+        return "🌐", "English"
+    return "🌐", "SMS"
+
+
 def _label_with_flag(range_label: str | None, flag: str) -> str:
     label = (range_label or "Unknown Range").strip() or "Unknown Range"
     existing, _ = split_leading_flag(label)
@@ -425,6 +564,9 @@ def build_group_forward_card(
         if username
         else styled_inline_btn("✈️ GET NUMBER", "danger", callback_data="otp:view")
     )
+    language_flag, language_name = detect_sms_language(content)
+    # Telegram caps CopyTextButton text at 256 characters.
+    sms_copy_text = (content or "")[:256]
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -434,9 +576,9 @@ def build_group_forward_card(
                     copy_text=CopyTextButton(text=str(code)),
                 ),
                 styled_inline_btn(
-                    f"🌐 {truncate(service, 40)}",
+                    f"{language_flag} {language_name}",
                     "primary",
-                    copy_text=CopyTextButton(text=str(service)),
+                    copy_text=CopyTextButton(text=sms_copy_text),
                 ),
             ],
             [get_number],
