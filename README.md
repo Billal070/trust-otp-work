@@ -15,7 +15,7 @@ and the health server inside one Railway service.
 ## Features
 
 - **Persistent reply keyboard** (no 2FA / Bulk buttons):
-  - Row 1: `➡️ Get Number`
+  - Row 1: `🎯 Get Number`
   - Row 2: `📊 Live Traffic` | `💰 Balance`
   - Row 3: `🏆 Leaderboard` | `🔴 Support`
 - **Get Number flow**: service → country grid (custom flag labels, two

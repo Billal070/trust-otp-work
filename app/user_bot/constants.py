@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Persistent reply keyboard buttons
-BTN_GET_NUMBER = "➡️ Get Number"
+BTN_GET_NUMBER = "🎯 Get Number"
 BTN_LIVE_TRAFFIC = "📊 Live Traffic"
 BTN_BALANCE = "💰 Balance"
 BTN_LEADERBOARD = "🏆 Leaderboard"

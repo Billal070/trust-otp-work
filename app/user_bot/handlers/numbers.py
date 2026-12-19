@@ -1,4 +1,4 @@
-"""➡️ Get Number flow: service → range → atomic allocation/lock/release."""
+"""🎯 Get Number flow: service → range → atomic allocation/lock/release."""
 
 from __future__ import annotations
 
