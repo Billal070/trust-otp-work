@@ -80,12 +80,12 @@ def build_welcome_text(user: User, settings: BotSettings) -> str:
 def build_services_text(settings: BotSettings) -> str:
     if not settings.enabled_services:
         return (
-            "📲 <b>Get Number</b>\n\n"
+            "📞 <b>Get Number</b>\n\n"
             "😕 <b>No services are enabled right now.</b>\n"
             "Please check back a little later."
         )
     return (
-        "📲 <b>Get Number</b>\n"
+        "📞 <b>Get Number</b>\n"
         "<b>Step 1 of 2 · Choose a service</b>\n\n"
         "Which service do you want to receive an OTP for?"
     )
