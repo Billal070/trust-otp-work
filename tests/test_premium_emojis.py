@@ -38,7 +38,7 @@ def test_registry_loads_all_ui_icons_and_country_flags() -> None:
     assert PREMIUM_EMOJI_MAP["✔️"] == "6255591515544882364"
     assert PREMIUM_EMOJI_MAP["💵"] == "5409048419211682843"
     assert PREMIUM_EMOJI_MAP["🇧🇩"] == "5291824687096027834"
-    assert PREMIUM_EMOJI_MAP["☑️"] == "5397916757333654639"
+    assert PREMIUM_EMOJI_MAP["☑️"] == "5206607081334906820"
     assert PREMIUM_EMOJI_MAP["⏱️"] == "5386367538735104399"
 
     # Alternate IDs for duplicated emojis are preserved, default first.
