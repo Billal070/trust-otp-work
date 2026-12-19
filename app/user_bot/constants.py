@@ -20,7 +20,7 @@ MENU_BUTTONS: tuple[str, ...] = (
 # Shared inline buttons
 BTN_BACK = "🔙 Back"
 BTN_BACK_COUNTRY = "⏮️ BACK"
-BTN_SELECT_SERVICE = "✅ Select Service"
+BTN_SELECT_SERVICE = "🧭 Select Service"
 BTN_REFRESH = "🔄 Refresh"
 BTN_CHANGE_NUMBER = "🔄 CHANGE NUMBER"
 BTN_RELEASE_NUMBER = "🔓 Release Number"
