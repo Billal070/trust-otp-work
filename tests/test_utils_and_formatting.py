@@ -309,7 +309,7 @@ def test_user_inbox_card_format_and_copy_button() -> None:
     )
     assert card.text.splitlines() == [
         f"🇬🇧 United_2 (GB)-{FB_BRAND}Facebook",
-        "+447481582630-53326",
+        "+<code>447481582630</code>-<code>53326</code>",
         "💰 <b>Earned: +2.00৳</b> 💵",
     ]
     button = card.reply_markup.inline_keyboard[0][0]

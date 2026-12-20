@@ -519,7 +519,7 @@ def build_user_inbox_card(
     )
     text = (
         f"{esc(label)}-{service_brand_icon_html(service)}{esc(service)}\n"
-        f"+{digits_only(msisdn)}-{esc(code)}\n"
+        f"+<code>{esc(digits_only(msisdn))}</code>-<code>{esc(code)}</code>\n"
         f"{earned_line}"
     )
     keyboard = InlineKeyboardMarkup(

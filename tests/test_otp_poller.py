@@ -352,7 +352,10 @@ async def test_new_credited_otp_forwards_to_group_and_user_with_exact_credit_lin
         '<tg-emoji emoji-id="5334998226636390258">🔹</tg-emoji>WhatsApp'
         in user_msg["text"]
     )
-    assert "+447700900123-481920" in user_msg["text"]
+    assert (
+        "+<code>447700900123</code>-<code>481920</code>"
+        in user_msg["text"]
+    )
     assert "💰 <b>Earned: +2.00৳</b> 💵" in user_msg["text"]
     copy_button = user_msg["reply_markup"].inline_keyboard[0][0]
     assert copy_button.text == "481920"
