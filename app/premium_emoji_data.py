@@ -22,6 +22,15 @@ PAYMENT_METHOD_BRAND_PATTERNS: dict[str, tuple[str, str]] = {
     "Nagad": (r"nagad", "6235336389647407554"),
 }
 
+# Withdraw History icon IDs (kept separate so global 📩/📌/✅ mappings are
+# never changed by this screen).
+WITHDRAW_HISTORY_EMOJI_IDS: dict[str, str] = {
+    "payout": "5190899075968441286",
+    "status_prefix": "5282843764451195532",
+    "approved": "5206607081334906820",
+    "calendar": "6238042150324409739",
+}
+
 PREMIUM_EMOJI_ROWS: tuple[tuple[str, str], ...] = (
     ('🔥', '6131660139729522939'),
     ('🔥', '6253316402648713976'),

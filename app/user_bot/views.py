@@ -15,9 +15,13 @@ from app.db.repositories import (
     user_repo,
     withdraw_repo,
 )
+from app.bd_time import format_bd_datetime
+from app.config import get_settings
 from app.db.repositories.number_repo import RangeOption
+from app.emojis import payment_method_icon_html
+from app.premium_emoji_data import WITHDRAW_HISTORY_EMOJI_IDS
 from app.services.settings_service import BotSettings
-from app.user_bot.utils import method_emoji, status_emoji
+from app.user_bot.utils import method_emoji
 from app.utils import (
     esc,
     format_bdt,
@@ -299,6 +303,12 @@ def build_withdraw_success_text(request: WithdrawRequest) -> str:
     )
 
 
+def _history_icon(emoji_id: str, fallback: str) -> str:
+    if not get_settings().premium_emojis_enabled:
+        return fallback
+    return f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
+
+
 async def build_withdraw_history_text(
     session: AsyncSession, telegram_id: int
 ) -> str:
@@ -307,15 +317,33 @@ async def build_withdraw_history_text(
     if not requests:
         lines.append("• <i>No withdrawal requests yet.</i>")
         return "\n".join(lines)
+
+    payout_icon = _history_icon(WITHDRAW_HISTORY_EMOJI_IDS["payout"], "💳")
+    status_prefix = _history_icon(
+        WITHDRAW_HISTORY_EMOJI_IDS["status_prefix"], "🔹"
+    )
+    approved_icon = _history_icon(
+        WITHDRAW_HISTORY_EMOJI_IDS["approved"], "✅"
+    )
+    calendar_icon = _history_icon(
+        WITHDRAW_HISTORY_EMOJI_IDS["calendar"], "📅"
+    )
+
     for request in requests:
+        if request.status == "approved":
+            badge = f"{approved_icon} Approved"
+        elif request.status == "rejected":
+            badge = "❌ Rejected"
+        else:
+            badge = "❗️ Pending"
         lines.extend(
             [
-                f"🆔 <b>#{request.id}</b> · {status_emoji(request.status)} "
-                f"<b>{esc(request.status.title())}</b>",
-                f"🏦 {method_emoji(request.method)} {esc(request.method)} · "
-                f"💵 <b>{format_bdt(request.amount_bdt)} BDT</b>",
-                f"📝 <code>{esc(truncate(request.account_info, 48))}</code>",
-                f"🕒 {esc(_short_time(request.created_at))}",
+                f"{payment_method_icon_html(request.method)} "
+                f"<b>{esc(request.method)}</b> · "
+                f"<b>{request.amount_bdt:.2f}৳</b>",
+                f"{payout_icon} <code>{esc(request.account_info)}</code>",
+                f"{status_prefix} {badge} · {calendar_icon} "
+                f"{esc(format_bd_datetime(request.created_at))}",
                 "",
             ]
         )

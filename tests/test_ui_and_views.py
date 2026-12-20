@@ -530,20 +530,30 @@ def test_withdraw_prompts_and_success_text() -> None:
 async def test_withdraw_history_text(monkeypatch) -> None:
     requests = [
         SimpleNamespace(
-            id=2,
+            id=3,
             method="Binance",
             account_info="user@example.com",
             amount_bdt=Decimal("100.0000"),
             status="approved",
-            created_at=datetime(2026, 8, 27, 9, 14, 3, tzinfo=timezone.utc),
+            created_at=datetime(2026, 12, 19, 10, 58, 5, tzinfo=timezone.utc),
         ),
         SimpleNamespace(
-            id=1,
+            id=2,
             method="Nagad",
             account_info="01712345678",
             amount_bdt=Decimal("55.5000"),
-            status="pending",
+            status="rejected",
             created_at=datetime(2026, 8, 26, 9, 0, 0, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=1,
+            method="bKash",
+            account_info="01912345678",
+            amount_bdt=Decimal("20.0000"),
+            status="pending",
+            created_at=datetime(
+                2026, 8, 26, 10, 0, 0
+            ),  # naive UTC must be handled safely
         ),
     ]
 
@@ -552,9 +562,27 @@ async def test_withdraw_history_text(monkeypatch) -> None:
 
     monkeypatch.setattr(views.withdraw_repo, "get_history", fake_history)
     text = await views.build_withdraw_history_text(object(), 555)
-    assert "#2" in text and "Approved" in text and "100.00 BDT" in text
-    assert "#1" in text and "Pending" in text and "55.50 BDT" in text
+
+    # Approved entry uses all four dedicated premium IDs.
+    assert "5190899075968441286" in text  # payout / destination
+    assert "5282843764451195532" in text  # status prefix
+    assert "5206607081334906820" in text  # approved badge
+    assert "6238042150324409739" in text  # calendar
+    assert "Binance" in text and "100.00৳" in text
     assert "user@example.com" in text
+    # Exact BD conversion for the approved record.
+    assert "19 Dec 2026, 04:58:05 PM BD" in text
+    assert "UTC" not in text
+
+    # Rejected / pending keep their own badges but share prefix + calendar.
+    assert "❌ Rejected" in text
+    assert "❗️ Pending" in text
+    assert "26 Aug 2026, 03:00:00 PM BD" in text
+    assert "26 Aug 2026, 04:00:00 PM BD" in text
+
+    # No nested / double-wrapped tg-emoji tags.
+    assert text.count("<tg-emoji") == text.count("</tg-emoji>")
+    assert "<tg-emoji emoji-id=\"<tg-emoji" not in text
 
     async def empty_history(session, telegram_id, limit=10):
         return []
