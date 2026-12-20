@@ -542,18 +542,21 @@ async def test_menu_balance_clears_state(bot_settings, monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_menu_leaderboard_clears_state(monkeypatch) -> None:
-    monkeypatch.setattr(
-        menu_module, "build_leaderboard_text", _async_return("LEADERBOARD_SCREEN")
-    )
-    message, sent = make_message("🏆 Leaderboard")
+    delivered: list[tuple] = []
+
+    async def fake_send(message, session):
+        delivered.append((message, session))
+
+    monkeypatch.setattr(menu_module, "send_weekly_leaderboard", fake_send)
+    message, _ = make_message("🏆 Leaderboard")
     state = FakeState(state="WithdrawStates:entering_amount")
+    session = FakeSession()
 
     await menu_module.menu_leaderboard(
-        message=message, state=state, session=FakeSession(), user=_user()
+        message=message, state=state, session=session, user=_user()
     )
     assert state.cleared == 1
-    assert sent[0]["text"] == "LEADERBOARD_SCREEN"
-    assert _callbacks(sent[0]["reply_markup"]) == ["refresh:leaderboard", "nav:home"]
+    assert delivered == [(message, session)]
 
 
 def _async_return(value):

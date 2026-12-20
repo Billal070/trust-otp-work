@@ -1,4 +1,4 @@
-"""🏆 Leaderboard refresh callback."""
+"""🏆 Weekly Top-5 leaderboard refresh callback."""
 
 from __future__ import annotations
 
@@ -8,9 +8,8 @@ from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.user_bot.constants import CB_REFRESH_LEADERBOARD
-from app.user_bot.keyboards.inline import leaderboard_keyboard
-from app.user_bot.utils import answer_callback, safe_edit
-from app.user_bot.views import build_leaderboard_text
+from app.user_bot.leaderboard import send_weekly_leaderboard
+from app.user_bot.utils import answer_callback
 
 router = Router(name="leaderboard")
 
@@ -22,9 +21,6 @@ async def cb_refresh_leaderboard(
     session: AsyncSession,
 ) -> None:
     await state.clear()
-    await safe_edit(
-        call,
-        await build_leaderboard_text(session, call.from_user.id),
-        leaderboard_keyboard(),
-    )
+    if call.message is not None:
+        await send_weekly_leaderboard(call.message, session)
     await answer_callback(call, "🔄 Updated!")

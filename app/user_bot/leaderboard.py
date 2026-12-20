@@ -1,0 +1,147 @@
+"""Weekly Top-5 OTP leaderboard rendered as a Telegram Rich Message table."""
+
+from __future__ import annotations
+
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import (
+    InputRichBlockBlockQuotation,
+    InputRichBlockParagraph,
+    InputRichBlockSectionHeading,
+    InputRichBlockTable,
+    InputRichMessage,
+    Message,
+    RichBlockTableCell,
+    RichTextBold,
+    RichTextCode,
+    RichTextCustomEmoji,
+    RichTextItalic,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.db.repositories.user_repo import (
+    WeeklyTopUser,
+    format_leaderboard_name,
+    get_weekly_top_otp_users,
+)
+from app.emojis import PREMIUM_EMOJI_MAP
+from app.user_bot.keyboards.inline import leaderboard_keyboard
+from app.utils import esc
+
+MEDALS = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+FOOTER_TEXT = "⚡ Top 5 users with the most OTPs this week."
+EMPTY_TEXT = "No OTPs recorded in the last 7 days yet."
+
+
+def _medal(position: int, *, premium_emojis: bool):
+    medal = MEDALS[position - 1]
+    if premium_emojis and medal in PREMIUM_EMOJI_MAP:
+        return RichTextCustomEmoji(
+            custom_emoji_id=PREMIUM_EMOJI_MAP[medal],
+            alternative_text=medal,
+        )
+    return medal
+
+
+def _cell(
+    text,
+    *,
+    align: str = "center",
+    is_header: bool = False,
+) -> RichBlockTableCell:
+    return RichBlockTableCell(
+        align=align,
+        valign="middle",
+        text=text,
+        is_header=is_header or None,
+    )
+
+
+def _otp_label(count: int) -> str:
+    return f"{count} OTP" if count == 1 else f"{count} OTPs"
+
+
+def build_weekly_leaderboard_rich(
+    entries: list[WeeklyTopUser] | tuple[WeeklyTopUser, ...],
+    *,
+    premium_emojis: bool = True,
+) -> InputRichMessage:
+    """Build the exact 3-column weekly leaderboard rich message."""
+    blocks = [
+        InputRichBlockSectionHeading(
+            text=RichTextBold(text="🏆 LEADERBOARD"), size=1
+        )
+    ]
+    if entries:
+        header = [
+            _cell(RichTextBold(text="#"), is_header=True),
+            _cell(RichTextBold(text="Name"), is_header=True),
+            _cell(RichTextBold(text="Total OTP"), is_header=True),
+        ]
+        rows = [header]
+        for position, entry in enumerate(entries[:5], start=1):
+            name = format_leaderboard_name(entry.full_name, entry.username)
+            rows.append(
+                [
+                    _cell(_medal(position, premium_emojis=premium_emojis)),
+                    _cell(RichTextBold(text=name), align="left"),
+                    _cell(RichTextCode(text=_otp_label(entry.otp_count)), align="right"),
+                ]
+            )
+        blocks.append(InputRichBlockTable(cells=rows, is_bordered=True))
+    else:
+        blocks.append(
+            InputRichBlockParagraph(text=RichTextItalic(text=EMPTY_TEXT))
+        )
+    blocks.append(
+        InputRichBlockBlockQuotation(
+            blocks=[
+                InputRichBlockParagraph(
+                    text=RichTextItalic(text=FOOTER_TEXT)
+                )
+            ]
+        )
+    )
+    return InputRichMessage(blocks=blocks)
+
+
+def build_weekly_leaderboard_html(
+    entries: list[WeeklyTopUser] | tuple[WeeklyTopUser, ...],
+) -> str:
+    """HTML fallback used when Telegram rejects the rich payload."""
+    lines = ["🏆 <b>WEEKLY LEADERBOARD</b>", ""]
+    if entries:
+        for position, entry in enumerate(entries[:5], start=1):
+            name = format_leaderboard_name(entry.full_name, entry.username)
+            lines.append(
+                f"{MEDALS[position - 1]} <b>{esc(name)}</b> — "
+                f"<code>{_otp_label(entry.otp_count)}</code>"
+            )
+    else:
+        lines.append(f"<i>{EMPTY_TEXT}</i>")
+    lines.extend(["", f"<i>{FOOTER_TEXT}</i>"])
+    return "\n".join(lines)
+
+
+async def send_weekly_leaderboard(
+    message: Message,
+    session: AsyncSession,
+    *,
+    premium_emojis: bool | None = None,
+) -> InputRichMessage:
+    """Send the rich leaderboard, falling back to HTML on Telegram errors."""
+    if premium_emojis is None:
+        premium_emojis = get_settings().premium_emojis_enabled
+    entries = await get_weekly_top_otp_users(session, days=7, limit=5)
+    rich = build_weekly_leaderboard_rich(
+        entries, premium_emojis=premium_emojis
+    )
+    try:
+        await message.answer_rich(rich, reply_markup=leaderboard_keyboard())
+    except TelegramBadRequest:
+        await message.answer(
+            build_weekly_leaderboard_html(entries),
+            reply_markup=leaderboard_keyboard(),
+            parse_mode="HTML",
+        )
+    return rich

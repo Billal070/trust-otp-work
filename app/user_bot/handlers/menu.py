@@ -24,12 +24,12 @@ from app.user_bot.constants import (
 from app.user_bot.keyboards.inline import (
     balance_keyboard,
     home_keyboard,
-    leaderboard_keyboard,
     services_keyboard,
     support_prompt_keyboard,
     traffic_keyboard,
 )
 from app.user_bot.keyboards.reply import main_menu_keyboard
+from app.user_bot.leaderboard import send_weekly_leaderboard
 from app.user_bot.states import SupportStates
 from app.emojis import plain_button_text
 from app.user_bot.utils import answer_callback, safe_edit, telegram_full_name
@@ -37,7 +37,6 @@ from app.user_bot.views import (
     HOME_TEXT,
     SUPPORT_PROMPT_TEXT,
     build_balance_text,
-    build_leaderboard_text,
     build_services_text,
     build_traffic_text,
     build_welcome_text,
@@ -148,11 +147,7 @@ async def menu_leaderboard(
     user: User,
 ) -> None:
     await state.clear()
-    await message.answer(
-        await build_leaderboard_text(session, user.telegram_id),
-        reply_markup=leaderboard_keyboard(),
-        parse_mode="HTML",
-    )
+    await send_weekly_leaderboard(message, session)
 
 
 @router.message(F.text == plain_button_text(BTN_SUPPORT))

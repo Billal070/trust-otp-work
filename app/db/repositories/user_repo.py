@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import User, WithdrawRequest, WithdrawStatus
+from app.db.models import OTPLog, User, WithdrawRequest, WithdrawStatus
 from app.db.transaction import atomic
 from app.utils import quantize_money, to_decimal
 
@@ -96,6 +98,70 @@ async def get_user_rank(session: AsyncSession, telegram_id: int) -> int:
         select(ranked.c.rank).where(ranked.c.telegram_id == telegram_id)
     )
     return int(rank) if rank is not None else 0
+
+
+@dataclass(frozen=True, slots=True)
+class WeeklyTopUser:
+    user_id: int
+    full_name: str | None
+    username: str | None
+    otp_count: int
+
+
+def format_leaderboard_name(
+    full_name: str | None, username: str | None = None
+) -> str:
+    """First word of the name, else the username (no @), else ``User``."""
+    name = " ".join((full_name or "").split())
+    if name:
+        return name.split(" ", 1)[0]
+    handle = (username or "").strip().lstrip("@")
+    return handle or "User"
+
+
+async def get_weekly_top_otp_users(
+    session: AsyncSession,
+    *,
+    days: int = 7,
+    limit: int = 5,
+    now: datetime | None = None,
+) -> list[WeeklyTopUser]:
+    """Top users by credited OTP count inside the rolling ``days`` window."""
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    cutoff = moment.astimezone(timezone.utc) - timedelta(days=max(1, int(days)))
+
+    otp_count = func.count(OTPLog.id).label("otp_count")
+    first_log = func.min(OTPLog.id).label("first_log")
+    stmt = (
+        select(
+            User.telegram_id,
+            User.full_name,
+            User.username,
+            otp_count,
+            first_log,
+        )
+        .join(User, User.telegram_id == OTPLog.user_id)
+        .where(
+            OTPLog.user_id.is_not(None),
+            OTPLog.credited_at.is_not(None),
+            OTPLog.credited_at >= cutoff,
+        )
+        .group_by(User.telegram_id, User.full_name, User.username)
+        .order_by(otp_count.desc(), first_log.asc())
+        .limit(max(1, int(limit)))
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        WeeklyTopUser(
+            user_id=int(row.telegram_id),
+            full_name=row.full_name,
+            username=row.username,
+            otp_count=int(row.otp_count),
+        )
+        for row in rows
+    ]
 
 
 async def get_total_withdrawn(session: AsyncSession, telegram_id: int) -> Decimal:
