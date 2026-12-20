@@ -306,7 +306,7 @@ def range_delete_confirm_keyboard(range_key: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _button(
-                    "✅ Confirm Delete",
+                    "🗑️ Confirm Delete",
                     f"{CB_RANGE_CONFIRM_PREFIX}{range_key}",
                     "danger",
                 )
