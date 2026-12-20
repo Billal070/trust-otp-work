@@ -19,9 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User, WithdrawRequest
 from app.db.repositories import wallet_repo
-from app.emojis import payment_method_icon_html
+from app.emojis import (
+    PREMIUM_EMOJI_MAP,
+    get_payment_method_custom_emoji_id,
+    payment_method_icon_html,
+)
 from app.services.settings_service import BotSettings
 from app.user_bot.keyboards.inline import wallet_dashboard_keyboard
+from app.user_bot.rich_helpers import rich_custom_emoji, rich_emoji_label
 from app.utils import esc, format_utc
 
 FOOTER = "⚠️ Double-check your wallet! Wrong details = no refund."
@@ -36,19 +41,20 @@ def build_wallet_dashboard_rich(
 ) -> InputRichMessage:
     rows = [
         [
-            _cell(RichTextBold(text="📌 User ID")),
+            _cell(rich_emoji_label("📌", "User ID")),
             _cell(RichTextCode(text=str(user.telegram_id)), align="right"),
         ],
         [
-            _cell(RichTextBold(text="💵 Available Balance")),
+            _cell(rich_emoji_label("💸", "Available Balance")),
             _cell(RichTextBold(text=f"{user.balance_bdt:.2f}৳"), align="right"),
         ],
     ]
     if methods:
         for name, address in methods:
+            brand_id = get_payment_method_custom_emoji_id(name)
             rows.append(
                 [
-                    _cell(RichTextBold(text=name)),
+                    _cell(rich_emoji_label(brand_id or "💵", name)),
                     _cell(
                         RichTextCode(text=address or "Not Set"),
                         align="right",
@@ -58,7 +64,7 @@ def build_wallet_dashboard_rich(
     else:
         rows.append(
             [
-                _cell(RichTextBold(text="Payment methods")),
+                _cell(rich_emoji_label("💵", "Payment methods")),
                 _cell(RichTextCode(text="None enabled"), align="right"),
             ]
         )
@@ -66,12 +72,20 @@ def build_wallet_dashboard_rich(
     return InputRichMessage(
         blocks=[
             InputRichBlockSectionHeading(
-                text=RichTextBold(text="💎 USER WALLET DASHBOARD"), size=1
+                text=rich_emoji_label("💎", "USER WALLET DASHBOARD"), size=1
             ),
             InputRichBlockTable(cells=rows, is_bordered=True),
             InputRichBlockBlockQuotation(
                 blocks=[
-                    InputRichBlockParagraph(text=RichTextItalic(text=FOOTER))
+                    InputRichBlockParagraph(
+                        text=[
+                            rich_custom_emoji(
+                                PREMIUM_EMOJI_MAP.get("⚠️"), "⚠️"
+                            ),
+                            " ",
+                            RichTextItalic(text=FOOTER),
+                        ]
+                    )
                 ]
             ),
         ]

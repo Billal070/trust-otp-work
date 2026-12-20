@@ -26,6 +26,7 @@ from app.db.repositories.user_repo import (
 )
 from app.emojis import PREMIUM_EMOJI_MAP
 from app.user_bot.keyboards.inline import leaderboard_keyboard
+from app.user_bot.rich_helpers import rich_custom_emoji, rich_emoji_label
 from app.utils import esc
 
 MEDALS = ("👑", "🥈", "🥉", "4️⃣", "5️⃣")
@@ -69,7 +70,7 @@ def build_weekly_leaderboard_rich(
     """Build the exact 3-column weekly leaderboard rich message."""
     blocks = [
         InputRichBlockSectionHeading(
-            text=RichTextBold(text="🏆 LEADERBOARD"), size=1
+            text=rich_emoji_label("🏆", "LEADERBOARD"), size=1
         )
     ]
     if entries:
@@ -97,7 +98,13 @@ def build_weekly_leaderboard_rich(
         InputRichBlockBlockQuotation(
             blocks=[
                 InputRichBlockParagraph(
-                    text=RichTextItalic(text=FOOTER_TEXT)
+                    text=[
+                        rich_custom_emoji(
+                            PREMIUM_EMOJI_MAP.get("⭐"), "⭐"
+                        ),
+                        " ",
+                        RichTextItalic(text=FOOTER_TEXT),
+                    ]
                 )
             ]
         )

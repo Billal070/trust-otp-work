@@ -18,7 +18,7 @@ from aiogram.types import (
 
 from app.db.models import User, WithdrawRequest, WithdrawStatus
 from app.db.repositories import wallet_repo
-from app.emojis import get_payment_method_custom_emoji_id
+from app.emojis import PREMIUM_EMOJI_MAP, get_payment_method_custom_emoji_id
 from app.user_bot.handlers import wallet as wallet_handler
 from app.user_bot.keyboards.inline import (
     set_wallet_methods_keyboard,
@@ -68,33 +68,78 @@ def test_payment_method_brand_regex(method, expected) -> None:
     assert get_payment_method_custom_emoji_id(method) == expected
 
 
+def _emoji_ids(node) -> list[str]:
+    from aiogram.types import RichTextCustomEmoji
+
+    if isinstance(node, RichTextCustomEmoji):
+        return [node.custom_emoji_id]
+    if isinstance(node, (list, tuple)):
+        return [emoji_id for item in node for emoji_id in _emoji_ids(item)]
+    child = getattr(node, "text", None)
+    return _emoji_ids(child) if child is not None else []
+
+
+def _label_text(node) -> str:
+    if isinstance(node, str):
+        return node
+    if isinstance(node, (list, tuple)):
+        return "".join(_label_text(item) for item in node)
+    child = getattr(node, "text", None)
+    return _label_text(child) if child is not None else ""
+
+
 def test_wallet_dashboard_rich_pydantic_and_four_colored_buttons() -> None:
     user = _user()
-    methods = [("bKash", "01711111111"), ("Binance", None)]
+    methods = [
+        ("bKash", "01711111111"),
+        ("Binance", None),
+        ("Rocket", "018"),
+        ("Nagad", None),
+    ]
     rich = build_wallet_dashboard_rich(user, methods)
     assert isinstance(rich, InputRichMessage)
 
     heading, table, footer = rich.blocks
     assert isinstance(heading, InputRichBlockSectionHeading)
-    assert heading.text.text == "💎 USER WALLET DASHBOARD"
+    assert _emoji_ids(heading.text) == [PREMIUM_EMOJI_MAP["💎"]]
+    assert "USER WALLET DASHBOARD" in _label_text(heading.text)
+    assert not isinstance(heading.text, str)
+    assert "<tg-emoji" not in str(heading.text)
+
     assert isinstance(table, InputRichBlockTable)
     assert table.is_bordered is True
-    assert len(table.cells) == 4
+    assert len(table.cells) == 6
     assert all(len(row) == 2 for row in table.cells)
 
-    assert isinstance(table.cells[0][0].text, RichTextBold)
-    assert table.cells[0][0].text.text == "📌 User ID"
+    assert _emoji_ids(table.cells[0][0].text) == [PREMIUM_EMOJI_MAP["📌"]]
+    assert "User ID" in _label_text(table.cells[0][0].text)
     assert isinstance(table.cells[0][1].text, RichTextCode)
     assert table.cells[0][1].text.text == "555"
+
+    assert _emoji_ids(table.cells[1][0].text) == [
+        PREMIUM_EMOJI_MAP["💸"]
+    ]
+    assert "Available Balance" in _label_text(table.cells[1][0].text)
     assert isinstance(table.cells[1][1].text, RichTextBold)
     assert table.cells[1][1].text.text == "12.34৳"
-    assert table.cells[2][0].text.text == "bKash"
-    assert table.cells[2][1].text.text == "01711111111"
-    assert table.cells[3][0].text.text == "Binance"
-    assert table.cells[3][1].text.text == "Not Set"
+
+    expected_methods = [
+        ("bKash", "6237975191784266396", "01711111111"),
+        ("Binance", "6237610939902858402", "Not Set"),
+        ("Rocket", "6235655011796261649", "018"),
+        ("Nagad", "6235336389647407554", "Not Set"),
+    ]
+    for row, (name, expected_id, address) in zip(
+        table.cells[2:], expected_methods, strict=True
+    ):
+        assert _emoji_ids(row[0].text) == [expected_id]
+        assert name in _label_text(row[0].text)
+        assert row[1].text.text == address
 
     assert isinstance(footer, InputRichBlockBlockQuotation)
-    assert "Double-check your wallet" in footer.blocks[0].text.text
+    footer_text = footer.blocks[0].text
+    assert _emoji_ids(footer_text) == [PREMIUM_EMOJI_MAP["⚠️"]]
+    assert "Double-check your wallet" in _label_text(footer_text)
 
     buttons = [
         button
@@ -157,7 +202,8 @@ async def test_wallet_persists_across_payment_method_disable_and_enable(
             rich = build_wallet_dashboard_rich(await session.get(User, 555), methods)
             table = rich.blocks[1]
             labels = [
-                row[0].text.text for row in table.cells[2:]
+                _label_text(row[0].text).strip()
+                for row in table.cells[2:]
             ]
             assert "bKash" not in labels
             assert "Nagad" in labels
@@ -175,7 +221,9 @@ async def test_wallet_persists_across_payment_method_disable_and_enable(
             rich = build_wallet_dashboard_rich(await session.get(User, 555), methods)
             table = rich.blocks[1]
             bkash_row = next(
-                row for row in table.cells if row[0].text.text == "bKash"
+                row
+                for row in table.cells
+                if "bKash" in _label_text(row[0].text)
             )
             assert bkash_row[1].text.text == "01711111111"
 

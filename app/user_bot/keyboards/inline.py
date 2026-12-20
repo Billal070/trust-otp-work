@@ -226,27 +226,26 @@ def balance_keyboard() -> InlineKeyboardMarkup:
 def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
     from urllib.parse import quote
 
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            styled_inline_btn(
-                "📎 Copy Invite Link",
-                "success",
-                copy_text=CopyTextButton(text=invite_link),
-            )
-        ]
-    ]
+    copy_button = styled_inline_btn(
+        "✅ Copy Invite Link",
+        "success",
+        copy_text=CopyTextButton(text=invite_link),
+    )
+    first_row = [copy_button]
     if invite_link:
-        rows.append(
-            [
-                styled_inline_btn(
-                    "📤 Share Link",
-                    "primary",
-                    url=f"https://t.me/share/url?url={quote(invite_link, safe='')}",
-                )
-            ]
+        first_row.append(
+            styled_inline_btn(
+                "🌐 Share Link",
+                "primary",
+                url=f"https://t.me/share/url?url={quote(invite_link, safe='')}",
+            )
         )
-    rows.append([back_button(CB_NAV_BALANCE)])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            first_row,
+            [back_button(CB_NAV_BALANCE)],
+        ]
+    )
 
 
 def wallet_dashboard_keyboard() -> InlineKeyboardMarkup:

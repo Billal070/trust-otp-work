@@ -7,6 +7,16 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import SendRichMessage
+from aiogram.types import (
+    Chat,
+    InputRichBlockBlockQuotation,
+    InputRichBlockTable,
+    InputRichMessage,
+    Message,
+    User as TgUser,
+)
 from sqlalchemy import select
 
 from app.admin_bot.actions import apply_withdraw_decision
@@ -17,6 +27,7 @@ from app.db.models import (
     WithdrawRequest,
     WithdrawStatus,
 )
+from app.emojis import PREMIUM_EMOJI_MAP
 from app.services.otp_formatting import set_user_bot_username
 from app.services.referrals import (
     EVENT_VERIFY_BONUS,
@@ -29,7 +40,6 @@ from tests.helpers import (
     FakeBot,
     FakeState,
     make_callback,
-    make_editable_message,
     make_message,
 )
 
@@ -70,6 +80,45 @@ def _otp(user_id: int, index: int) -> OTPLog:
         reward_bdt=Decimal("2.00"),
         credited_at=NOW + timedelta(minutes=index),
     )
+
+
+def _rich_text(node) -> str:
+    if isinstance(node, str):
+        return node
+    if isinstance(node, (list, tuple)):
+        return "".join(_rich_text(item) for item in node)
+    child = getattr(node, "text", None)
+    return _rich_text(child) if child is not None else ""
+
+
+def _rich_message(user_id: int = 111, *, fail_rich: bool = False):
+    rich: list = []
+    kwargs_holder: list[dict] = []
+    html: list[dict] = []
+
+    class FakeRichMessage(Message):
+        async def answer_rich(self, rich_message, **kwargs):
+            if fail_rich:
+                raise TelegramBadRequest(
+                    method=SendRichMessage(
+                        chat_id=user_id, rich_message=rich_message
+                    ),
+                    message="Bad Request: rich message rejected",
+                )
+            rich.append(rich_message)
+            kwargs_holder.append(kwargs)
+
+        async def answer(self, text: str, **kwargs):
+            html.append({"text": text, **kwargs})
+
+    message = FakeRichMessage(
+        message_id=1,
+        date=datetime.now(timezone.utc),
+        chat=Chat(id=user_id, type="private"),
+        from_user=TgUser(id=user_id, is_bot=False, first_name="Admin"),
+        text="rich",
+    )
+    return message, rich, kwargs_holder, html
 
 
 @pytest.mark.asyncio
@@ -315,35 +364,79 @@ async def test_referral_dashboard_shows_live_stats_and_styled_buttons() -> None:
             )
             async with factory() as session:
                 user = await session.get(User, 111)
-                msg, edits = make_editable_message(chat_id=111)
+                message, rich_holder, kwargs_holder, html = _rich_message()
                 callback, answered = make_callback(
-                    "ref:dashboard", user_id=111, message=msg
+                    "ref:dashboard", user_id=111, message=message
                 )
                 await referrals_handler.cb_refer(
                     callback, state=FakeState(), session=session, user=user
                 )
-                text = edits[-1]["text"]
-                assert "https://t.me/TrustTestBot?start=ref_111" in text
-                assert "Total Referred Users:</b> 2" in text
-                assert "Verified Referrals (10+ OTPs):</b> 1" in text
-                assert "Total Referral Earnings:</b> 7.00৳" in text
-                assert "+2.00৳" in text
-                assert "5%" in text
+                assert html == []
+                rich = rich_holder[0]
+                assert isinstance(rich, InputRichMessage)
+                heading, table, footer = rich.blocks
+                assert "REFERRAL DASHBOARD" in _rich_text(heading.text)
+                assert isinstance(table, InputRichBlockTable)
+                assert table.is_bordered is True
+                assert len(table.cells) == 4
+                assert all(len(row) == 2 for row in table.cells)
+                assert [row[1].text.text for row in table.cells] == [
+                    "2",
+                    "1",
+                    "7.00৳",
+                    "https://t.me/TrustTestBot?start=ref_111",
+                ]
+                assert isinstance(footer, InputRichBlockBlockQuotation)
+                quote = "\n".join(
+                    _rich_text(block.text) for block in footer.blocks
+                )
+                assert "How It Works" in quote
+                assert "10 OTPs" in quote
+                assert "+2.00৳" in quote
+                assert "5%" in quote
 
-                keyboard = edits[-1]["reply_markup"]
-                buttons = [button for row in keyboard.inline_keyboard for button in row]
+                keyboard = kwargs_holder[0]["reply_markup"]
+                buttons = [
+                    button
+                    for row in keyboard.inline_keyboard
+                    for button in row
+                ]
+                assert len(buttons) == 3
                 assert all(button.style is not None for button in buttons)
-                copy_btn = buttons[0]
+                copy_btn, share, back = buttons
                 assert copy_btn.copy_text.text == (
                     "https://t.me/TrustTestBot?start=ref_111"
                 )
                 assert copy_btn.style == "success"
-                assert copy_btn.icon_custom_emoji_id == "5859270552153231910"
-                share = buttons[1]
+                assert copy_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
                 assert share.url.startswith("https://t.me/share/url?url=")
                 assert "TrustTestBot" in share.url
                 assert share.style == "primary"
-                assert buttons[-1].style == "danger"
+                assert back.style == "danger"
                 assert answered[-1]["show_alert"] is False
+    finally:
+        set_user_bot_username(None)
+
+
+@pytest.mark.asyncio
+async def test_referral_dashboard_falls_back_to_html_on_rich_error() -> None:
+    set_user_bot_username("TrustTestBot")
+    try:
+        async with sqlite_factory() as factory:
+            await seed_rows(factory, _user(111, "Alice", username="alice"))
+            async with factory() as session:
+                user = await session.get(User, 111)
+                message, rich, _, html = _rich_message(fail_rich=True)
+                callback, _ = make_callback(
+                    "ref:dashboard", user_id=111, message=message
+                )
+                await referrals_handler.cb_refer(
+                    callback, state=FakeState(), session=session, user=user
+                )
+                assert rich == []
+                assert len(html) == 1
+                assert "REFERRAL DASHBOARD" in html[0]["text"]
+                assert "How It Works" in html[0]["text"]
+                assert html[0]["parse_mode"] == "HTML"
     finally:
         set_user_bot_username(None)

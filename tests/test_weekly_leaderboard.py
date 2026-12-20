@@ -110,6 +110,15 @@ def test_first_word_leaderboard_name(
     assert format_leaderboard_name(full_name, username) == expected
 
 
+def _rich_text(node) -> str:
+    if isinstance(node, str):
+        return node
+    if isinstance(node, (list, tuple)):
+        return "".join(_rich_text(item) for item in node)
+    child = getattr(node, "text", None)
+    return _rich_text(child) if child is not None else ""
+
+
 def _entries() -> list[WeeklyTopUser]:
     return [
         WeeklyTopUser(1, "Mushfik Rahman", "mushfik", 12),
@@ -126,8 +135,8 @@ def test_rich_leaderboard_has_three_columns_header_and_footer() -> None:
 
     heading, table, footer = rich.blocks
     assert isinstance(heading, InputRichBlockSectionHeading)
-    assert isinstance(heading.text, RichTextBold)
-    assert heading.text.text == "🏆 LEADERBOARD"
+    assert not isinstance(heading.text, str)
+    assert "LEADERBOARD" in _rich_text(heading.text)
 
     assert isinstance(table, InputRichBlockTable)
     assert table.is_bordered is True
@@ -161,7 +170,7 @@ def test_rich_leaderboard_has_three_columns_header_and_footer() -> None:
     assert isinstance(footer, InputRichBlockBlockQuotation)
     quote = footer.blocks[0]
     assert isinstance(quote, InputRichBlockParagraph)
-    assert "Top 5 users" in quote.text.text
+    assert "Top 5 users" in _rich_text(quote.text)
 
 
 def test_rich_leaderboard_empty_state_has_no_table() -> None:
