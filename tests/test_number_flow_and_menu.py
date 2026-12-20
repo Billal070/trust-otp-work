@@ -460,9 +460,9 @@ async def test_cmd_start_sends_welcome_with_menu_and_inline_quick_start(
     assert len(sent) == 2
     welcome, quickstart = sent
 
-    assert "Welcome, New Name!" in welcome["text"]
-    assert "2.00 BDT" in welcome["text"]
-    assert "50.00 BDT" in welcome["text"]
+    assert "ᴡᴇʟᴄᴏᴍᴇ" in welcome["text"]
+    assert "New Name" in welcome["text"]
+    assert 'emoji-id="5247133031235329609"' in welcome["text"]
     assert isinstance(welcome["reply_markup"], ReplyKeyboardMarkup)
     layout = [[b.text for b in row] for row in welcome["reply_markup"].keyboard]
     assert layout == [

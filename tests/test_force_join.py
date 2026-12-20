@@ -182,7 +182,7 @@ async def test_verify_callback_unlocks_and_sends_welcome(bot_settings) -> None:
                 bot=bot,
             )
             assert answered[-1]["text"] == "✅ Verified! Welcome!"
-            assert any("Welcome" in item["text"] for item in edits)
+            assert any("ᴡᴇʟᴄᴏᴍᴇ" in item["text"] for item in edits)
             assert any(
                 item.get("reply_markup") is not None for item in edits
             )

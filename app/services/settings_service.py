@@ -16,13 +16,12 @@ from app.db.transaction import atomic
 logger = logging.getLogger(__name__)
 
 DEFAULT_WELCOME_MESSAGE = (
-    "👋 <b>Welcome, {full_name}!</b>\n\n"
-    "🚀 <b>Trust OTP</b> — virtual numbers &amp; real OTP rewards.\n\n"
-    "📲 Take a number, receive OTPs, and earn <b>{otp_reward_bdt} BDT</b> "
-    "for every successful OTP.\n"
-    "💸 Withdraw via bKash, Nagad or Binance once you reach "
-    "<b>{min_withdraw_bdt} BDT</b>.\n\n"
-    "Choose an option below to get started. 👇"
+    '<tg-emoji emoji-id="5247133031235329609">👋</tg-emoji> ᴡᴇʟᴄᴏᴍᴇ '
+    '<tg-emoji emoji-id="5211112665237175703">🧭</tg-emoji> {full_name}\n'
+    "ᴛʜɪꜱ ʙᴏᴛ ᴘʀᴏᴠɪᴅᴇꜱ ꜰʀᴇᴇ ᴠɪʀᴛᴜᴀʟ ɴᴜᴍʙᴇʀꜱ "
+    '<tg-emoji emoji-id="5787206511369391527">📱</tg-emoji> ꜰᴏʀ ꜱᴍꜱ ᴀɴᴅ ᴏᴛᴘ '
+    "ᴠᴇʀɪꜰɪᴄᴀᴛɪᴏɴ "
+    '<tg-emoji emoji-id="6300719046161604882">✅</tg-emoji>'
 )
 
 DEFAULT_OTP_REWARD_BDT = "2.00"

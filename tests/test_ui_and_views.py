@@ -318,8 +318,9 @@ def _user(**overrides):
 def test_welcome_and_services_text(bot_settings) -> None:
     text = views.build_welcome_text(_user(full_name="A <B>"), bot_settings)
     assert "A &lt;B&gt;" in text
-    assert "2.00 BDT" in text
-    assert "50.00 BDT" in text
+    assert "ᴡᴇʟᴄᴏᴍᴇ" in text
+    assert 'emoji-id="5247133031235329609"' in text
+    assert 'emoji-id="6300719046161604882"' in text
     assert "{" not in text
 
     services_text = views.build_services_text(bot_settings)
