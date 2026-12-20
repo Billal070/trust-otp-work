@@ -505,17 +505,24 @@ async def test_menu_support_enters_support_state() -> None:
 async def test_menu_live_traffic_clears_state_and_sends_traffic(
     bot_settings, monkeypatch
 ) -> None:
-    async def fake_traffic(session, settings=None):
-        return "TRAFFIC_SCREEN"
+    delivered: list[tuple] = []
 
-    monkeypatch.setattr(menu_module, "build_traffic_text", fake_traffic)
-    message, sent = make_message("📊 Live Traffic")
+    async def fake_traffic(message, session, settings):
+        delivered.append((message, session, settings))
+
+    monkeypatch.setattr(menu_module, "send_live_traffic", fake_traffic)
+    message, _ = make_message("📊 Live Traffic")
     state = FakeState(state="WithdrawStates:entering_amount")
+    session = FakeSession()
 
-    await menu_module.menu_live_traffic(message=message, state=state, session=FakeSession())
+    await menu_module.menu_live_traffic(
+        message=message,
+        state=state,
+        session=session,
+        settings=bot_settings,
+    )
     assert state.cleared == 1
-    assert sent[0]["text"] == "TRAFFIC_SCREEN"
-    assert _callbacks(sent[0]["reply_markup"]) == ["refresh:traffic", "nav:home"]
+    assert delivered == [(message, session, bot_settings)]
 
 
 @pytest.mark.asyncio

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,33 @@ class OTPProcessResult:
     credited_now: bool
     user_id: int | None
     reward_bdt: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class RangeTraffic:
+    range_name: str
+    otp_count: int
+
+
+async def get_range_traffic(
+    session: AsyncSession, *, since: datetime
+) -> list[RangeTraffic]:
+    """OTP counts per range since ``since`` (received/logged OTPs only)."""
+    count_col = func.count(OTPLog.id).label("otp_count")
+    stmt = (
+        select(OTPLog.range_name, count_col)
+        .where(OTPLog.api_time >= since)
+        .group_by(OTPLog.range_name)
+        .order_by(count_col.desc(), OTPLog.range_name.asc())
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        RangeTraffic(
+            range_name=(row.range_name or "Unknown Range"),
+            otp_count=int(row.otp_count),
+        )
+        for row in rows
+    ]
 
 
 async def _credit_log(

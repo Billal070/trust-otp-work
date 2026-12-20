@@ -217,7 +217,6 @@ def test_every_submenu_keyboard_has_back_button() -> None:
         ),
         "number": kb.number_keyboard(0, "n:1"),
         "released": kb.released_keyboard(),
-        "traffic": kb.traffic_keyboard(),
         "balance": kb.balance_keyboard(),
         "withdraw_methods": kb.withdraw_methods_keyboard(),
         "withdraw_account": kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD),
@@ -287,8 +286,7 @@ def test_balance_withdraw_and_support_keyboards() -> None:
 
 def test_traffic_and_leaderboard_keyboards_have_refresh() -> None:
     traffic = _rows(kb.traffic_keyboard())
-    assert traffic[0][0][1] == "refresh:traffic"
-    assert traffic[-1][0][1] == CB_HOME
+    assert traffic == [[("Refresh", "refresh:traffic")]]
     leaderboard = _rows(kb.leaderboard_keyboard())
     assert leaderboard[0][0][1] == "refresh:leaderboard"
     assert leaderboard[-1][0][1] == CB_HOME

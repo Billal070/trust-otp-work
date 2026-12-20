@@ -207,7 +207,6 @@ def traffic_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [_button(BTN_REFRESH, CB_REFRESH_TRAFFIC, "success")],
-            [back_button(CB_HOME)],
         ]
     )
 

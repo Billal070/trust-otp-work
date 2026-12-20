@@ -27,11 +27,11 @@ from app.user_bot.keyboards.inline import (
     home_keyboard,
     services_keyboard,
     support_prompt_keyboard,
-    traffic_keyboard,
 )
 from app.user_bot.keyboards.reply import main_menu_keyboard
 from app.user_bot.leaderboard import send_weekly_leaderboard
 from app.user_bot.states import SupportStates
+from app.user_bot.traffic_dashboard import send_live_traffic
 from app.user_bot.wallet import send_wallet_dashboard
 from app.emojis import plain_button_text
 from app.user_bot.utils import answer_callback, safe_edit, telegram_full_name
@@ -40,7 +40,6 @@ from app.user_bot.views import (
     HOME_TEXT,
     SUPPORT_PROMPT_TEXT,
     build_services_text,
-    build_traffic_text,
     build_welcome_text,
 )
 
@@ -156,11 +155,7 @@ async def menu_live_traffic(
     settings: BotSettings | None = None,
 ) -> None:
     await state.clear()
-    await message.answer(
-        await build_traffic_text(session, settings),
-        reply_markup=traffic_keyboard(),
-        parse_mode="HTML",
-    )
+    await send_live_traffic(message, session, settings)
 
 
 @router.message(F.text == plain_button_text(BTN_BALANCE))
