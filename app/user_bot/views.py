@@ -16,12 +16,14 @@ from app.db.repositories import (
     withdraw_repo,
 )
 from app.bd_time import format_bd_datetime
-from app.config import get_settings
 from app.db.repositories.number_repo import RangeOption
-from app.emojis import payment_method_icon_html
+from app.emojis import (
+    PREMIUM_EMOJI_MAP,
+    payment_method_icon_html,
+    premium_emoji_html,
+)
 from app.premium_emoji_data import WITHDRAW_HISTORY_EMOJI_IDS
 from app.services.settings_service import BotSettings
-from app.user_bot.utils import method_emoji
 from app.utils import (
     esc,
     format_bdt,
@@ -268,7 +270,7 @@ def build_withdraw_account_prompt(method: str) -> str:
     else:
         detail = f"Enter your <b>{esc(method)}</b> account details."
     return (
-        f"💳 <b>{method_emoji(method)} {esc(method)} Withdrawal</b>\n"
+        f"💳 <b>{payment_method_icon_html(method)} {esc(method)} Withdrawal</b>\n"
         "<b>Step 2 of 3 · Account details</b>\n\n"
         f"{detail}\n\n"
         "⚠️ <i>Please double-check the details — withdrawals cannot be reversed.</i>"
@@ -281,7 +283,7 @@ def build_withdraw_amount_prompt(
     return (
         "💰 <b>Withdraw Amount</b>\n"
         "<b>Step 3 of 3 · Enter the amount</b>\n\n"
-        f"🏦 <b>Method:</b> {method_emoji(method)} {esc(method)}\n"
+        f"🏦 <b>Method:</b> {payment_method_icon_html(method)} {esc(method)}\n"
         f"📝 <b>Account:</b> <code>{esc(account_info)}</code>\n"
         f"💵 <b>Available:</b> <code>{format_bdt(balance)} BDT</code>\n"
         f"📉 <b>Minimum:</b> <code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>\n\n"
@@ -290,23 +292,40 @@ def build_withdraw_amount_prompt(
 
 
 def build_withdraw_success_text(request: WithdrawRequest) -> str:
+    icons = {
+        "submitted": premium_emoji_html(PREMIUM_EMOJI_MAP.get("✉️"), "✉️"),
+        "request": premium_emoji_html(
+            WITHDRAW_HISTORY_EMOJI_IDS["status_prefix"], "🔹"
+        ),
+        "account": premium_emoji_html(
+            WITHDRAW_HISTORY_EMOJI_IDS["payout"], "💳"
+        ),
+        "amount": premium_emoji_html(PREMIUM_EMOJI_MAP.get("💸"), "💸"),
+        "calendar": premium_emoji_html(
+            WITHDRAW_HISTORY_EMOJI_IDS["calendar"], "📅"
+        ),
+        "pending": premium_emoji_html(PREMIUM_EMOJI_MAP.get("❗️"), "❗️"),
+    }
     return (
-        "✅ <b>Withdrawal Request Submitted!</b>\n"
+        f"{icons['submitted']} <b>Withdrawal Request Submitted!</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"🆔 <b>Request ID:</b> <code>#{request.id}</code>\n"
-        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}\n"
-        f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>\n"
-        f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>\n"
-        "📌 <b>Status:</b> ⏳ Pending\n\n"
+        f"{icons['request']} <b>Request ID:</b> <code>#{request.id}</code>\n"
+        f"{payment_method_icon_html(request.method)} <b>Method:</b> "
+        f"{esc(request.method)}\n"
+        f"{icons['account']} <b>Account:</b> "
+        f"<code>{esc(request.account_info)}</code>\n"
+        f"{icons['amount']} <b>Amount:</b> "
+        f"<code>{format_bdt(request.amount_bdt)} BDT</code>\n"
+        f"{icons['pending']} <b>Status:</b> Pending\n"
+        f"{icons['calendar']} "
+        f"{esc(format_bd_datetime(request.created_at))}\n\n"
         "<i>Your request is pending admin review. The amount has been deducted "
         "from your balance and will be processed shortly.</i>"
     )
 
 
 def _history_icon(emoji_id: str, fallback: str) -> str:
-    if not get_settings().premium_emojis_enabled:
-        return fallback
-    return f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
+    return premium_emoji_html(emoji_id, fallback)
 
 
 async def build_withdraw_history_text(
@@ -467,7 +486,7 @@ def build_withdraw_admin_card(request: WithdrawRequest, user: User | None) -> st
         f"👤 <b>User:</b> {who}\n"
         f"🪪 <b>User ID:</b> <code>{request.user_id}</code>\n"
         f"🔗 <b>Username:</b> {username}\n"
-        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}\n"
+        f"🏦 <b>Method:</b> {payment_method_icon_html(request.method)} {esc(request.method)}\n"
         f"📝 <b>Account Info:</b> <code>{esc(request.account_info)}</code>\n"
         f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>\n"
         f"🕒 <b>Requested:</b> {esc(format_utc(request.created_at))}\n\n"

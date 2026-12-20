@@ -71,6 +71,13 @@ def service_brand_icon_html(
     return fallback
 
 
+def premium_emoji_html(emoji_id: str | None, fallback: str) -> str:
+    """Render one custom emoji as ``<tg-emoji>`` when enabled."""
+    if not get_settings().premium_emojis_enabled or not emoji_id:
+        return fallback
+    return f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
+
+
 _PAYMENT_BRAND_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(pattern, re.IGNORECASE), emoji_id)
     for pattern, emoji_id in PAYMENT_METHOD_BRAND_PATTERNS.values()
@@ -93,12 +100,18 @@ def get_payment_method_custom_emoji_id(
 def payment_method_icon_html(
     method_name: str | None, fallback: str = "💵"
 ) -> str:
-    """Brand icon as ``<tg-emoji>`` HTML for a payment method."""
+    """Brand icon as ``<tg-emoji>`` HTML for a payment method.
+
+    Unmatched custom methods fall back to the registered 💵 premium emoji.
+    """
     if not get_settings().premium_emojis_enabled:
         return fallback
     emoji_id = get_payment_method_custom_emoji_id(method_name)
     if emoji_id:
         return f'<tg-emoji emoji-id="{emoji_id}">🔹</tg-emoji>'
+    fallback_id = PREMIUM_EMOJI_MAP.get(fallback)
+    if fallback_id:
+        return f'<tg-emoji emoji-id="{fallback_id}">{fallback}</tg-emoji>'
     return fallback
 
 
@@ -363,6 +376,7 @@ __all__ = [
     "normalize_emoji",
     "plain_button_text",
     "payment_method_icon_html",
+    "premium_emoji_html",
     "register_premium_emoji_middleware",
     "service_brand_icon_html",
 ]

@@ -88,14 +88,6 @@ def display_user(user_id: int, username: str | None, full_name: str | None) -> s
     return f"{esc(name)}{esc(handle)} · <code>{user_id}</code>"
 
 
-def method_emoji(method: str) -> str:
-    return {
-        "bKash": "🩷",
-        "Nagad": "🧡",
-        "Binance": "💛",
-    }.get(method, "💳")
-
-
 def status_emoji(status: str) -> str:
     return {
         "pending": "⏳",

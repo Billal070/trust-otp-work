@@ -18,11 +18,17 @@ from app.admin_bot.constants import (
 from app.db.models import Number, User, WithdrawRequest
 from app.db.repositories.number_repo import RangeStock
 from app.db.repositories.stats_repo import DashboardStats
-from app.emojis import payment_method_icon_html, service_brand_icon_html
+from app.bd_time import format_bd_datetime
+from app.emojis import (
+    PREMIUM_EMOJI_MAP,
+    payment_method_icon_html,
+    premium_emoji_html,
+    service_brand_icon_html,
+)
+from app.premium_emoji_data import WITHDRAW_HISTORY_EMOJI_IDS
 from app.services.number_sync import SyncStatus
 from app.services.otp_formatting import detect_sms_language, mask_group_number
 from app.services.settings_service import BotSettings
-from app.user_bot.utils import method_emoji
 from app.user_bot.views import (
     build_support_admin_card,
     build_support_reply_prompt,
@@ -418,7 +424,7 @@ def build_processed_withdraw_card(
         "",
         f"🆔 <b>Request ID:</b> #{request.id}",
         f"👤 <b>User ID:</b> <code>{request.user_id}</code>",
-        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}",
+        f"🏦 <b>Method:</b> {payment_method_icon_html(request.method)} {esc(request.method)}",
         f"📝 <b>Account Info:</b> <code>{esc(request.account_info)}</code>",
         f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>",
     ]
@@ -438,6 +444,26 @@ def build_processed_withdraw_card(
     return "\n".join(lines)
 
 
+def _withdraw_card_icons() -> dict[str, str]:
+    return {
+        "approved": premium_emoji_html(
+            WITHDRAW_HISTORY_EMOJI_IDS["approved"], "✅"
+        ),
+        "rejected": premium_emoji_html(PREMIUM_EMOJI_MAP.get("❌"), "❌"),
+        "submitted": premium_emoji_html(PREMIUM_EMOJI_MAP.get("✉️"), "✉️"),
+        "request": premium_emoji_html(
+            WITHDRAW_HISTORY_EMOJI_IDS["status_prefix"], "🔹"
+        ),
+        "account": premium_emoji_html(
+            WITHDRAW_HISTORY_EMOJI_IDS["payout"], "💳"
+        ),
+        "amount": premium_emoji_html(PREMIUM_EMOJI_MAP.get("💸"), "💸"),
+        "calendar": premium_emoji_html(
+            WITHDRAW_HISTORY_EMOJI_IDS["calendar"], "📅"
+        ),
+    }
+
+
 def build_withdraw_user_notification(
     request: WithdrawRequest,
     *,
@@ -445,15 +471,23 @@ def build_withdraw_user_notification(
     refunded_amount: Decimal | None = None,
     new_balance: Decimal | None = None,
 ) -> str:
+    icons = _withdraw_card_icons()
+    method_icon = payment_method_icon_html(request.method)
+    timestamp = esc(
+        format_bd_datetime(request.processed_at or request.created_at)
+    )
     if approved:
         lines = [
-            "✅ <b>Withdrawal Approved!</b>",
+            f"{icons['approved']} <b>Withdrawal Approved!</b>",
             "━━━━━━━━━━━━━━━━━━━━",
             "",
-            f"🆔 <b>Request ID:</b> #{request.id}",
-            f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}",
-            f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>",
-            f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>",
+            f"{icons['request']} <b>Request ID:</b> #{request.id}",
+            f"{method_icon} <b>Method:</b> {esc(request.method)}",
+            f"{icons['account']} <b>Account:</b> "
+            f"<code>{esc(request.account_info)}</code>",
+            f"{icons['amount']} <b>Amount:</b> "
+            f"<b>{format_bdt(request.amount_bdt)} BDT</b>",
+            f"{icons['calendar']} {timestamp}",
         ]
         note = getattr(request, "admin_note", None)
         if note:
@@ -462,15 +496,19 @@ def build_withdraw_user_notification(
             ["", "Your withdrawal has been approved and is being processed."]
         )
         return "\n".join(lines)
+
     refunded = refunded_amount if refunded_amount is not None else request.amount_bdt
     lines = [
-        "❌ <b>Withdrawal Rejected</b>",
+        f"{icons['rejected']} <b>Withdrawal Rejected</b>",
         "━━━━━━━━━━━━━━━━━━━━",
         "",
-        f"🆔 <b>Request ID:</b> #{request.id}",
-        f"🏦 <b>Method:</b> {method_emoji(request.method)} {esc(request.method)}",
-        f"📝 <b>Account:</b> <code>{esc(request.account_info)}</code>",
-        f"💵 <b>Amount:</b> <b>{format_bdt(request.amount_bdt)} BDT</b>",
+        f"{icons['request']} <b>Request ID:</b> #{request.id}",
+        f"{method_icon} <b>Method:</b> {esc(request.method)}",
+        f"{icons['account']} <b>Account:</b> "
+        f"<code>{esc(request.account_info)}</code>",
+        f"{icons['amount']} <b>Amount:</b> "
+        f"<b>{format_bdt(request.amount_bdt)} BDT</b>",
+        f"{icons['calendar']} {timestamp}",
     ]
     reason = getattr(request, "reject_reason", None)
     if reason:
@@ -478,7 +516,8 @@ def build_withdraw_user_notification(
     lines.extend(
         [
             "",
-            f"💸 <b>{format_bdt(refunded)} BDT</b> has been refunded to your balance.",
+            f"{icons['amount']} <b>{format_bdt(refunded)} BDT</b> "
+            "has been refunded to your balance.",
         ]
     )
     if new_balance is not None:
