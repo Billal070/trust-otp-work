@@ -35,6 +35,10 @@ from app.services.otp_formatting import (
     build_user_inbox_card,
     extract_otp,
 )
+from app.services.referrals import (
+    build_verify_bonus_notification,
+    maybe_pay_verify_bonus,
+)
 from app.services.settings_service import BotSettings, load_settings
 from app.utils import iso_utc, normalize_msisdn, now_utc, parse_api_time
 
@@ -85,6 +89,20 @@ class OTPPoller:
     async def _load_settings(self) -> BotSettings:
         async with self._session_factory() as session:
             return await load_settings(session, self._app_settings)
+
+    async def _maybe_verify_referral(self, user_id: int) -> None:
+        """Pay the 10-OTP referral bonus (once) and notify the referrer."""
+        try:
+            async with self._session_factory() as session:
+                bonus = await maybe_pay_verify_bonus(session, user_id)
+            if bonus is not None:
+                await self._send_safe(
+                    bonus.referrer.telegram_id,
+                    build_verify_bonus_notification(bonus),
+                    label="referral verification bonus",
+                )
+        except Exception:  # noqa: BLE001 - referral must never break polling
+            logger.exception("Referral verification failed for user %s", user_id)
 
     async def _load_saved_cursor(self) -> datetime | None:
         """Restore the last completed poll window from bot_settings."""
@@ -202,6 +220,9 @@ class OTPPoller:
                 reward_bdt=current.range_otp_rate(range_name),
                 credit_on_pending=current.credit_on_pending,
             )
+
+        if result.is_new and result.user_id is not None:
+            await self._maybe_verify_referral(result.user_id)
 
         if result.is_new:
             range_label = current.range_label(range_name)

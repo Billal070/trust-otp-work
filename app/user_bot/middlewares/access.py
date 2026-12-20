@@ -11,6 +11,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message, TelegramObject, User as TgUser
 
 from app.config import Settings
+from app.db.models import User
 from app.db.repositories import user_repo
 from app.db.session import AsyncSessionLocal
 from app.services.settings_service import load_settings
@@ -53,6 +54,9 @@ class AccessMiddleware(BaseMiddleware):
         full_name = telegram_full_name(tg_user)
 
         async with AsyncSessionLocal() as session:
+            # Capture newness before get_or_create inserts the row: referral
+            # links may only ever attach to brand-new users.
+            existing_user = await session.get(User, tg_user.id)
             user = await user_repo.get_or_create(
                 session,
                 telegram_id=tg_user.id,
@@ -77,6 +81,7 @@ class AccessMiddleware(BaseMiddleware):
             data["session"] = session
             data["user"] = user
             data["settings"] = current
+            data["is_new_user"] = existing_user is None
             return await handler(event, data)
 
     @staticmethod

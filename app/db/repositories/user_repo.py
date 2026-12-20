@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,6 +46,23 @@ async def get_or_create(
     if user is None:  # pragma: no cover - defensive; insert must have succeeded
         raise RuntimeError(f"Unable to register Telegram user {telegram_id}")
     return user
+
+
+async def link_referrer(
+    session: AsyncSession, *, user_id: int, referrer_id: int
+) -> bool:
+    """Attach a referrer once (never reassign an existing referral)."""
+    async with atomic(session):
+        result = await session.execute(
+            update(User)
+            .where(
+                User.telegram_id == user_id,
+                User.referred_by_id.is_(None),
+            )
+            .values(referred_by_id=referrer_id)
+            .execution_options(synchronize_session=False)
+        )
+        return bool(result.rowcount)
 
 
 async def update_profile(

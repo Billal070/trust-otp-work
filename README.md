@@ -30,7 +30,11 @@ and the health server inside one Railway service.
 - **Balance & Withdraw**: totals, withdraw FSM (bKash / Nagad / Binance →
   account → amount), validation against minimum and balance, atomic balance
   deduction, pending request, admin notification card, withdrawal history.
-- **Leaderboard**: top 10 with medals, own rank, `🔄 Refresh` / `🔙 Back`.
+- **Leaderboard**: weekly Top-5 Rich Message table with medals, own rank,
+  `🔄 Refresh` / `🔙 Back`.
+- **Referral system**: `/start ref_<id>` invite links, a `⭐ Refer` dashboard,
+  one-time `+2.00৳` bonus after the referred user receives 10 OTPs, and a 5%
+  lifetime commission on every approved withdrawal by the referred user.
 - **Support**: user message → ticket + admin card with `💬 Reply` button
   (`support_reply:{ticket_id}:{user_id}`) → admin reply FSM → delivered to the
   user, ticket marked `replied` only after a successful send.

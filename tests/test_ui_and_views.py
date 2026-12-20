@@ -238,6 +238,7 @@ def test_balance_withdraw_and_support_keyboards() -> None:
     assert _rows(kb.balance_keyboard()) == [
         [(plain_button_text(BTN_WITHDRAW), CB_WITHDRAW_START)],
         [(plain_button_text(BTN_WITHDRAW_HISTORY), CB_WITHDRAW_HISTORY)],
+        [("Refer", "ref:dashboard")],
         [(plain_button_text(BTN_BACK), CB_HOME)],
     ]
     methods = _rows(kb.withdraw_methods_keyboard())

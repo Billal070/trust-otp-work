@@ -12,6 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import User, WithdrawRequest, WithdrawStatus, utcnow
 from app.db.repositories import settings_repo
 from app.db.transaction import atomic
+from app.services.referrals import (
+    WithdrawCommissionResult,
+    credit_withdraw_commission,
+)
 from app.services.settings_service import (
     parse_bool_setting,
     parse_withdraw_methods,
@@ -40,6 +44,7 @@ class WithdrawOutcome:
     user: User | None = None
     refunded_amount_bdt: Decimal = Decimal("0.0000")
     already_status: str | None = None
+    commission_result: WithdrawCommissionResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +216,13 @@ async def process_withdraw_request(
                 user.balance_bdt = quantize_money(user.balance_bdt + refund)
                 refunded = refund
         request.processed_at = utcnow()
+        commission_result = None
+        if approve:
+            # Same transaction as the approval: 5% lifetime referral
+            # commission, guarded by the unique withdraw_request_id index.
+            commission_result = await credit_withdraw_commission(
+                session, withdraw=request, withdrawing_user=user
+            )
         await session.flush()
 
         return WithdrawOutcome(
@@ -218,6 +230,7 @@ async def process_withdraw_request(
             request=request,
             user=user,
             refunded_amount_bdt=refunded,
+            commission_result=commission_result,
         )
 
 

@@ -33,6 +33,7 @@ from app.user_bot.constants import (
     CB_COUNTRY_PREFIX,
     CB_HOME,
     CB_NAV_BALANCE,
+    CB_REFER,
     CB_RANGE_PREFIX,
     CB_REFRESH_LEADERBOARD,
     CB_REFRESH_TRAFFIC,
@@ -209,9 +210,36 @@ def balance_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [_button(BTN_WITHDRAW, CB_WITHDRAW_START, "success")],
             [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY, "primary")],
+            [_button("⭐ Refer", CB_REFER, "success")],
             [back_button(CB_HOME)],
         ]
     )
+
+
+def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
+    from urllib.parse import quote
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            styled_inline_btn(
+                "✅ Copy Invite Link",
+                "success",
+                copy_text=CopyTextButton(text=invite_link),
+            )
+        ]
+    ]
+    if invite_link:
+        rows.append(
+            [
+                styled_inline_btn(
+                    "📤 Share Link",
+                    "primary",
+                    url=f"https://t.me/share/url?url={quote(invite_link, safe='')}",
+                )
+            ]
+        )
+    rows.append([back_button(CB_NAV_BALANCE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def withdraw_methods_keyboard(
@@ -319,6 +347,7 @@ __all__ = [
     "number_keyboard",
     "numbers_keyboard",
     "ranges_keyboard",
+    "referral_keyboard",
     "released_keyboard",
     "services_keyboard",
     "support_prompt_keyboard",

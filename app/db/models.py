@@ -105,6 +105,18 @@ class User(Base):
     is_banned: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    referred_by_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    referral_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    referral_bonus_paid: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -252,6 +264,48 @@ class WithdrawRequest(Base):
         CheckConstraint("amount_bdt > 0", name="amount_positive"),
         Index("ix_withdraw_requests_user_id", "user_id"),
         Index("ix_withdraw_requests_status", "status"),
+    )
+
+
+class ReferralEarning(Base):
+    __tablename__ = "referral_earnings"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    referrer_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    referred_user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount_bdt: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    withdraw_request_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("withdraw_requests.id", ondelete="SET NULL"),
+        nullable=True,
+        unique=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_referral_earnings_verify_bonus",
+            "referred_user_id",
+            unique=True,
+            postgresql_where=text("event_type = 'verify_bonus'"),
+            sqlite_where=text("event_type = 'verify_bonus'"),
+        ),
     )
 
 

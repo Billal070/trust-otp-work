@@ -22,6 +22,7 @@ from app.db.repositories.withdraw_repo import (
     OUTCOME_NOT_FOUND,
     WithdrawOutcome,
 )
+from app.services.referrals import build_withdraw_commission_notification
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ class WithdrawActionResult:
     admin_text: str | None = None
     user_notified: bool = False
     user_notify_error: str | None = None
+    referrer_notified: bool = False
 
 
 async def notify_user_safe(
@@ -120,6 +122,16 @@ async def apply_withdraw_decision(
         new_balance=getattr(user, "balance_bdt", None),
     )
     notified, error = await notify_user_safe(notify_bot, request.user_id, user_text)
+
+    referrer_notified = False
+    if outcome.commission_result is not None:
+        commission = outcome.commission_result
+        referrer_notified, _ = await notify_user_safe(
+            notify_bot,
+            commission.referrer.telegram_id,
+            build_withdraw_commission_notification(commission),
+        )
+
     return WithdrawActionResult(
         outcome=outcome.outcome,
         request=request,
@@ -128,6 +140,7 @@ async def apply_withdraw_decision(
         admin_text=admin_text,
         user_notified=notified,
         user_notify_error=error,
+        referrer_notified=referrer_notified,
     )
 
 

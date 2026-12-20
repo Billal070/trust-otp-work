@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +33,7 @@ from app.user_bot.leaderboard import send_weekly_leaderboard
 from app.user_bot.states import SupportStates
 from app.emojis import plain_button_text
 from app.user_bot.utils import answer_callback, safe_edit, telegram_full_name
+from app.utils import esc
 from app.user_bot.views import (
     HOME_TEXT,
     SUPPORT_PROMPT_TEXT,
@@ -55,6 +56,8 @@ async def cmd_start(
     session: AsyncSession,
     user: User,
     settings: BotSettings,
+    is_new_user: bool = False,
+    command: CommandObject | None = None,
 ) -> None:
     await state.clear()
     if message.from_user is not None:
@@ -66,6 +69,31 @@ async def cmd_start(
         )
         if refreshed is not None:
             user = refreshed
+
+    # Referral deep link: /start ref_<referrer_id>. Only brand-new users can
+    # ever be linked; existing users, self-referrals and bad IDs are ignored.
+    args = (command.args if command is not None else None) or ""
+    if is_new_user and args.startswith("ref_"):
+        raw_id = args[len("ref_") :].strip()
+        if raw_id.isdigit():
+            referrer_id = int(raw_id)
+            if referrer_id != user.telegram_id:
+                referrer = await session.get(User, referrer_id)
+                if referrer is not None and await user_repo.link_referrer(
+                    session,
+                    user_id=user.telegram_id,
+                    referrer_id=referrer_id,
+                ):
+                    referrer_name = (
+                        referrer.full_name
+                        or referrer.username
+                        or "User"
+                    )
+                    await message.answer(
+                        "⭐ You were referred by "
+                        f"<b>{esc(referrer_name)}</b>!",
+                        parse_mode="HTML",
+                    )
 
     # Message 1 carries the persistent reply keyboard; Telegram allows only
     # one reply_markup per message, so the inline quick-start menu follows.

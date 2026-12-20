@@ -536,6 +536,7 @@ async def test_menu_balance_clears_state(bot_settings, monkeypatch) -> None:
     assert _callbacks(sent[0]["reply_markup"]) == [
         "wd:start",
         "wd:history",
+        "ref:dashboard",
         "nav:home",
     ]
 
