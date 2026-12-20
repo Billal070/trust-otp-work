@@ -32,6 +32,9 @@ and the health server inside one Railway service.
   deduction, pending request, admin notification card, withdrawal history.
 - **Leaderboard**: weekly Top-5 Rich Message table with medals, own rank,
   `🔄 Refresh` / `🔙 Back`.
+- **User wallet dashboard**: RichMessage table with balance, per-method saved
+  wallets (`user_wallets`, persistent across method disable/enable), brand
+  icons for bKash/Binance/Rocket/Nagad, Set Wallet FSM and withdraw history.
 - **Referral system**: `/start ref_<id>` invite links, a `⭐ Refer` dashboard,
   one-time `+2.00৳` bonus after the referred user receives 10 OTPs, and a 5%
   lifetime commission on every approved withdrawal by the referred user.

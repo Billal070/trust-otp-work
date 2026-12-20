@@ -20,6 +20,7 @@ from app.user_bot.handlers import (
     numbers,
     referrals,
     support,
+    wallet,
     traffic,
 )
 
@@ -30,6 +31,7 @@ def build_root_router() -> Router:
     root.include_router(numbers.router)
     root.include_router(traffic.router)
     root.include_router(balance.router)
+    root.include_router(wallet.router)
     root.include_router(referrals.router)
     root.include_router(leaderboard.router)
     root.include_router(support.router)

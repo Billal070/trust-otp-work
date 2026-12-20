@@ -99,7 +99,10 @@ from app.admin_bot.constants import (
 )
 from app.button_styles import styled_inline_btn
 from app.db.models import SupportTicket, WithdrawRequest
-from app.emojis import get_service_custom_emoji_id
+from app.emojis import (
+    get_payment_method_custom_emoji_id,
+    get_service_custom_emoji_id,
+)
 from app.db.repositories.number_repo import RangeStock
 from app.services.settings_service import BotSettings
 from app.utils import format_bdt, service_label, truncate
@@ -598,10 +601,13 @@ def payment_methods_keyboard(
     for index, (name, enabled) in enumerate(methods.items()):
         rows.append(
             [
-                _button(
-                    f"{'✅' if enabled else '🚫'} {name}",
-                    f"{CB_WD_METHOD_TOGGLE_PREFIX}{index}",
+                styled_inline_btn(
+                    f"{name} {'✅' if enabled else '🚫'}",
                     "success" if enabled else "primary",
+                    callback_data=f"{CB_WD_METHOD_TOGGLE_PREFIX}{index}",
+                    icon_custom_emoji_id=get_payment_method_custom_emoji_id(
+                        name
+                    ),
                 ),
                 _button(
                     "🗑️ Delete",

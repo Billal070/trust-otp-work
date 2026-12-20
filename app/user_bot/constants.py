@@ -46,6 +46,10 @@ CB_REFRESH_LEADERBOARD = "refresh:leaderboard"
 
 CB_NAV_BALANCE = "nav:balance"
 CB_REFER = "ref:dashboard"
+CB_SET_WALLET = "wallet:set"
+CB_WALLET_SET_METHOD_PREFIX = "wallet:set:"  # wallet:set:{method_name}
+CB_WALLET_HISTORY = "wallet:history"
+CB_WALLET_CANCEL = "wallet:cancel"
 CB_WITHDRAW_START = "wd:start"
 CB_WITHDRAW_METHOD_PREFIX = "wd:method:"  # wd:method:{bkash|nagad|binance}
 CB_WITHDRAW_BACK_METHOD = "wd:back:method"

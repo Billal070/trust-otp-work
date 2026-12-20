@@ -520,25 +520,26 @@ async def test_menu_live_traffic_clears_state_and_sends_traffic(
 
 @pytest.mark.asyncio
 async def test_menu_balance_clears_state(bot_settings, monkeypatch) -> None:
-    monkeypatch.setattr(menu_module, "build_balance_text", _async_return("BALANCE_SCREEN"))
-    message, sent = make_message("💰 Balance", user_id=555)
+    delivered: list[tuple] = []
+
+    async def fake_dashboard(message, session, user, settings):
+        delivered.append((message, session, user, settings))
+
+    monkeypatch.setattr(menu_module, "send_wallet_dashboard", fake_dashboard)
+    message, _ = make_message("💰 Balance", user_id=555)
     state = FakeState(state="WithdrawStates:entering_amount")
+    session = FakeSession()
+    user = _user()
 
     await menu_module.menu_balance(
         message=message,
         state=state,
-        session=FakeSession(),
-        user=_user(),
+        session=session,
+        user=user,
         settings=bot_settings,
     )
     assert state.cleared == 1
-    assert sent[0]["text"] == "BALANCE_SCREEN"
-    assert _callbacks(sent[0]["reply_markup"]) == [
-        "wd:start",
-        "wd:history",
-        "ref:dashboard",
-        "nav:home",
-    ]
+    assert delivered == [(message, session, user, bot_settings)]
 
 
 @pytest.mark.asyncio

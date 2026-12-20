@@ -13,7 +13,10 @@ from aiogram.types import (
 
 from app.button_styles import styled_inline_btn
 from app.db.models import Number, WithdrawMethod
-from app.emojis import get_service_custom_emoji_id
+from app.emojis import (
+    get_payment_method_custom_emoji_id,
+    get_service_custom_emoji_id,
+)
 from app.db.repositories.number_repo import RangeOption
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
@@ -34,6 +37,10 @@ from app.user_bot.constants import (
     CB_HOME,
     CB_NAV_BALANCE,
     CB_REFER,
+    CB_SET_WALLET,
+    CB_WALLET_CANCEL,
+    CB_WALLET_HISTORY,
+    CB_WALLET_SET_METHOD_PREFIX,
     CB_RANGE_PREFIX,
     CB_REFRESH_LEADERBOARD,
     CB_REFRESH_TRAFFIC,
@@ -242,6 +249,68 @@ def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def wallet_dashboard_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button("⭐ REFER", CB_REFER, "primary"),
+                _button("⚙️ SET WALLET", CB_SET_WALLET, "success"),
+            ],
+            [
+                _button("💵 WITHDRAW", CB_WITHDRAW_START, "danger"),
+                _button("📊 HISTORY", CB_WALLET_HISTORY, "primary"),
+            ],
+        ]
+    )
+
+
+def set_wallet_methods_keyboard(
+    methods: Sequence[tuple[str, str | None]],
+) -> InlineKeyboardMarkup:
+    """2-column method picker with Set / Not Set hints and brand icons."""
+    buttons = [
+        styled_inline_btn(
+            f"{name} • {'Set' if saved else 'Not Set'}",
+            "success" if saved else "primary",
+            callback_data=f"{CB_WALLET_SET_METHOD_PREFIX}{name}",
+            icon_custom_emoji_id=get_payment_method_custom_emoji_id(name),
+        )
+        for name, saved in methods
+    ]
+    rows: list[list[InlineKeyboardButton]] = [
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    ]
+    rows.append([_button("❌ Back", CB_NAV_BALANCE, "danger")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def set_wallet_prompt_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button("❌ Cancel", CB_WALLET_CANCEL, "danger")]]
+    )
+
+
+def withdraw_missing_wallet_keyboard(method_name: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    f"⚙️ Set {method_name} Wallet",
+                    f"{CB_WALLET_SET_METHOD_PREFIX}{method_name}",
+                    "success",
+                )
+            ],
+            [_button("🔙 Back", CB_NAV_BALANCE, "danger")],
+        ]
+    )
+
+
+def wallet_history_back_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button("🔙 Back", CB_NAV_BALANCE, "danger")]]
+    )
+
+
 def withdraw_methods_keyboard(
     methods: Sequence[str] | None = None,
 ) -> InlineKeyboardMarkup:
@@ -249,10 +318,11 @@ def withdraw_methods_keyboard(
     # emoji prefix).
     names = list(methods) if methods is not None else list(WithdrawMethod.ALL)
     buttons = [
-        _button(
+        styled_inline_btn(
             name,
-            f"{CB_WITHDRAW_METHOD_PREFIX}{name}",
             "primary",
+            callback_data=f"{CB_WITHDRAW_METHOD_PREFIX}{name}",
+            icon_custom_emoji_id=get_payment_method_custom_emoji_id(name),
         )
         for name in names
     ]

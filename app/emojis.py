@@ -18,7 +18,11 @@ from aiogram.enums import ParseMode
 from aiogram.methods import EditMessageText, SendMessage
 
 from app.config import get_settings
-from app.premium_emoji_data import PREMIUM_EMOJI_ROWS, SERVICE_BRAND_PATTERNS
+from app.premium_emoji_data import (
+    PAYMENT_METHOD_BRAND_PATTERNS,
+    PREMIUM_EMOJI_ROWS,
+    SERVICE_BRAND_PATTERNS,
+)
 
 _VARIATION_SELECTORS = ("\ufe0f", "\ufe0e")
 
@@ -63,6 +67,37 @@ def service_brand_icon_html(
         enabled = get_settings().premium_emojis_enabled
     emoji_id = get_service_custom_emoji_id(service_name)
     if enabled and emoji_id:
+        return f'<tg-emoji emoji-id="{emoji_id}">🔹</tg-emoji>'
+    return fallback
+
+
+_PAYMENT_BRAND_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern, re.IGNORECASE), emoji_id)
+    for pattern, emoji_id in PAYMENT_METHOD_BRAND_PATTERNS.values()
+)
+
+
+def get_payment_method_custom_emoji_id(
+    method_name: str | None,
+) -> str | None:
+    """Return the brand icon ID for a payment method name, if any."""
+    name = (method_name or "").strip()
+    if not name:
+        return None
+    for rule, emoji_id in _PAYMENT_BRAND_RULES:
+        if rule.search(name):
+            return emoji_id
+    return None
+
+
+def payment_method_icon_html(
+    method_name: str | None, fallback: str = "💵"
+) -> str:
+    """Brand icon as ``<tg-emoji>`` HTML for a payment method."""
+    if not get_settings().premium_emojis_enabled:
+        return fallback
+    emoji_id = get_payment_method_custom_emoji_id(method_name)
+    if emoji_id:
         return f'<tg-emoji emoji-id="{emoji_id}">🔹</tg-emoji>'
     return fallback
 
@@ -322,10 +357,12 @@ __all__ = [
     "apply_premium_emojis",
     "button_icon",
     "find_leading_emoji",
+    "get_payment_method_custom_emoji_id",
     "get_service_custom_emoji_id",
     "iter_premium_emojis",
     "normalize_emoji",
     "plain_button_text",
+    "payment_method_icon_html",
     "register_premium_emoji_middleware",
     "service_brand_icon_html",
 ]

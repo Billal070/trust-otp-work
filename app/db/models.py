@@ -267,6 +267,43 @@ class WithdrawRequest(Base):
     )
 
 
+class UserWallet(Base):
+    __tablename__ = "user_wallets"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # Payment methods are dynamic bot_settings entries; the stable key is the
+    # exact method name (the spec's payment_method_id equivalent here).
+    method_name: Mapped[str] = mapped_column(
+        String(64), nullable=False, index=True
+    )
+    wallet_address: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+        onupdate=utcnow,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "method_name", name="uq_user_wallets_user_method"
+        ),
+    )
+
+
 class ReferralEarning(Base):
     __tablename__ = "referral_earnings"
 

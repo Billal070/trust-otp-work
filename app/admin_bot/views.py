@@ -18,7 +18,7 @@ from app.admin_bot.constants import (
 from app.db.models import Number, User, WithdrawRequest
 from app.db.repositories.number_repo import RangeStock
 from app.db.repositories.stats_repo import DashboardStats
-from app.emojis import service_brand_icon_html
+from app.emojis import payment_method_icon_html, service_brand_icon_html
 from app.services.number_sync import SyncStatus
 from app.services.otp_formatting import detect_sms_language, mask_group_number
 from app.services.settings_service import BotSettings
@@ -548,7 +548,8 @@ def build_withdraw_detail_text(
         "━━━━━━━━━━━━━━━━━━━━",
         f"📌 <b>Status:</b> {status}",
         f"💵 <b>Amount:</b> <code>{format_bdt(request.amount_bdt)} BDT</code>",
-        f"🏦 <b>Method:</b> {esc(request.method)}",
+        f"🏦 <b>Method:</b> {payment_method_icon_html(request.method)}"
+        f"{esc(request.method)}",
         f"📝 <b>Account / Wallet:</b> <code>{esc(request.account_info)}</code>",
         "",
         f"👤 <b>User:</b> {name}",
@@ -614,7 +615,10 @@ def build_payment_methods_text(
         lines.append("<i>No payment methods configured.</i>")
     else:
         for name, enabled in methods.items():
-            lines.append(f"{'✅' if enabled else '🚫'} {esc(name)}")
+            lines.append(
+                f"{'✅' if enabled else '🚫'} "
+                f"{payment_method_icon_html(name)}{esc(name)}"
+            )
     lines.extend(
         [
             "",

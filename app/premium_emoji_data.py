@@ -14,6 +14,14 @@ SERVICE_BRAND_PATTERNS: dict[str, tuple[str, str]] = {
     "X": (r"\b(?:x|twitter)\b", "5330337435500951363"),
 }
 
+# Payment brand icons: regex matched against the admin-configured method name.
+PAYMENT_METHOD_BRAND_PATTERNS: dict[str, tuple[str, str]] = {
+    "bKash": (r"b[\s-]?kash", "6237975191784266396"),
+    "Binance": (r"binance", "6237610939902858402"),
+    "Rocket": (r"rocket|dbbl", "6235655011796261649"),
+    "Nagad": (r"nagad", "6235336389647407554"),
+}
+
 PREMIUM_EMOJI_ROWS: tuple[tuple[str, str], ...] = (
     ('🔥', '6131660139729522939'),
     ('🔥', '6253316402648713976'),

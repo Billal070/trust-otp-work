@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from decimal import Decimal
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
@@ -13,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.keyboards.inline import withdraw_action_keyboard
 from app.db.models import User, WithdrawMethod
-from app.db.repositories import withdraw_repo
+from app.db.repositories import wallet_repo, withdraw_repo
 from app.db.repositories.withdraw_repo import (
     ERR_BELOW_MINIMUM,
     ERR_INSUFFICIENT_BALANCE,
@@ -37,6 +38,7 @@ from app.user_bot.keyboards.inline import (
     withdraw_history_keyboard,
     withdraw_input_keyboard,
     withdraw_methods_keyboard,
+    withdraw_missing_wallet_keyboard,
     withdraw_submitted_keyboard,
 )
 from app.user_bot.notifications import notify_admins_withdraw
@@ -50,7 +52,7 @@ from app.user_bot.views import (
     build_withdraw_methods_text,
     build_withdraw_success_text,
 )
-from app.utils import format_bdt, parse_bdt_amount
+from app.utils import esc, format_bdt, parse_bdt_amount
 
 logger = logging.getLogger(__name__)
 router = Router(name="balance")
@@ -176,6 +178,7 @@ async def cb_withdraw_start(
 async def cb_withdraw_method(
     call: CallbackQuery,
     state: FSMContext,
+    session: AsyncSession,
     settings: BotSettings,
 ) -> None:
     key = (call.data or "")[len(CB_WITHDRAW_METHOD_PREFIX) :]
@@ -183,14 +186,38 @@ async def cb_withdraw_method(
     if method is None:
         await answer_callback(call, "⚠️ Unknown withdrawal method.", show_alert=True)
         return
-    await state.set_state(WithdrawStates.entering_account)
-    await state.update_data(method=method, account_info=None)
+    wallet = await wallet_repo.get_wallet(
+        session, call.from_user.id, method
+    )
+    if wallet is None:
+        await state.clear()
+        await safe_edit(
+            call,
+            f"⚠️ Please set your <b>{esc(method)}</b> wallet first before "
+            "withdrawing.",
+            withdraw_missing_wallet_keyboard(method),
+        )
+        await answer_callback(
+            call,
+            f"⚠️ Set your {method} wallet first.",
+            show_alert=True,
+        )
+        return
+
+    fresh = await _fresh_user(session, call.from_user.id)
+    balance_bdt = fresh.balance_bdt if fresh is not None else Decimal("0")
+    await state.set_state(WithdrawStates.entering_amount)
+    await state.update_data(
+        method=method, account_info=wallet.wallet_address
+    )
     await safe_edit(
         call,
-        build_withdraw_account_prompt(method),
+        build_withdraw_amount_prompt(
+            method, wallet.wallet_address, balance_bdt, settings
+        ),
         withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD),
     )
-    await answer_callback(call)
+    await answer_callback(call, "✅ Saved wallet loaded.")
 
 
 @router.callback_query(F.data == CB_WITHDRAW_BACK_METHOD)

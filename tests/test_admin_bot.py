@@ -1663,7 +1663,7 @@ async def test_withdraw_detail_card_shows_trust_snapshot_and_copy_payloads() -> 
             for expected in [
                 "Withdraw Request #20",
                 "Amount:</b> <code>100.00 BDT",
-                "Method:</b> bKash",
+                "bKash",
                 "01712345678",
                 "User ID:</b> <code>555</code>",
                 "Created:",

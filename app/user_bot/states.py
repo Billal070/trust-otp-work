@@ -11,6 +11,10 @@ class WithdrawStates(StatesGroup):
     entering_amount = State()
 
 
+class WalletStates(StatesGroup):
+    entering_address = State()
+
+
 class SupportStates(StatesGroup):
     waiting_message = State()
 
