@@ -744,6 +744,11 @@ def build_settings_text(
 ) -> str:
     credit_state = "ON" if settings.credit_on_pending else "OFF"
     maintenance_state = "ON" if settings.maintenance_mode else "OFF"
+    cooldown_state = (
+        f"{settings.number_cooldown_seconds}s"
+        if settings.number_cooldown_seconds > 0
+        else "Off (0s)"
+    )
     services = ", ".join(settings.enabled_services) or "—"
     group_id = str(settings.otp_group_id) if settings.otp_group_id is not None else "—"
     group_url = settings.otp_group_url or "—"
@@ -758,6 +763,7 @@ def build_settings_text(
         f"📢 <b>OTP Group ID:</b> <code>{esc(group_id)}</code>",
         f"🔗 <b>OTP Group Link:</b> <code>{esc(truncate(group_url, 200))}</code>",
         f"⏳ <b>Credit on Pending:</b> {credit_state}",
+        f"⏱️ <b>Number Cooldown:</b> {cooldown_state}",
         f"🛠️ <b>Maintenance Mode:</b> {maintenance_state}",
         f"🔀 <b>Lamix Number Source:</b> <code>{esc(settings.lamix_number_source)}</code>",
         "",
@@ -805,6 +811,9 @@ def build_settings_general_text(settings: BotSettings) -> str:
         "🛠️ <b>Bot &amp; General</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"🛠️ <b>Maintenance Mode:</b> {maintenance_state}\n"
+        f"⏱️ <b>Number Cooldown:</b> "
+        f"{settings.number_cooldown_seconds}s"
+        f"{' (disabled)' if settings.number_cooldown_seconds == 0 else ''}\n"
         f"🔀 <b>Lamix Number Source:</b> <code>{esc(settings.lamix_number_source)}</code>\n\n"
         "📝 <b>Welcome Message:</b>\n"
         f"<i>{esc(truncate(settings.welcome_message, 300))}</i>"

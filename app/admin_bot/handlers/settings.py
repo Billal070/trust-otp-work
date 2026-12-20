@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin_bot.constants import (
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
+    CB_SET_NUMBER_COOLDOWN,
     CB_SET_NUMBERS_PER_ALLOC,
     CB_SET_OTP_GROUP_URL,
     CB_SET_REWARD,
@@ -49,6 +50,7 @@ from app.db.repositories import settings_repo
 from app.services import settings_service
 from app.services.range_assignment import unassign_service_everywhere
 from app.services.settings_service import (
+    MAX_NUMBER_COOLDOWN_SECONDS,
     MAX_NUMBERS_PER_ALLOCATION,
     MIN_NUMBERS_PER_ALLOCATION,
     BotSettings,
@@ -530,6 +532,58 @@ async def numbers_per_allocation_input(
     current, raw_settings = await _current_screen(session, app_settings)
     await message.answer(
         f"✅ <b>Numbers Per Allocation updated</b> to <code>{value}</code>.\n\n"
+        + build_settings_text(current, raw_settings),
+        reply_markup=settings_keyboard(current),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == CB_SET_NUMBER_COOLDOWN)
+async def cb_set_number_cooldown(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    await state.clear()
+    await state.set_state(AdminSettingsStates.entering_number_cooldown)
+    current = await load_settings(session, app_settings)
+    await safe_edit(
+        call,
+        "⏱️ <b>Number Cooldown</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"Current: <code>{current.number_cooldown_seconds}s</code>\n\n"
+        "✍️ Send the cooldown in whole seconds "
+        f"(<code>0</code>–<code>{MAX_NUMBER_COOLDOWN_SECONDS}</code>). "
+        "<code>0</code> disables it.",
+        fsm_cancel_keyboard(CB_SETTINGS),
+    )
+    await answer_callback(call)
+
+
+@router.message(AdminSettingsStates.entering_number_cooldown, ~F.text.startswith("/"))
+async def number_cooldown_input(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    raw = (message.text or "").strip()
+    if not raw.isdigit() or not 0 <= int(raw) <= MAX_NUMBER_COOLDOWN_SECONDS:
+        await message.answer(
+            "❌ <b>Invalid cooldown.</b> Send a whole number between "
+            f"<code>0</code> and <code>{MAX_NUMBER_COOLDOWN_SECONDS}</code>.",
+            reply_markup=fsm_cancel_keyboard(CB_SETTINGS),
+            parse_mode="HTML",
+        )
+        return
+    value = int(raw)
+    await update_setting(session, "number_cooldown_seconds", str(value))
+    await state.clear()
+    current, raw_settings = await _current_screen(session, app_settings)
+    await message.answer(
+        f"✅ <b>Number Cooldown updated</b> to <code>{value}s</code>"
+        f"{' (disabled)' if value == 0 else ''}.\n\n"
         + build_settings_text(current, raw_settings),
         reply_markup=settings_keyboard(current),
         parse_mode="HTML",

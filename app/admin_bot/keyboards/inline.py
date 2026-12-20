@@ -61,6 +61,7 @@ from app.admin_bot.constants import (
     CB_RANGE_SERVICE_SET_PREFIX,
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
+    CB_SET_NUMBER_COOLDOWN,
     CB_SET_NUMBERS_PER_ALLOC,
     CB_SET_OTP_GROUP_URL,
     CB_SET_REWARD,
@@ -809,6 +810,14 @@ def settings_general_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [_button("📝 Welcome Message", CB_SET_WELCOME, "primary")],
             [_button("🔔 Force Join", CB_FORCE_JOIN, "primary")],
+            [
+                _button(
+                    f"⏱️ Number Cooldown "
+                    f"({settings.number_cooldown_seconds}s)",
+                    CB_SET_NUMBER_COOLDOWN,
+                    "primary",
+                )
+            ],
             [
                 _button(
                     f"🛠️ Maintenance Mode: {maintenance_state}",

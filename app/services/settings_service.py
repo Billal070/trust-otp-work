@@ -39,6 +39,8 @@ DEFAULT_WITHDRAW_METHODS: tuple[tuple[str, bool], ...] = (
     ("Binance", True),
 )
 MAX_WITHDRAW_METHOD_NAME = 40
+DEFAULT_NUMBER_COOLDOWN_SECONDS = 10
+MAX_NUMBER_COOLDOWN_SECONDS = 3600
 
 # Every key the bot reads. Values are stored as text in bot_settings.
 DEFAULT_DB_VALUES: dict[str, str] = {
@@ -59,6 +61,7 @@ DEFAULT_DB_VALUES: dict[str, str] = {
         [{"name": name, "enabled": enabled} for name, enabled in DEFAULT_WITHDRAW_METHODS]
     ),
     "range_otp_rates": "{}",
+    "number_cooldown_seconds": "10",
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -86,6 +89,7 @@ class BotSettings:
         default_factory=lambda: dict(DEFAULT_WITHDRAW_METHODS)
     )
     range_otp_rates: dict[str, Decimal] = field(default_factory=dict)
+    number_cooldown_seconds: int = DEFAULT_NUMBER_COOLDOWN_SECONDS
 
     def range_otp_rate(self, range_name: str | None) -> Decimal:
         return get_effective_range_rate(
@@ -194,6 +198,29 @@ def parse_numbers_per_allocation(raw: str | None) -> int:
             DEFAULT_NUMBERS_PER_ALLOCATION,
         )
         return DEFAULT_NUMBERS_PER_ALLOCATION
+    return value
+
+
+def parse_number_cooldown(raw: str | None) -> int:
+    """Parse ``number_cooldown_seconds`` (0 disables, max 3600)."""
+    if raw is None or not str(raw).strip():
+        return DEFAULT_NUMBER_COOLDOWN_SECONDS
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        logger.warning(
+            "Invalid number_cooldown_seconds %r; using %s",
+            raw,
+            DEFAULT_NUMBER_COOLDOWN_SECONDS,
+        )
+        return DEFAULT_NUMBER_COOLDOWN_SECONDS
+    if not 0 <= value <= MAX_NUMBER_COOLDOWN_SECONDS:
+        logger.warning(
+            "Out-of-range number_cooldown_seconds %r; using %s",
+            raw,
+            DEFAULT_NUMBER_COOLDOWN_SECONDS,
+        )
+        return DEFAULT_NUMBER_COOLDOWN_SECONDS
     return value
 
 
@@ -390,6 +417,9 @@ def parse_settings(
         withdraws_paused=_parse_bool(raw.get("withdraws_paused"), False),
         withdraw_methods=parse_withdraw_methods(raw.get("withdraw_methods")),
         range_otp_rates=parse_range_otp_rates(raw.get("range_otp_rates")),
+        number_cooldown_seconds=parse_number_cooldown(
+            raw.get("number_cooldown_seconds")
+        ),
     )
 
 

@@ -29,6 +29,7 @@ def test_parse_settings_defaults(app_settings: Settings) -> None:
     assert settings.otp_group_url == ""
     assert settings.range_display_labels == {}
     assert settings.range_label("Any Range") == "Any Range"
+    assert settings.number_cooldown_seconds == 10
     assert settings.admin_ids == (111, 222)
     assert settings.is_admin(111) is True
     assert settings.is_admin(999) is False
@@ -52,6 +53,7 @@ def test_default_db_values_seed_all_required_keys() -> None:
         "withdraws_paused",
         "withdraw_methods",
         "range_otp_rates",
+        "number_cooldown_seconds",
     }
     assert DEFAULT_DB_VALUES["otp_reward_bdt"] == "2.00"
     assert DEFAULT_DB_VALUES["min_withdraw_bdt"] == "50.00"

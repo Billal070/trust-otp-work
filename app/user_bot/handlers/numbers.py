@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
 from app.db.repositories import number_repo
+from app.services.cooldown import allocation_cooldown
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
     CB_CHANGE_PREFIX,
@@ -158,45 +159,69 @@ async def cb_select_range(
     service_index, range_key = parsed
     service_name = settings.enabled_services[service_index]
 
-    ranges = await number_repo.get_available_ranges(session, service_name)
-    option = next((item for item in ranges if item.key == range_key), None)
-    if option is None:
-        await safe_edit(
-            call,
-            build_ranges_text(service_name, ranges),
-            ranges_keyboard(service_index, ranges, settings.range_display_labels, settings.range_otp_rates),
-        )
-        await answer_callback(
-            call, "😕 That range is no longer available. Please choose another.", show_alert=True
-        )
-        return
+    async with allocation_cooldown.guard(
+        user.telegram_id, settings.number_cooldown_seconds
+    ) as guard:
+        if guard.remaining:
+            await answer_callback(
+                call,
+                f"⏳ Please wait {guard.remaining}s before getting another number.",
+                show_alert=True,
+            )
+            return
 
-    numbers = await number_repo.request_numbers(
-        session,
-        user_id=user.telegram_id,
-        service_name=service_name,
-        range_key=option.key,
-        range_name=option.range_name,
-        count=settings.numbers_per_allocation,
-    )
-    if not numbers:
-        fresh_ranges = await number_repo.get_available_ranges(session, service_name)
-        await safe_edit(
-            call,
-            build_ranges_text(service_name, fresh_ranges),
-            ranges_keyboard(
-                service_index,
-                fresh_ranges,
-                settings.range_display_labels,
-                settings.range_otp_rates,
-            ),
+        ranges = await number_repo.get_available_ranges(session, service_name)
+        option = next((item for item in ranges if item.key == range_key), None)
+        if option is None:
+            await safe_edit(
+                call,
+                build_ranges_text(service_name, ranges),
+                ranges_keyboard(
+                    service_index,
+                    ranges,
+                    settings.range_display_labels,
+                    settings.range_otp_rates,
+                ),
+            )
+            await answer_callback(
+                call,
+                "😕 That range is no longer available. Please choose another.",
+                show_alert=True,
+            )
+            return
+
+        numbers = await number_repo.request_numbers(
+            session,
+            user_id=user.telegram_id,
+            service_name=service_name,
+            range_key=option.key,
+            range_name=option.range_name,
+            count=settings.numbers_per_allocation,
         )
-        await answer_callback(
-            call,
-            "😕 No numbers are available in this range right now. Please choose another.",
-            show_alert=True,
-        )
-        return
+        if not numbers:
+            fresh_ranges = await number_repo.get_available_ranges(
+                session, service_name
+            )
+            await safe_edit(
+                call,
+                build_ranges_text(service_name, fresh_ranges),
+                ranges_keyboard(
+                    service_index,
+                    fresh_ranges,
+                    settings.range_display_labels,
+                    settings.range_otp_rates,
+                ),
+            )
+            await answer_callback(
+                call,
+                "😕 No numbers are available in this range right now. "
+                "Please choose another.",
+                show_alert=True,
+            )
+            return
+
+        # Only a real allocation starts the cooldown.
+        guard.mark()
 
     display_label = settings.range_label(option.range_name)
     await safe_edit(
@@ -240,33 +265,45 @@ async def cb_change_number(
     service_index, range_key = parsed
     service_name = settings.enabled_services[service_index]
 
-    ranges = await number_repo.get_available_ranges(session, service_name)
-    option = next((item for item in ranges if item.key == range_key), None)
-    if option is None:
-        await answer_callback(
-            call,
-            "⚠️ No other numbers available in this country right now.",
-            show_alert=True,
-        )
-        return
+    async with allocation_cooldown.guard(
+        user.telegram_id, settings.number_cooldown_seconds
+    ) as guard:
+        if guard.remaining:
+            await answer_callback(
+                call,
+                f"⏳ Please wait {guard.remaining}s before getting another number.",
+                show_alert=True,
+            )
+            return
 
-    numbers = await number_repo.request_numbers(
-        session,
-        user_id=user.telegram_id,
-        service_name=service_name,
-        range_key=option.key,
-        range_name=option.range_name,
-        count=settings.numbers_per_allocation,
-        exclude_current=True,
-    )
-    if not numbers:
-        # The current batch is preserved by the repository in this case.
-        await answer_callback(
-            call,
-            "⚠️ No other numbers available in this country right now.",
-            show_alert=True,
+        ranges = await number_repo.get_available_ranges(session, service_name)
+        option = next((item for item in ranges if item.key == range_key), None)
+        if option is None:
+            await answer_callback(
+                call,
+                "⚠️ No other numbers available in this country right now.",
+                show_alert=True,
+            )
+            return
+
+        numbers = await number_repo.request_numbers(
+            session,
+            user_id=user.telegram_id,
+            service_name=service_name,
+            range_key=option.key,
+            range_name=option.range_name,
+            count=settings.numbers_per_allocation,
+            exclude_current=True,
         )
-        return
+        if not numbers:
+            # The current batch is preserved by the repository in this case.
+            await answer_callback(
+                call,
+                "⚠️ No other numbers available in this country right now.",
+                show_alert=True,
+            )
+            return
+        guard.mark()
 
     display_label = settings.range_label(option.range_name)
     try:

@@ -97,6 +97,7 @@ CB_SET_WELCOME = "adm:set:welcome"
 CB_SET_GROUP = "adm:set:group"
 CB_SET_NUMBERS_PER_ALLOC = "adm:set:npalloc"
 CB_SET_OTP_GROUP_URL = "adm:set:groupurl"
+CB_SET_NUMBER_COOLDOWN = "adm:set:cooldown"
 CB_TOGGLE_CREDIT = "adm:set:toggle:credit"
 CB_TOGGLE_MAINTENANCE = "adm:set:toggle:maint"
 

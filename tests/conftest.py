@@ -42,6 +42,15 @@ def app_settings() -> Settings:
     )
 
 
+@pytest.fixture(autouse=True)
+def _reset_allocation_cooldown():
+    from app.services.cooldown import allocation_cooldown
+
+    allocation_cooldown.reset()
+    yield
+    allocation_cooldown.reset()
+
+
 @pytest.fixture
 def bot_settings(app_settings: Settings) -> BotSettings:
     return replace(
