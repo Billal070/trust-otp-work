@@ -72,7 +72,7 @@ def build_wallet_dashboard_rich(
     return InputRichMessage(
         blocks=[
             InputRichBlockSectionHeading(
-                text=rich_emoji_label("💎", "USER WALLET DASHBOARD"), size=1
+                text=rich_emoji_label("👝", "USER WALLET DASHBOARD"), size=1
             ),
             InputRichBlockTable(cells=rows, is_bordered=True),
             InputRichBlockBlockQuotation(
@@ -96,7 +96,7 @@ def build_wallet_dashboard_html(
     user: User, methods: list[tuple[str, str | None]]
 ) -> str:
     lines = [
-        "💎 <b>USER WALLET DASHBOARD</b>",
+        "👝 <b>USER WALLET DASHBOARD</b>",
         "━━━━━━━━━━━━━━━━━━━━",
         f"📌 <b>User ID:</b> <code>{user.telegram_id}</code>",
         f"💵 <b>Available Balance:</b> <b>{user.balance_bdt:.2f}৳</b>",

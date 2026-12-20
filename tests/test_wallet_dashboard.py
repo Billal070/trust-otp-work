@@ -101,7 +101,7 @@ def test_wallet_dashboard_rich_pydantic_and_four_colored_buttons() -> None:
 
     heading, table, footer = rich.blocks
     assert isinstance(heading, InputRichBlockSectionHeading)
-    assert _emoji_ids(heading.text) == [PREMIUM_EMOJI_MAP["💎"]]
+    assert _emoji_ids(heading.text) == [PREMIUM_EMOJI_MAP["👝"]]
     assert "USER WALLET DASHBOARD" in _label_text(heading.text)
     assert not isinstance(heading.text, str)
     assert "<tg-emoji" not in str(heading.text)
