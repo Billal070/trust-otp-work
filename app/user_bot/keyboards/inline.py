@@ -227,7 +227,7 @@ def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
     from urllib.parse import quote
 
     copy_button = styled_inline_btn(
-        "✅ Copy Invite Link",
+        "🔗 Copy Invite Link",
         "success",
         copy_text=CopyTextButton(text=invite_link),
     )
@@ -235,7 +235,7 @@ def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
     if invite_link:
         first_row.append(
             styled_inline_btn(
-                "🌐 Share Link",
+                "🔗 Share Link",
                 "primary",
                 url=f"https://t.me/share/url?url={quote(invite_link, safe='')}",
             )

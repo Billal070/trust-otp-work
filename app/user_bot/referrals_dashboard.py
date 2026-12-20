@@ -68,7 +68,7 @@ def build_referral_dashboard_rich(
             ),
         ],
         [
-            _cell(rich_emoji_label("🌐", "Invite Link")),
+            _cell(rich_emoji_label("🔗", "Invite Link")),
             _cell(
                 RichTextCode(text=invite_link or "Unavailable"),
                 align="right",
@@ -97,7 +97,7 @@ def build_referral_dashboard_html(
         f"<code>{stats.verified_referrals}</code>\n"
         f"💸 <b>Referral Earnings:</b> "
         f"<b>{stats.total_earnings_bdt:.2f}৳</b>\n"
-        f"🌐 <b>Invite Link:</b> <code>{invite_link or 'Unavailable'}</code>\n\n"
+        f"🔗 <b>Invite Link:</b> <code>{invite_link or 'Unavailable'}</code>\n\n"
         "<blockquote>🔥 <b>How It Works</b>\n"
         f"• Friend receives {REFERRAL_VERIFY_OTP_COUNT} OTPs -> Verified & "
         f"you earn +{REFERRAL_VERIFY_BONUS_BDT:.2f}৳ automatically.\n"
