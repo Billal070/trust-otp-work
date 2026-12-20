@@ -14,7 +14,10 @@ from app.config import Settings
 from app.db.models import User
 from app.db.repositories import user_repo
 from app.db.session import AsyncSessionLocal
+from app.services.force_join import check_user_force_join
 from app.services.settings_service import load_settings
+from app.user_bot.constants import CB_FJ_VERIFY
+from app.user_bot.force_join import send_force_join_gate
 from app.user_bot.utils import answer_callback, telegram_full_name
 
 logger = logging.getLogger(__name__)
@@ -77,6 +80,32 @@ class AccessMiddleware(BaseMiddleware):
             if current.maintenance_mode and not current.is_admin(user.telegram_id):
                 await self._deny(event, MAINTENANCE_TEXT)
                 return None
+
+            # Force Join gate: /start and the Verify callback are exempt here
+            # (referral linking must finish first; Verify checks fresh itself).
+            bot = data.get("bot")
+            needs_gate = not (
+                isinstance(event, CallbackQuery)
+                and event.data == CB_FJ_VERIFY
+            ) and not (
+                isinstance(event, Message)
+                and (event.text or "").startswith("/start")
+            )
+            if bot is not None and needs_gate:
+                fj_status = await check_user_force_join(
+                    bot, session, user.telegram_id
+                )
+                if not fj_status.all_joined:
+                    target = (
+                        event
+                        if isinstance(event, Message)
+                        else event.message
+                    )
+                    if target is not None:
+                        await send_force_join_gate(target, fj_status)
+                    if isinstance(event, CallbackQuery):
+                        await answer_callback(event)
+                    return None
 
             data["session"] = session
             data["user"] = user

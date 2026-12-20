@@ -100,6 +100,18 @@ CB_SET_OTP_GROUP_URL = "adm:set:groupurl"
 CB_TOGGLE_CREDIT = "adm:set:toggle:credit"
 CB_TOGGLE_MAINTENANCE = "adm:set:toggle:maint"
 
+# Force Join management
+CB_FORCE_JOIN = "adm:fj"
+CB_FJ_ADD = "adm:fj:add"
+CB_FJ_VIEW_PREFIX = "adm:fj:view:"  # + channel id
+CB_FJ_EDIT_TITLE_PREFIX = "adm:fj:et:"  # + channel id
+CB_FJ_EDIT_CHAT_PREFIX = "adm:fj:ec:"  # + channel id
+CB_FJ_EDIT_URL_PREFIX = "adm:fj:eu:"  # + channel id
+CB_FJ_TOGGLE_PREFIX = "adm:fj:t:"  # + channel id
+CB_FJ_DELETE_PREFIX = "adm:fj:d:"  # + channel id
+CB_FJ_DELETE_CONFIRM_PREFIX = "adm:fj:dk:"  # + channel id
+CB_FJ_BACK = "adm:fj:back"
+
 # Audit (end-to-end OTP test tool)
 CB_AUDIT_EDIT_NUMBER = "adm:audit:num"
 CB_AUDIT_EDIT_OTP = "adm:audit:otp"

@@ -35,6 +35,15 @@ class AdminWithdrawStates(StatesGroup):
     entering_method_name = State()
 
 
+class AdminForceJoinStates(StatesGroup):
+    adding_title = State()
+    adding_chat_id = State()
+    adding_invite_url = State()
+    editing_title = State()
+    editing_chat_id = State()
+    editing_invite_url = State()
+
+
 class AdminSupportReplyStates(StatesGroup):
     waiting_reply = State()
 

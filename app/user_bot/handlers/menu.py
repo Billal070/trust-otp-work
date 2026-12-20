@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
 from app.db.repositories import user_repo
+from app.services.force_join import check_user_force_join
 from app.services.settings_service import BotSettings
+from app.user_bot.force_join import send_force_join_gate
 from app.user_bot.constants import (
     BTN_BALANCE,
     BTN_GET_NUMBER,
@@ -57,6 +59,7 @@ async def cmd_start(
     settings: BotSettings,
     is_new_user: bool = False,
     command: CommandObject | None = None,
+    bot: Bot | None = None,
 ) -> None:
     await state.clear()
     if message.from_user is not None:
@@ -93,6 +96,16 @@ async def cmd_start(
                         f"<b>{esc(referrer_name)}</b>!",
                         parse_mode="HTML",
                     )
+
+    # Gate after referral linking so a referral is never lost. The middleware
+    # exempts /start for exactly this reason.
+    if bot is not None:
+        fj_status = await check_user_force_join(
+            bot, session, user.telegram_id, bypass_cache=True
+        )
+        if not fj_status.all_joined:
+            await send_force_join_gate(message, fj_status)
+            return
 
     # Message 1 carries the persistent reply keyboard; Telegram allows only
     # one reply_markup per message, so the inline quick-start menu follows.

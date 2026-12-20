@@ -32,6 +32,16 @@ from app.admin_bot.constants import (
     CB_AUDIT_SEND_GROUP,
     CB_AUDIT_SEND_INBOX,
     CB_AUDIT_TOGGLE_CREDIT,
+    CB_FJ_ADD,
+    CB_FJ_BACK,
+    CB_FJ_DELETE_CONFIRM_PREFIX,
+    CB_FJ_DELETE_PREFIX,
+    CB_FJ_EDIT_CHAT_PREFIX,
+    CB_FJ_EDIT_TITLE_PREFIX,
+    CB_FJ_EDIT_URL_PREFIX,
+    CB_FJ_TOGGLE_PREFIX,
+    CB_FJ_VIEW_PREFIX,
+    CB_FORCE_JOIN,
     CB_BROADCAST_CANCEL,
     CB_BROADCAST_SEND,
     CB_BROADCAST_START,
@@ -98,7 +108,7 @@ from app.admin_bot.constants import (
     MAX_BUTTON_TEXT,
 )
 from app.button_styles import styled_inline_btn
-from app.db.models import SupportTicket, WithdrawRequest
+from app.db.models import ForceJoinChannel, SupportTicket, WithdrawRequest
 from app.emojis import (
     get_payment_method_custom_emoji_id,
     get_service_custom_emoji_id,
@@ -798,6 +808,7 @@ def settings_general_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [_button("📝 Welcome Message", CB_SET_WELCOME, "primary")],
+            [_button("🔔 Force Join", CB_FORCE_JOIN, "primary")],
             [
                 _button(
                     f"🛠️ Maintenance Mode: {maintenance_state}",
@@ -852,6 +863,86 @@ def broadcast_done_keyboard() -> InlineKeyboardMarkup:
             [_button("📢 New Broadcast", CB_BROADCAST_START, "primary")],
             [back_button(CB_ADMIN_HOME)],
         ]
+    )
+
+
+def force_join_hub_keyboard(
+    channels: Sequence[ForceJoinChannel],
+) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            _button(
+                f"{'✅' if channel.is_active else '❌'} {channel.title}",
+                f"{CB_FJ_VIEW_PREFIX}{channel.id}",
+                "success" if channel.is_active else "primary",
+            )
+        ]
+        for channel in channels
+    ]
+    rows.append([_button("➕ Add Channel / Group", CB_FJ_ADD, "success")])
+    rows.append([_button("❌ Back to Settings", CB_SETTINGS, "danger")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def force_join_detail_keyboard(channel: ForceJoinChannel) -> InlineKeyboardMarkup:
+    toggle_label = "🎚️ Disable" if channel.is_active else "✅ Enable"
+    toggle_style = "danger" if channel.is_active else "success"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    "⚙️ Edit Title",
+                    f"{CB_FJ_EDIT_TITLE_PREFIX}{channel.id}",
+                    "primary",
+                ),
+                _button(
+                    "📌 Edit Chat ID",
+                    f"{CB_FJ_EDIT_CHAT_PREFIX}{channel.id}",
+                    "primary",
+                ),
+            ],
+            [
+                _button(
+                    "🌐 Edit Invite Link",
+                    f"{CB_FJ_EDIT_URL_PREFIX}{channel.id}",
+                    "primary",
+                )
+            ],
+            [
+                _button(
+                    toggle_label,
+                    f"{CB_FJ_TOGGLE_PREFIX}{channel.id}",
+                    toggle_style,
+                ),
+                _button(
+                    "❌ Delete",
+                    f"{CB_FJ_DELETE_PREFIX}{channel.id}",
+                    "danger",
+                ),
+            ],
+            [_button("❌ Back", CB_FORCE_JOIN, "primary")],
+        ]
+    )
+
+
+def force_join_delete_confirm_keyboard(channel_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    "❌ Confirm Delete",
+                    f"{CB_FJ_DELETE_CONFIRM_PREFIX}{channel_id}",
+                    "danger",
+                ),
+                _button("🔙 Cancel", f"{CB_FJ_VIEW_PREFIX}{channel_id}", "primary"),
+            ]
+        ]
+    )
+
+
+def force_join_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button("❌ Cancel", CB_FJ_BACK, "danger")]]
     )
 
 

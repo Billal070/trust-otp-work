@@ -15,6 +15,7 @@ from aiogram import Router
 from app.user_bot.handlers import (
     balance,
     fallback,
+    force_join,
     leaderboard,
     menu,
     numbers,
@@ -28,6 +29,7 @@ from app.user_bot.handlers import (
 def build_root_router() -> Router:
     root = Router(name="user_bot_root")
     root.include_router(menu.router)
+    root.include_router(force_join.router)
     root.include_router(numbers.router)
     root.include_router(traffic.router)
     root.include_router(balance.router)

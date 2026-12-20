@@ -32,6 +32,9 @@ and the health server inside one Railway service.
   deduction, pending request, admin notification card, withdrawal history.
 - **Leaderboard**: weekly Top-5 Rich Message table with medals, own rank,
   `🔄 Refresh` / `🔙 Back`.
+- **Force Join gate**: dynamic channel/group membership verification with a
+  Premium RichMessage card, per-channel join buttons and a Verify callback;
+  managed under Admin `⚙️ Settings -> 🔔 Force Join`.
 - **User wallet dashboard**: RichMessage table with balance, per-method saved
   wallets (`user_wallets`, persistent across method disable/enable), brand
   icons for bKash/Binance/Rocket/Nagad, Set Wallet FSM and withdraw history.
