@@ -141,8 +141,8 @@ def test_rich_leaderboard_has_three_columns_header_and_footer() -> None:
 
     first = table.cells[1]
     assert isinstance(first[0].text, RichTextCustomEmoji)
-    assert first[0].text.custom_emoji_id == PREMIUM_EMOJI_MAP["🥇"]
-    assert first[0].text.alternative_text == "🥇"
+    assert first[0].text.custom_emoji_id == PREMIUM_EMOJI_MAP["👑"]
+    assert first[0].text.alternative_text == "👑"
     assert isinstance(first[1].text, RichTextBold)
     assert first[1].text.text == "Mushfik"
     assert first[1].align == "left"

@@ -25,8 +25,8 @@ ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
 
 
 def test_registry_loads_all_ui_icons_and_country_flags() -> None:
-    assert len(PREMIUM_EMOJI_ROWS) == 238
-    assert len(PREMIUM_EMOJI_MAP) >= 238
+    assert len(PREMIUM_EMOJI_ROWS) == 241
+    assert len(PREMIUM_EMOJI_MAP) >= 241
 
     for emoji in ["🔥", "⚙️", "✅", "✔️", "❌", "🔔", "⭐", "⚠️", "💬", "💎", "🌐", "📊", "❗️", "💵", "📌", "➕", "✉️", "🥇", "🥈", "🥉"]:
         assert emoji in PREMIUM_EMOJI_MAP, emoji
@@ -42,6 +42,9 @@ def test_registry_loads_all_ui_icons_and_country_flags() -> None:
     assert PREMIUM_EMOJI_MAP["🇧🇩"] == "5291824687096027834"
     assert PREMIUM_EMOJI_MAP["☑️"] == "5206607081334906820"
     assert PREMIUM_EMOJI_MAP["⏱️"] == "5386367538735104399"
+    assert PREMIUM_EMOJI_MAP["👤"] == "5193063022226086560"
+    assert PREMIUM_EMOJI_MAP["👥"] == "5193063022226086560"
+    assert PREMIUM_EMOJI_MAP["👑"] == "5217822164362739968"
 
     # Alternate IDs for duplicated emojis are preserved, default first.
     for emoji in ["🔥", "⚠️", "💬", "💎"]:

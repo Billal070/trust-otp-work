@@ -72,7 +72,7 @@ __all__ = [
 ]
 
 ADMIN_START_TEXT = (
-    "🛡️ <b>Trust OTP Admin Panel</b>\n"
+    "👑 <b>Trust OTP Admin Panel</b>\n"
     "━━━━━━━━━━━━━━━━━━━━\n\n"
     "Use the menu buttons on the keyboard below to manage the bot.\n\n"
     f"• {BTN_DASHBOARD} — live statistics\n"
@@ -85,7 +85,7 @@ ADMIN_START_TEXT = (
 )
 
 ADMIN_HOME_TEXT = (
-    "🛡️ <b>Admin Panel</b>\n"
+    "👑 <b>Admin Panel</b>\n"
     "━━━━━━━━━━━━━━━━━━━━\n\n"
     "Choose a section from the keyboard below."
 )

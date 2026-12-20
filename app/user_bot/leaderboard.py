@@ -28,7 +28,7 @@ from app.emojis import PREMIUM_EMOJI_MAP
 from app.user_bot.keyboards.inline import leaderboard_keyboard
 from app.utils import esc
 
-MEDALS = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣")
+MEDALS = ("👑", "🥈", "🥉", "4️⃣", "5️⃣")
 FOOTER_TEXT = "⚡ Top 5 users with the most OTPs this week."
 EMPTY_TEXT = "No OTPs recorded in the last 7 days yet."
 
