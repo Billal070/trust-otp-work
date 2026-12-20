@@ -41,21 +41,24 @@ def styled_inline_btn(
     callback_data: str | None = None,
     url: str | None = None,
     copy_text: Any = None,
+    icon_custom_emoji_id: str | None = None,
     **kwargs: Any,
 ) -> InlineKeyboardButton:
     """Build an inline button with a mandatory semantic style.
 
     A leading mapped Unicode emoji is moved to ``icon_custom_emoji_id`` and
-    stripped from the label (unless the label is emoji-only).
+    stripped from the label (unless the label is emoji-only). An explicit
+    ``icon_custom_emoji_id`` takes priority over that extraction while the
+    label is still cleaned.
     """
-    clean_text, icon_id = button_icon(text)
+    clean_text, leading_icon = button_icon(text)
     return InlineKeyboardButton(
         text=clean_text,
         style=_validate_style(style),
         callback_data=callback_data,
         url=url,
         copy_text=copy_text,
-        icon_custom_emoji_id=icon_id,
+        icon_custom_emoji_id=icon_custom_emoji_id or leading_icon,
         **kwargs,
     )
 

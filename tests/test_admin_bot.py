@@ -1241,7 +1241,9 @@ async def test_ranges_and_delete_preserve_locked_numbers() -> None:
             assert "Available:</b> 1" in detail_text
             assert "Used:</b> 1" in detail_text
             assert "Inactive:</b> 1" in detail_text
-            assert "Service:</b> Facebook" in detail_text
+            assert "Service:</b>" in detail_text
+            assert "Facebook" in detail_text
+            assert "5323261730283863478" in detail_text
             detail_callbacks = _callback_data(detail_edits[-1]["reply_markup"])
             assert f"{CB_RANGE_LABEL_PREFIX}r1" in detail_callbacks
             assert f"{CB_RANGE_DELETE_PREFIX}r1" in detail_callbacks
@@ -3326,7 +3328,9 @@ async def test_range_assign_service_menu_and_unassign(bot_settings) -> None:
                 session=session,
                 settings=custom,
             )
-            assert "Service:</b> Instagram" in assign_edits[-1]["text"]
+            assert "Service:</b>" in assign_edits[-1]["text"]
+            assert "Instagram" in assign_edits[-1]["text"]
+            assert "5319160079465857105" in assign_edits[-1]["text"]
             mapping = json.loads(
                 (await settings_repo.get_all(session))["range_service_map"]
             )

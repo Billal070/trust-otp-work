@@ -2,6 +2,18 @@
 
 from __future__ import annotations
 
+# Service brand app icons: (compiled-name regex, custom emoji id).
+# Edit this table on GitHub to add/change a brand. Patterns are matched
+# case-insensitively against the exact service name.
+SERVICE_BRAND_PATTERNS: dict[str, tuple[str, str]] = {
+    "Facebook": (r"\b(?:facebook|fb)\b", "5323261730283863478"),
+    "Instagram": (r"\b(?:instagram|insta|ig)\b", "5319160079465857105"),
+    "Telegram": (r"\b(?:telegram|tg)\b", "5330237710655306682"),
+    "WhatsApp": (r"\b(?:whats\s?app|wa)\b", "5334998226636390258"),
+    # Strict word boundary: Netflix / Max / Flex / v1x must never match.
+    "X": (r"\b(?:x|twitter)\b", "5330337435500951363"),
+}
+
 PREMIUM_EMOJI_ROWS: tuple[tuple[str, str], ...] = (
     ('🔥', '6131660139729522939'),
     ('🔥', '6253316402648713976'),

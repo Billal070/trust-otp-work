@@ -12,6 +12,7 @@ from aiogram.types import (
 
 from app.button_styles import styled_inline_btn
 from app.db.models import Number, WithdrawMethod
+from app.emojis import get_service_custom_emoji_id
 from app.db.repositories.number_repo import RangeOption
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
@@ -74,10 +75,13 @@ def services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
     for index, service_name in enumerate(services):
         rows.append(
             [
-                _button(
+                styled_inline_btn(
                     truncate(service_label(service_name), MAX_BUTTON_TEXT),
-                    f"{CB_SERVICE_PREFIX}{index}",
                     "primary",
+                    callback_data=f"{CB_SERVICE_PREFIX}{index}",
+                    icon_custom_emoji_id=get_service_custom_emoji_id(
+                        service_name
+                    ),
                 )
             ]
         )

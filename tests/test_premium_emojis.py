@@ -15,7 +15,9 @@ from app.emojis import (
     PremiumEmojiMiddleware,
     apply_premium_emojis,
     button_icon,
+    get_service_custom_emoji_id,
     normalize_emoji,
+    service_brand_icon_html,
 )
 from app.premium_emoji_data import PREMIUM_EMOJI_ROWS
 
@@ -246,6 +248,94 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
     approve, reject = admin_kb.withdraw_action_keyboard(1).inline_keyboard[0]
     assert approve.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✅"]
     assert reject.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["❌"]
+
+
+@pytest.mark.parametrize(
+    ("service", "expected"),
+    [
+        ("Facebook", "5323261730283863478"),
+        ("Facebook v1", "5323261730283863478"),
+        ("FB", "5323261730283863478"),
+        ("Instagram", "5319160079465857105"),
+        ("Instagram v1", "5319160079465857105"),
+        ("Instagram v2", "5319160079465857105"),
+        ("IG", "5319160079465857105"),
+        ("Telegram v2", "5330237710655306682"),
+        ("TG", "5330237710655306682"),
+        ("Whatsapp", "5334998226636390258"),
+        ("WhatsApp Business", "5334998226636390258"),
+        ("Whats app", "5334998226636390258"),
+        ("WA", "5334998226636390258"),
+        ("X", "5330337435500951363"),
+        ("X v1", "5330337435500951363"),
+        ("X (Twitter)", "5330337435500951363"),
+        ("Twitter", "5330337435500951363"),
+    ],
+)
+def test_service_brand_regex_matches(service: str, expected: str) -> None:
+    assert get_service_custom_emoji_id(service) == expected
+
+
+@pytest.mark.parametrize(
+    "service",
+    ["Netflix", "Max", "Flex", "Google", "CustomApp", "v1x", "", None],
+)
+def test_service_brand_regex_never_false_positives(service) -> None:
+    assert get_service_custom_emoji_id(service) is None
+
+
+def test_service_brand_icon_html_respects_toggle_and_fallback() -> None:
+    icon = service_brand_icon_html("Facebook v1", enabled=True)
+    assert icon == (
+        '<tg-emoji emoji-id="5323261730283863478">🔹</tg-emoji>'
+    )
+    # Already a tg-emoji node: the HTML injector must not double-wrap it.
+    assert apply_premium_emojis(icon) == icon
+    assert service_brand_icon_html("Unknown", fallback="📱", enabled=True) == "📱"
+    assert service_brand_icon_html("Facebook", fallback="📱", enabled=False) == "📱"
+
+
+def test_service_buttons_use_brand_icons_without_forced_emoji(bot_settings) -> None:
+    from app.admin_bot.keyboards import inline as admin_kb
+    from app.user_bot.keyboards import inline as user_kb
+
+    services = ("Facebook v1", "Instagram v2", "X v1", "Netflix")
+    user_buttons = [
+        row[0] for row in user_kb.services_keyboard(services).inline_keyboard[:-1]
+    ]
+    assert [button.text for button in user_buttons] == list(services)
+    assert [button.icon_custom_emoji_id for button in user_buttons] == [
+        "5323261730283863478",
+        "5319160079465857105",
+        "5330337435500951363",
+        None,
+    ]
+    assert all(button.style == "primary" for button in user_buttons)
+
+    upload_buttons = [
+        button
+        for row in admin_kb.upload_services_keyboard(services).inline_keyboard[:-2]
+        for button in row
+    ]
+    assert [button.text for button in upload_buttons] == list(services)
+    assert [button.icon_custom_emoji_id for button in upload_buttons] == [
+        "5323261730283863478",
+        "5319160079465857105",
+        "5330337435500951363",
+        None,
+    ]
+
+    manage_buttons = [
+        row[0]
+        for row in admin_kb.services_manage_keyboard(services).inline_keyboard[:-2]
+    ]
+    assert [button.icon_custom_emoji_id for button in manage_buttons[:3]] == [
+        "5323261730283863478",
+        "5319160079465857105",
+        "5330337435500951363",
+    ]
+    assert all("Netflix" in button.text for button in manage_buttons[3:])
+    assert all(button.style == "danger" for button in manage_buttons)
 
 
 def test_unmapped_emojis_are_upgraded_through_logical_aliases() -> None:

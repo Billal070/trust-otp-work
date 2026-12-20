@@ -96,6 +96,7 @@ from app.admin_bot.constants import (
 )
 from app.button_styles import styled_inline_btn
 from app.db.models import SupportTicket, WithdrawRequest
+from app.emojis import get_service_custom_emoji_id
 from app.db.repositories.number_repo import RangeStock
 from app.services.settings_service import BotSettings
 from app.utils import format_bdt, service_label, truncate
@@ -166,10 +167,11 @@ def numbers_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
 
 def upload_services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
     buttons = [
-        _button(
+        styled_inline_btn(
             truncate(service_label(name), MAX_BUTTON_TEXT),
-            f"{CB_UPLOAD_SERVICE_PREFIX}{index}",
             "primary",
+            callback_data=f"{CB_UPLOAD_SERVICE_PREFIX}{index}",
+            icon_custom_emoji_id=get_service_custom_emoji_id(name),
         )
         for index, name in enumerate(services)
     ]
@@ -267,10 +269,11 @@ def range_service_keyboard(
 ) -> InlineKeyboardMarkup:
     """2-column service picker for one range plus Unassign / Back."""
     buttons = [
-        _button(
-            f"✅ {name}" if name == current_service else name,
-            f"{CB_RANGE_SERVICE_SET_PREFIX}{range_key}:{index}",
+        styled_inline_btn(
+            f"{name} ✅" if name == current_service else name,
             "success" if name == current_service else "primary",
+            callback_data=f"{CB_RANGE_SERVICE_SET_PREFIX}{range_key}:{index}",
+            icon_custom_emoji_id=get_service_custom_emoji_id(name),
         )
         for index, name in enumerate(services)
     ]
@@ -784,10 +787,11 @@ def services_manage_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
     for index, name in enumerate(services):
         rows.append(
             [
-                _button(
+                styled_inline_btn(
                     truncate(f"➖ Remove Service: {name}", MAX_BUTTON_TEXT),
-                    f"{CB_SET_SERVICE_DELETE_PREFIX}{index}",
                     "danger",
+                    callback_data=f"{CB_SET_SERVICE_DELETE_PREFIX}{index}",
+                    icon_custom_emoji_id=get_service_custom_emoji_id(name),
                 )
             ]
         )

@@ -17,7 +17,8 @@ from aiogram.client.session.middlewares.base import BaseRequestMiddleware
 from aiogram.enums import ParseMode
 from aiogram.methods import EditMessageText, SendMessage
 
-from app.premium_emoji_data import PREMIUM_EMOJI_ROWS
+from app.config import get_settings
+from app.premium_emoji_data import PREMIUM_EMOJI_ROWS, SERVICE_BRAND_PATTERNS
 
 _VARIATION_SELECTORS = ("\ufe0f", "\ufe0e")
 
@@ -28,6 +29,42 @@ def normalize_emoji(value: str) -> str:
     for selector in _VARIATION_SELECTORS:
         text = text.replace(selector, "")
     return text
+
+
+_SERVICE_BRAND_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern, re.IGNORECASE), emoji_id)
+    for pattern, emoji_id in SERVICE_BRAND_PATTERNS.values()
+)
+
+
+def get_service_custom_emoji_id(service_name: str | None) -> str | None:
+    """Return the brand app-icon ID for a service name, if one matches."""
+    name = (service_name or "").strip()
+    if not name:
+        return None
+    for rule, emoji_id in _SERVICE_BRAND_RULES:
+        if rule.search(name):
+            return emoji_id
+    return None
+
+
+def service_brand_icon_html(
+    service_name: str | None,
+    fallback: str = "",
+    *,
+    enabled: bool | None = None,
+) -> str:
+    """Brand app icon as ``<tg-emoji>`` HTML (or ``fallback``).
+
+    The neutral 🔹 glyph is intentionally unmapped, so ``apply_premium_emojis``
+    never double-wraps the generated tag.
+    """
+    if enabled is None:
+        enabled = get_settings().premium_emojis_enabled
+    emoji_id = get_service_custom_emoji_id(service_name)
+    if enabled and emoji_id:
+        return f'<tg-emoji emoji-id="{emoji_id}">🔹</tg-emoji>'
+    return fallback
 
 
 # Primary ID per emoji (first occurrence wins). Both the raw file form and
@@ -285,8 +322,10 @@ __all__ = [
     "apply_premium_emojis",
     "button_icon",
     "find_leading_emoji",
+    "get_service_custom_emoji_id",
     "iter_premium_emojis",
     "normalize_emoji",
     "plain_button_text",
     "register_premium_emoji_middleware",
+    "service_brand_icon_html",
 ]

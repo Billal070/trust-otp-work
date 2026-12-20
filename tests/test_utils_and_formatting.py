@@ -37,6 +37,9 @@ from app.utils import (
 )
 
 CREDIT_LINE = "💰 আপনার অ্যাকাউন্টে 2.00 BDT অ্যাড করা হয়েছে!"
+FB_BRAND = '<tg-emoji emoji-id="5323261730283863478">🔹</tg-emoji>'
+WA_BRAND = '<tg-emoji emoji-id="5334998226636390258">🔹</tg-emoji>'
+TG_BRAND = '<tg-emoji emoji-id="5330237710655306682">🔹</tg-emoji>'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -305,7 +308,7 @@ def test_user_inbox_card_format_and_copy_button() -> None:
         reward_bdt=Decimal("2.0000"),
     )
     assert card.text.splitlines() == [
-        "🇬🇧 United_2 (GB)-Facebook",
+        f"🇬🇧 United_2 (GB)-{FB_BRAND}Facebook",
         "+447481582630-53326",
         "💰 <b>Earned: 2.00 BDT</b> 💵",
     ]
@@ -325,7 +328,10 @@ def test_user_inbox_card_format_and_copy_button() -> None:
         content="123456 is your WhatsApp code",
         reward_bdt=Decimal("2.5"),
     )
-    assert no_flag.text.splitlines()[0] == "🇧🇩Bangladesh-WhatsApp"
+    assert (
+        no_flag.text.splitlines()[0]
+        == f"🇧🇩Bangladesh-{WA_BRAND}WhatsApp"
+    )
 
 
 def test_group_forward_card_format_and_buttons() -> None:
@@ -337,7 +343,7 @@ def test_group_forward_card_format_and_buttons() -> None:
         content="53326 is your Facebook code",
         user_bot_username="TrustOtpBot",
     )
-    assert "🇬🇧 <b>GB</b> 📘 <b>+44XXXX2630</b>" in card.text
+    assert f"🇬🇧 <b>GB</b> {FB_BRAND} <b>+44XXXX2630</b>" in card.text
     assert "\n\n💬💬💬\n\n" in card.text
     assert (
         '<pre><code class="language-copy">53326 is your Facebook code'
@@ -370,7 +376,7 @@ def test_group_forward_card_format_and_buttons() -> None:
     )
     assert "<script>" not in evil.text
     assert "&lt;script&gt;" in evil.text
-    assert "🇮🇹 <b>IT</b> ✈️ <b>+39XXXX5318</b>" in evil.text
+    assert f"🇮🇹 <b>IT</b> {TG_BRAND} <b>+39XXXX5318</b>" in evil.text
 
 
 @pytest.mark.parametrize(

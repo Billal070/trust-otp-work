@@ -18,6 +18,7 @@ from app.admin_bot.constants import (
 from app.db.models import Number, User, WithdrawRequest
 from app.db.repositories.number_repo import RangeStock
 from app.db.repositories.stats_repo import DashboardStats
+from app.emojis import service_brand_icon_html
 from app.services.number_sync import SyncStatus
 from app.services.otp_formatting import detect_sms_language, mask_group_number
 from app.services.settings_service import BotSettings
@@ -299,7 +300,8 @@ def build_ranges_text(
         )
         assigned = assigned_services.get(stock.range_name)
         service_line = (
-            f"\n   🧩 Service: {esc(truncate(assigned, 40))}"
+            f"\n   🧩 Service: {service_brand_icon_html(assigned)}"
+            f"{esc(truncate(assigned, 40))}"
             if assigned
             else "\n   🧩 Service: <i>Unassigned (Hidden)</i>"
         )
@@ -327,7 +329,8 @@ def build_range_detail_text(
 ) -> str:
     display = label or stock.range_name
     service_line = (
-        f"🧩 <b>Service:</b> {esc(truncate(service_name, 48))}"
+        f"🧩 <b>Service:</b> {service_brand_icon_html(service_name)}"
+        f"{esc(truncate(service_name, 48))}"
         if service_name
         else "🧩 <b>Service:</b> <i>Unassigned (Hidden)</i>"
     )
@@ -802,7 +805,10 @@ def build_services_manage_text(settings: BotSettings) -> str:
     if settings.enabled_services:
         lines.append("Active services:")
         for index, name in enumerate(settings.enabled_services):
-            lines.append(f"{index + 1}. {esc(service_label(name))}")
+            lines.append(
+                f"{index + 1}. {service_brand_icon_html(name)}"
+                f"{esc(service_label(name))}"
+            )
     else:
         lines.append("<i>No services are enabled right now.</i>")
     lines.extend(

@@ -11,6 +11,7 @@ from aiogram.types import CopyTextButton, InlineKeyboardMarkup
 
 from app.button_styles import styled_inline_btn
 from app.db.models import OTPStatus
+from app.emojis import service_brand_icon_html
 from app.utils import (
     esc,
     format_reward,
@@ -512,7 +513,7 @@ def build_user_inbox_card(
     service = cli or "Unknown"
     code = _otp_value(otp_code, content)
     text = (
-        f"{esc(label)}-{esc(service)}\n"
+        f"{esc(label)}-{service_brand_icon_html(service)}{esc(service)}\n"
         f"+{digits_only(msisdn)}-{esc(code)}\n"
         f"💰 <b>Earned: {format_reward(reward_bdt)} BDT</b> 💵"
     )
@@ -543,7 +544,9 @@ def build_group_forward_card(
     flag, iso = country_for_number(msisdn, range_label)
     service = cli or "Unknown"
     code = _otp_value(otp_code, content)
-    icon = service_emoji(service)
+    icon = service_brand_icon_html(
+        service, fallback=service_emoji(service)
+    )
     masked = mask_group_number(msisdn)
     header = " ".join(
         part
