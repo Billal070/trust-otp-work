@@ -223,7 +223,7 @@ async def build_balance_text(
     return (
         "💰 <b>Your Wallet</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"💵 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n"
+        f"👛 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n"
         f"🔢 <b>Total OTPs:</b> <code>{user.total_otps}</code>\n"
         f"📈 <b>Total Earned:</b> <code>{format_bdt(user.total_earned_bdt)} BDT</code>\n"
         f"📤 <b>Total Withdrawn:</b> <code>{format_bdt(total_withdrawn)} BDT</code>\n"

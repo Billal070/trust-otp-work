@@ -472,7 +472,7 @@ def build_withdraw_user_notification(
     )
     if new_balance is not None:
         lines.append(
-            f"💰 <b>Current Balance:</b> <code>{format_bdt(new_balance)} BDT</code>"
+            f"👛 <b>Current Balance:</b> <code>{format_bdt(new_balance)} BDT</code>"
         )
     return "\n".join(lines)
 
@@ -560,7 +560,7 @@ def build_withdraw_detail_text(
         [
             "",
             "🛡️ <b>User Trust Snapshot</b>",
-            f"• Current Balance: <code>{balance} BDT</code>",
+            f"• 👛 Current Balance: <code>{balance} BDT</code>",
             f"• Total OTPs: <b>{total_otps}</b> · "
             f"Total Earned: <code>{total_earned} BDT</code>",
             f"• Previous Approved Withdraws: <b>{prior_approved_count}</b> · "

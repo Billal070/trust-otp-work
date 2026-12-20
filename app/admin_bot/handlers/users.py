@@ -181,7 +181,7 @@ async def cb_user_add_balance(
         "➕ <b>Add Balance</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"👤 <b>User:</b> {display_user(user.telegram_id, user.username, user.full_name)}\n"
-        f"💰 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n\n"
+        f"👛 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n\n"
         "✍️ Send the amount in BDT to add (e.g. <code>100</code> or <code>50.50</code>)."
     )
     await safe_edit(
@@ -214,7 +214,7 @@ async def cb_user_cut_balance(
         "➖ <b>Cut Balance</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"👤 <b>User:</b> {display_user(user.telegram_id, user.username, user.full_name)}\n"
-        f"💰 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n\n"
+        f"👛 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n\n"
         "✍️ Send the amount in BDT to deduct (e.g. <code>100</code>).\n"
         "<i>The balance can never go below 0.00 BDT; larger deductions are "
         "clamped.</i>"
