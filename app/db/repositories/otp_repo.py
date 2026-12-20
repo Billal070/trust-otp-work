@@ -115,9 +115,15 @@ async def process_otp(
             )
             credited = False
             if qualifies and log.user_id is not None:
-                credited = await _credit_log(
-                    session, log, log.user_id, reward_bdt, credited_at
-                )
+                if reward_bdt > 0:
+                    credited = await _credit_log(
+                        session, log, log.user_id, reward_bdt, credited_at
+                    )
+                else:
+                    # Strict zero-rate fallback: keep the ledger entry but do
+                    # not touch balance/earned totals or the OTP counter.
+                    log.reward_bdt = zero
+                    log.credited_at = credited_at
             return OTPProcessResult(
                 log_id=log.id,
                 is_new=True,
@@ -150,9 +156,13 @@ async def process_otp(
             and existing.api_status == OTPStatus.CLEARED
             and existing.user_id is not None
         ):
-            credited = await _credit_log(
-                session, existing, existing.user_id, reward_bdt, credited_at
-            )
+            if reward_bdt > 0:
+                credited = await _credit_log(
+                    session, existing, existing.user_id, reward_bdt, credited_at
+                )
+            else:
+                existing.reward_bdt = zero
+                existing.credited_at = credited_at
 
         return OTPProcessResult(
             log_id=existing.id,

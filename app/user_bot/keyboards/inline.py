@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 
 from aiogram.types import (
     CopyTextButton,
@@ -93,13 +94,17 @@ def ranges_keyboard(
     service_index: int,
     ranges: Sequence[RangeOption],
     labels: Mapping[str, str] | None = None,
+    rates: Mapping[str, Decimal] | None = None,
 ) -> InlineKeyboardMarkup:
     """Country grid: two custom-labelled range buttons per row."""
     custom = labels or {}
+    custom_rates = rates or {}
     buttons = [
         _button(
             truncate(
-                custom.get(option.range_name, option.range_name), MAX_BUTTON_TEXT
+                f"{custom.get(option.range_name, option.range_name)} • "
+                f"{custom_rates.get(option.range_name, Decimal('0.00')):.2f}৳",
+                MAX_BUTTON_TEXT,
             ),
             f"{CB_RANGE_PREFIX}{service_index}:{option.key}",
             "primary",

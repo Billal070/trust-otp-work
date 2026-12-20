@@ -107,14 +107,17 @@ def build_numbers_text(
     settings: BotSettings,
     *,
     display_label: str | None = None,
+    rate_bdt: Decimal | None = None,
 ) -> str:
     """Card for one multi-number allocation (country label + waiting note)."""
     label = display_label or settings.range_label(
         numbers[0].range_name if numbers else service_name
     )
+    rate = rate_bdt if rate_bdt is not None else Decimal("0.00")
     return (
         f"{esc(label)} <b>Allocated</b> ☑️\n\n"
-        "⏱️ <b>Waiting for OTP.........</b>"
+        "⏱️ <b>Waiting for OTP.........</b>\n"
+        f"💵 <b>Rate:</b> {rate:.2f}৳ / OTP"
     )
 
 

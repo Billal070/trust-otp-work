@@ -8,6 +8,7 @@ so a single screen never dumps an unbounded wall of buttons.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from math import ceil
 
 from aiogram.types import (
@@ -44,6 +45,8 @@ from app.admin_bot.constants import (
     CB_RANGE_DELETE_PREFIX,
     CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
+    CB_RANGE_RATE_PREFIX,
+    CB_RANGE_RATE_RESET_PREFIX,
     CB_RANGE_SERVICE_PREFIX,
     CB_RANGE_SERVICE_SET_PREFIX,
     CB_SET_GROUP,
@@ -235,7 +238,25 @@ def ranges_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def range_detail_keyboard(stock: RangeStock) -> InlineKeyboardMarkup:
+def range_detail_keyboard(
+    stock: RangeStock, rate_bdt: Decimal | None = None
+) -> InlineKeyboardMarkup:
+    rate = rate_bdt or Decimal("0.00")
+    rate_row = [
+        _button(
+            "💵 Set BDT Rate",
+            f"{CB_RANGE_RATE_PREFIX}{stock.key}",
+            "success",
+        )
+    ]
+    if rate > 0:
+        rate_row.append(
+            _button(
+                "❌ Reset Rate (0.00৳)",
+                f"{CB_RANGE_RATE_RESET_PREFIX}{stock.key}",
+                "danger",
+            )
+        )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -250,6 +271,7 @@ def range_detail_keyboard(stock: RangeStock) -> InlineKeyboardMarkup:
                     "primary",
                 ),
             ],
+            rate_row,
             [
                 _button(
                     "🗑️ Delete Range",

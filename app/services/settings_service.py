@@ -59,6 +59,7 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "withdraw_methods": json.dumps(
         [{"name": name, "enabled": enabled} for name, enabled in DEFAULT_WITHDRAW_METHODS]
     ),
+    "range_otp_rates": "{}",
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -85,6 +86,12 @@ class BotSettings:
     withdraw_methods: dict[str, bool] = field(
         default_factory=lambda: dict(DEFAULT_WITHDRAW_METHODS)
     )
+    range_otp_rates: dict[str, Decimal] = field(default_factory=dict)
+
+    def range_otp_rate(self, range_name: str | None) -> Decimal:
+        return get_effective_range_rate(
+            {"otp_rate_bdt": self.range_otp_rates.get(range_name or "")}
+        )
 
     @property
     def enabled_withdraw_methods(self) -> tuple[str, ...]:
@@ -248,6 +255,59 @@ def parse_range_service_map(raw: str | None) -> dict[str, str]:
     return mapping
 
 
+_RATE_QUANT = Decimal("0.01")
+
+
+def get_effective_range_rate(range_row) -> Decimal:
+    """Return the range's OTP rate as ``Decimal('0.00')`` when unset/zero.
+
+    Accepts an ORM row, a mapping with ``otp_rate_bdt``, or any object with
+    that attribute. There is deliberately no fallback to a global default.
+    """
+    if range_row is None:
+        return Decimal("0.00")
+    raw = (
+        range_row.get("otp_rate_bdt")
+        if isinstance(range_row, dict)
+        else getattr(range_row, "otp_rate_bdt", None)
+    )
+    if raw is None:
+        return Decimal("0.00")
+    try:
+        value = Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError):
+        return Decimal("0.00")
+    if not value.is_finite() or value <= 0:
+        return Decimal("0.00")
+    return value.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+
+
+def parse_range_otp_rates(raw: str | None) -> dict[str, Decimal]:
+    """Parse ``range_otp_rates`` JSON (range_name -> BDT rate)."""
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Invalid range_otp_rates JSON; using 0.00 for every range")
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning("range_otp_rates is not a JSON object; using 0.00")
+        return {}
+    rates: dict[str, Decimal] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str) or not key.strip():
+            continue
+        try:
+            rate = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+        if not rate.is_finite() or rate < 0:
+            continue
+        rates[key.strip()] = rate.quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+    return rates
+
+
 def parse_bool_setting(raw: str | None, fallback: bool = False) -> bool:
     """Public boolean parser for repositories that read bot_settings."""
     return _parse_bool(raw, fallback)
@@ -330,6 +390,7 @@ def parse_settings(
         range_service_map=parse_range_service_map(raw.get("range_service_map")),
         withdraws_paused=_parse_bool(raw.get("withdraws_paused"), False),
         withdraw_methods=parse_withdraw_methods(raw.get("withdraw_methods")),
+        range_otp_rates=parse_range_otp_rates(raw.get("range_otp_rates")),
     )
 
 

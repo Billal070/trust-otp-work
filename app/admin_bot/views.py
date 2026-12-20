@@ -272,6 +272,7 @@ def build_ranges_text(
     stocks: Sequence[RangeStock],
     labels: Mapping[str, str] | None = None,
     service_map: Mapping[str, str] | None = None,
+    rates: Mapping[str, Decimal] | None = None,
 ) -> str:
     lines = [
         "📋 <b>Ranges & Stock</b>",
@@ -305,12 +306,14 @@ def build_ranges_text(
             if assigned
             else "\n   🧩 Service: <i>Unassigned (Hidden)</i>"
         )
+        rate = (rates or {}).get(stock.range_name, Decimal("0.00"))
         lines.append(
             f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>{label_line}"
             f"{service_line}\n"
             f"   ✅ {stock.available_count} avail · "
             f"🔑 {stock.locked_count} used · "
-            f"⏸ {stock.inactive_count} inactive"
+            f"⏸ {stock.inactive_count} inactive · "
+            f"💵 {rate:.2f}৳"
         )
     lines.extend(
         [
@@ -326,8 +329,15 @@ def build_range_detail_text(
     stock: RangeStock,
     label: str | None = None,
     service_name: str | None = None,
+    rate_bdt: Decimal | None = None,
 ) -> str:
     display = label or stock.range_name
+    rate = rate_bdt or Decimal("0.00")
+    rate_line = (
+        f"💵 <b>OTP Rate:</b> {rate:.2f}৳"
+        if rate > 0
+        else "💵 <b>OTP Rate:</b> 0.00৳ (No Credit)"
+    )
     service_line = (
         f"🧩 <b>Service:</b> {service_brand_icon_html(service_name)}"
         f"{esc(truncate(service_name, 48))}"
@@ -340,7 +350,8 @@ def build_range_detail_text(
         f"🏷️ <b>Display Label:</b> {esc(truncate(display, 60))}\n"
         f"📛 <b>Raw Name:</b> <code>{esc(truncate(stock.range_name, 60))}</code>\n"
         f"🔑 <b>Range Key:</b> <code>{esc(truncate(stock.key, 48))}</code>\n"
-        f"{service_line}\n\n"
+        f"{service_line}\n"
+        f"{rate_line}\n\n"
         f"✅ <b>Available:</b> {stock.available_count}\n"
         f"🔑 <b>Used:</b> {stock.locked_count}\n"
         f"⏸ <b>Inactive:</b> {stock.inactive_count}\n"

@@ -137,8 +137,8 @@ def test_ranges_keyboard_supports_uuid_and_local_range_keys() -> None:
     rows = _rows(markup)
     assert rows[0][0][1] == "rng:1:0f8b4a1e-6c2d-4a77-9d31-2b5e8c9a4f10"
     assert rows[0][1][1] == "rng:1:n:deadbeef"
-    assert rows[0][0][0] == "United Kingdom"
-    assert rows[0][1][0] == "USA"
+    assert rows[0][0][0] == "United Kingdom • 0.00৳"
+    assert rows[0][1][0] == "USA • 0.00৳"
     assert len(rows[0][1][0]) <= 48
     assert rows[-1] == [("BACK", CB_SERVICES)]
     assert markup.inline_keyboard[0][0].style == "primary"
@@ -346,7 +346,11 @@ def test_ranges_and_number_text(bot_settings) -> None:
         bot_settings,
         display_label="🇧🇩 Bangladesh",
     )
-    assert card == "🇧🇩 Bangladesh <b>Allocated</b> ☑️\n\n⏱️ <b>Waiting for OTP.........</b>"
+    assert card == (
+        "🇧🇩 Bangladesh <b>Allocated</b> ☑️\n\n"
+        "⏱️ <b>Waiting for OTP.........</b>\n"
+        "💵 <b>Rate:</b> 0.00৳ / OTP"
+    )
 
     # Legacy single-number card remains available for older callers.
     legacy = views.build_number_text(number, "WhatsApp", bot_settings)

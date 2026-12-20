@@ -198,7 +198,8 @@ class OTPPoller:
                 range_name=range_name,
                 api_time=api_time,
                 api_status=status,
-                reward_bdt=current.otp_reward_bdt,
+                # Live per-range rate; missing/zero means strict 0.00 credit.
+                reward_bdt=current.range_otp_rate(range_name),
                 credit_on_pending=current.credit_on_pending,
             )
 

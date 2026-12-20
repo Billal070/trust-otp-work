@@ -512,10 +512,15 @@ def build_user_inbox_card(
     label = _label_with_flag(range_label, flag)
     service = cli or "Unknown"
     code = _otp_value(otp_code, content)
+    earned_line = (
+        f"💰 <b>Earned: +{reward_bdt:.2f}৳</b> 💵"
+        if reward_bdt > Decimal("0")
+        else "💰 <b>Earned: 0.00৳</b> (No Credit)"
+    )
     text = (
         f"{esc(label)}-{service_brand_icon_html(service)}{esc(service)}\n"
         f"+{digits_only(msisdn)}-{esc(code)}\n"
-        f"💰 <b>Earned: {format_reward(reward_bdt)} BDT</b> 💵"
+        f"{earned_line}"
     )
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[

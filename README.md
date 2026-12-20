@@ -376,6 +376,7 @@ change them via SQL or a future admin bot):
 | `otp_group_url` | `""` | URL opened by the user bot's `📩 VIEW OTP` button (e.g. `https://t.me/your_otp_group`). Empty renders a callback with a "not configured" alert. |
 | `range_display_labels` | `{}` | JSON object mapping raw `range_name` → custom country button label (e.g. `{"BD Robi": "🇧🇩 Bangladesh"}`). Leading flags are reused on allocated number buttons. |
 | `range_service_map` | `{}` | JSON object mapping each `range_name` → one service. Unassigned ranges have `service_name = NULL` and are hidden from users. Edited per range in the admin panel. |
+| `range_otp_rates` | `{}` | JSON object mapping each `range_name` → BDT reward per OTP (2 decimals). Missing/zero means strict `0.00` credit. Historical OTP logs keep the amount credited at the time. |
 | `withdraws_paused` | `false` | When `true`, the User Bot blocks new withdrawal requests (checked again inside the write transaction). |
 | `withdraw_methods` | bKash/Nagad/Binance enabled | JSON list of `{"name": str, "enabled": bool}`. The User Bot renders only enabled methods; the Admin Bot can add/toggle/delete them. |
 

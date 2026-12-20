@@ -213,7 +213,7 @@ async def test_poll_once_processes_records_oldest_first(wire_settings, monkeypat
         "Your code is 222222",
     ]
     assert [p["otp_code"] for p in harness.processed] == ["111111", "333333", "222222"]
-    assert all(p["reward_bdt"] == Decimal("2.0000") for p in harness.processed)
+    assert all(p["reward_bdt"] == Decimal("0.0000") for p in harness.processed)
     assert all(p["credit_on_pending"] is True for p in harness.processed)
 
 
@@ -353,7 +353,7 @@ async def test_new_credited_otp_forwards_to_group_and_user_with_exact_credit_lin
         in user_msg["text"]
     )
     assert "+447700900123-481920" in user_msg["text"]
-    assert "💰 <b>Earned: 2.00 BDT</b> 💵" in user_msg["text"]
+    assert "💰 <b>Earned: +2.00৳</b> 💵" in user_msg["text"]
     copy_button = user_msg["reply_markup"].inline_keyboard[0][0]
     assert copy_button.text == "481920"
     assert copy_button.copy_text.text == "481920"
@@ -387,7 +387,7 @@ async def test_pending_otp_credited_when_credit_on_pending_true(
     assert harness.processed[0]["api_status"] == "pending"
     user_msg = harness.bot.sent[1]
     assert "481920" in user_msg["text"]
-    assert "Earned: 2.00 BDT" in user_msg["text"]
+    assert "Earned: +2.00৳" in user_msg["text"]
 
 
 @pytest.mark.asyncio
@@ -411,7 +411,7 @@ async def test_pending_otp_not_credited_when_credit_on_pending_false(
 
     assert harness.processed[0]["credit_on_pending"] is False
     user_msg = harness.bot.sent[1]
-    assert "Earned: 0.00 BDT" in user_msg["text"]
+    assert "Earned: 0.00৳" in user_msg["text"]
     assert "অ্যাড করা" not in user_msg["text"]
     assert len(harness.bot.sent) == 2
 

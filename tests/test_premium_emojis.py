@@ -230,7 +230,7 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
         ],
         {"BD Robi": "🇧🇩 Bangladesh"},
     ).inline_keyboard[0][0]
-    assert ranges.text == "Bangladesh"
+    assert ranges.text == "Bangladesh • 0.00৳"
     assert ranges.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇧🇩"]
 
     allocated = user_kb.numbers_keyboard(

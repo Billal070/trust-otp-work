@@ -208,6 +208,11 @@ class OTPLog(Base):
         Index("ix_otp_logs_msisdn", "msisdn"),
     )
 
+    @property
+    def earned_bdt(self) -> Decimal:
+        """Immutable ledger amount credited for this OTP."""
+        return self.reward_bdt
+
 
 class WithdrawRequest(Base):
     __tablename__ = "withdraw_requests"

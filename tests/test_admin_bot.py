@@ -540,6 +540,9 @@ def test_every_admin_keyboard_button_is_styled(bot_settings) -> None:
             [stock], {"BD Robi": "🇧🇩 Bangladesh"}
         ),
         "range_detail": admin_kb.range_detail_keyboard(stock),
+        "range_detail_with_rate": admin_kb.range_detail_keyboard(
+            stock, Decimal("1.50")
+        ),
         "range_service": admin_kb.range_service_keyboard(
             "r1", bot_settings.enabled_services, "Facebook"
         ),

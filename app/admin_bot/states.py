@@ -9,6 +9,7 @@ class NumberUploadStates(StatesGroup):
     waiting_range = State()
     waiting_numbers = State()
     waiting_range_label = State()
+    waiting_rate = State()
 
 
 class AdminUserStates(StatesGroup):

@@ -92,7 +92,7 @@ async def cb_select_service(
     await safe_edit(
         call,
         build_ranges_text(service_name, ranges),
-        ranges_keyboard(index, ranges, settings.range_display_labels),
+        ranges_keyboard(index, ranges, settings.range_display_labels, settings.range_otp_rates),
     )
     await answer_callback(call)
 
@@ -121,7 +121,7 @@ async def cb_country(
     await safe_edit(
         call,
         build_ranges_text(service_name, ranges),
-        ranges_keyboard(index, ranges, settings.range_display_labels),
+        ranges_keyboard(index, ranges, settings.range_display_labels, settings.range_otp_rates),
     )
     await answer_callback(call)
 
@@ -164,7 +164,7 @@ async def cb_select_range(
         await safe_edit(
             call,
             build_ranges_text(service_name, ranges),
-            ranges_keyboard(service_index, ranges, settings.range_display_labels),
+            ranges_keyboard(service_index, ranges, settings.range_display_labels, settings.range_otp_rates),
         )
         await answer_callback(
             call, "😕 That range is no longer available. Please choose another.", show_alert=True
@@ -185,7 +185,10 @@ async def cb_select_range(
             call,
             build_ranges_text(service_name, fresh_ranges),
             ranges_keyboard(
-                service_index, fresh_ranges, settings.range_display_labels
+                service_index,
+                fresh_ranges,
+                settings.range_display_labels,
+                settings.range_otp_rates,
             ),
         )
         await answer_callback(
@@ -199,7 +202,11 @@ async def cb_select_range(
     await safe_edit(
         call,
         build_numbers_text(
-            numbers, service_name, settings, display_label=display_label
+            numbers,
+            service_name,
+            settings,
+            display_label=display_label,
+            rate_bdt=settings.range_otp_rate(option.range_name),
         ),
         numbers_keyboard(
             service_index,
@@ -266,7 +273,11 @@ async def cb_change_number(
         await safe_edit(
             call,
             build_numbers_text(
-                numbers, service_name, settings, display_label=display_label
+                numbers,
+                service_name,
+                settings,
+                display_label=display_label,
+                rate_bdt=settings.range_otp_rate(option.range_name),
             ),
             numbers_keyboard(
                 service_index,

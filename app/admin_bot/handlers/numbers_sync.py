@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -21,6 +22,8 @@ from app.admin_bot.constants import (
     CB_RANGE_DELETE_PREFIX,
     CB_RANGE_DETAIL_PREFIX,
     CB_RANGE_LABEL_PREFIX,
+    CB_RANGE_RATE_PREFIX,
+    CB_RANGE_RATE_RESET_PREFIX,
     CB_RANGE_SERVICE_PREFIX,
     CB_RANGE_SERVICE_SET_PREFIX,
     CB_SOURCE_TOGGLE,
@@ -375,6 +378,47 @@ async def _load_service_map(session: AsyncSession) -> dict[str, str]:
     )
 
 
+async def _load_rates(session: AsyncSession) -> dict[str, Decimal]:
+    raw = await settings_repo.get_all(session)
+    return settings_service.parse_range_otp_rates(raw.get("range_otp_rates"))
+
+
+_RATE_RE = re.compile(r"^\d+(?:\.\d{1,2})?$")
+
+
+def parse_range_rate(text: str) -> Decimal | None:
+    """Parse a non-negative BDT rate with at most 2 decimal places."""
+    cleaned = (text or "").strip().replace(",", "")
+    if not cleaned or not _RATE_RE.match(cleaned):
+        return None
+    try:
+        value = Decimal(cleaned)
+    except (InvalidOperation, ValueError):
+        return None
+    if not value.is_finite() or value < 0 or value >= Decimal("100000000"):
+        return None
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+async def _save_range_rate(
+    session: AsyncSession, range_name: str, rate: Decimal | None
+) -> dict[str, Decimal]:
+    rates = await _load_rates(session)
+    if rate is None or rate == 0:
+        rates.pop(range_name, None)
+    else:
+        rates[range_name] = rate.quantize(Decimal("0.01"))
+    await settings_service.update_setting(
+        session,
+        "range_otp_rates",
+        json.dumps(
+            {name: f"{value:.2f}" for name, value in rates.items()},
+            ensure_ascii=False,
+        ),
+    )
+    return rates
+
+
 @router.callback_query(F.data == CB_RANGES)
 async def cb_ranges(
     call: CallbackQuery,
@@ -385,9 +429,10 @@ async def cb_ranges(
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
     service_map = await _load_service_map(session)
+    rates = await _load_rates(session)
     await safe_edit(
         call,
-        build_ranges_text(stocks, labels, service_map),
+        build_ranges_text(stocks, labels, service_map, rates),
         ranges_keyboard(stocks, labels),
     )
     await answer_callback(call)
@@ -405,9 +450,10 @@ async def cb_ranges_page(
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
     service_map = await _load_service_map(session)
+    rates = await _load_rates(session)
     await safe_edit(
         call,
-        build_ranges_text(stocks, labels, service_map),
+        build_ranges_text(stocks, labels, service_map, rates),
         ranges_keyboard(stocks, labels, page=page),
     )
     await answer_callback(call)
@@ -429,16 +475,144 @@ async def cb_range_detail(
         return
     labels = await _load_labels(session)
     service_map = await _load_service_map(session)
+    rates = await _load_rates(session)
+    rate = rates.get(stock.range_name, Decimal("0.00"))
     await safe_edit(
         call,
         build_range_detail_text(
             stock,
             labels.get(stock.range_name),
             service_map.get(stock.range_name),
+            rate,
         ),
-        range_detail_keyboard(stock),
+        range_detail_keyboard(stock, rate),
     )
     await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_RATE_PREFIX))
+async def cb_range_rate(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    range_key = (call.data or "")[len(CB_RANGE_RATE_PREFIX) :]
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+    rates = await _load_rates(session)
+    current = rates.get(stock.range_name, Decimal("0.00"))
+    await state.set_state(NumberUploadStates.waiting_rate)
+    await state.update_data(
+        rate_range_key=stock.key, rate_range_name=stock.range_name
+    )
+    await safe_edit(
+        call,
+        "💵 <b>Set BDT Rate per OTP</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🌍 <b>Range:</b> <code>{esc(stock.range_name)}</code>\n"
+        f"💵 <b>Current:</b> {current:.2f}৳\n\n"
+        "Send the new rate with up to 2 decimals "
+        "(e.g. <code>0.30</code>, <code>1.50</code>, <code>3</code>, "
+        "<code>0</code>).\n"
+        "<i>0 or no rate means No Credit (0.00৳).</i>",
+        upload_cancel_keyboard(f"{CB_RANGE_DETAIL_PREFIX}{stock.key}"),
+    )
+    await answer_callback(call)
+
+
+@router.message(NumberUploadStates.waiting_rate, ~F.text.startswith("/"))
+async def range_rate_input(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    data = await state.get_data()
+    range_name = data.get("rate_range_name")
+    range_key = data.get("rate_range_key")
+    if not range_name or not range_key:
+        await state.clear()
+        await message.answer(
+            "⚠️ <b>Rate session expired.</b> Open the range again.",
+            reply_markup=numbers_result_keyboard(),
+            parse_mode="HTML",
+        )
+        return
+    rate = parse_range_rate(message.text or "")
+    if rate is None:
+        await message.answer(
+            "❌ <b>Invalid rate.</b> Send a non-negative number with up to "
+            "2 decimals (e.g. <code>0.30</code>, <code>1.50</code>, "
+            "<code>0</code>).",
+            reply_markup=upload_cancel_keyboard(
+                f"{CB_RANGE_DETAIL_PREFIX}{range_key}"
+            ),
+            parse_mode="HTML",
+        )
+        return
+
+    await _save_range_rate(session, str(range_name), rate)
+    await state.clear()
+    stocks = await number_repo.get_range_stock(session)
+    fresh = next((item for item in stocks if item.key == range_key), None)
+    labels = await _load_labels(session)
+    service_map = await _load_service_map(session)
+    if fresh is None:
+        await message.answer(
+            "✅ Rate saved, but the range no longer exists.",
+            reply_markup=numbers_result_keyboard(),
+            parse_mode="HTML",
+        )
+        return
+    await message.answer(
+        f"✅ <b>OTP rate set to {rate:.2f}৳</b> for "
+        f"<code>{esc(range_name)}</code>.\n\n"
+        + build_range_detail_text(
+            fresh,
+            labels.get(fresh.range_name),
+            service_map.get(fresh.range_name),
+            rate,
+        ),
+        reply_markup=range_detail_keyboard(fresh, rate),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data.startswith(CB_RANGE_RATE_RESET_PREFIX))
+async def cb_range_rate_reset(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    range_key = (call.data or "")[len(CB_RANGE_RATE_RESET_PREFIX) :]
+    stock, _ = await _find_stock(session, range_key)
+    if stock is None:
+        await answer_callback(
+            call, "⚠️ Range not found. It may have been deleted already.", show_alert=True
+        )
+        return
+    await _save_range_rate(session, stock.range_name, None)
+    stocks = await number_repo.get_range_stock(session)
+    fresh = next((item for item in stocks if item.key == range_key), stock)
+    labels = await _load_labels(session)
+    service_map = await _load_service_map(session)
+    await safe_edit(
+        call,
+        "❌ <b>OTP rate reset to 0.00৳ (No Credit).</b>\n\n"
+        + build_range_detail_text(
+            fresh,
+            labels.get(fresh.range_name),
+            service_map.get(fresh.range_name),
+            Decimal("0.00"),
+        ),
+        range_detail_keyboard(fresh, Decimal("0.00")),
+    )
+    await answer_callback(call, "❌ Rate reset to 0.00৳.")
 
 
 @router.callback_query(F.data.startswith(CB_RANGE_SERVICE_PREFIX))
@@ -602,6 +776,7 @@ async def cb_range_delete_confirm(
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
     service_map = await _load_service_map(session)
+    rates = await _load_rates(session)
     banner = (
         f"🗑️ <b>Deleted the entire range locally</b>: "
         f"<code>{esc(truncate(stock.range_name, 60))}</code> "
@@ -611,7 +786,7 @@ async def cb_range_delete_confirm(
     )
     await safe_edit(
         call,
-        banner + build_ranges_text(stocks, labels, service_map),
+        banner + build_ranges_text(stocks, labels, service_map, rates),
         ranges_keyboard(stocks, labels),
     )
     await answer_callback(
@@ -693,13 +868,14 @@ async def _finish_range_label(
     labels = await _save_range_label(session, str(range_name), value)
     stocks = await number_repo.get_range_stock(session)
     service_map = await _load_service_map(session)
+    rates = await _load_rates(session)
     await state.clear()
     if value is None:
         banner = f"↩️ Label reset for <code>{esc(range_name)}</code>.\n\n"
     else:
         banner = f"✅ Label saved: {esc(value)}\n\n"
     await message.answer(
-        banner + build_ranges_text(stocks, labels, service_map),
+        banner + build_ranges_text(stocks, labels, service_map, rates),
         reply_markup=ranges_keyboard(stocks, labels),
         parse_mode="HTML",
     )

@@ -51,6 +51,7 @@ def test_default_db_values_seed_all_required_keys() -> None:
         "range_service_map",
         "withdraws_paused",
         "withdraw_methods",
+        "range_otp_rates",
     }
     assert DEFAULT_DB_VALUES["otp_reward_bdt"] == "2.00"
     assert DEFAULT_DB_VALUES["min_withdraw_bdt"] == "50.00"

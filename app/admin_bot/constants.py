@@ -48,6 +48,8 @@ CB_RANGE_CONFIRM_PREFIX = "adm:rng:ok:"  # + range_key
 CB_RANGE_LABEL_PREFIX = "adm_edit_range_label:"  # + range_key
 CB_RANGE_SERVICE_PREFIX = "adm:rng:svc:"  # + range_key (open assign menu)
 CB_RANGE_SERVICE_SET_PREFIX = "adm:rng:svcset:"  # + range_key:service_index|none
+CB_RANGE_RATE_PREFIX = "adm:rng:rate:"  # + range_key (open rate FSM)
+CB_RANGE_RATE_RESET_PREFIX = "adm:rng:ratereset:"  # + range_key
 
 # Withdraws (exact callback prefixes required)
 CB_WITHDRAW_LIST = "adm:withdraws"
