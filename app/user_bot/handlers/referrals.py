@@ -41,7 +41,7 @@ async def cb_refer(
         else "<i>Invite link unavailable right now.</i>"
     )
     text = (
-        "⭐ <b>Referral Dashboard</b>\n"
+        "👥 <b>Referral Dashboard</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"🔗 <b>Your invite link:</b>\n{link_line}\n\n"
         f"👥 <b>Total Referred Users:</b> {stats.total_referred}\n"

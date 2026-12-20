@@ -338,6 +338,7 @@ async def test_referral_dashboard_shows_live_stats_and_styled_buttons() -> None:
                     "https://t.me/TrustTestBot?start=ref_111"
                 )
                 assert copy_btn.style == "success"
+                assert copy_btn.icon_custom_emoji_id == "5859270552153231910"
                 share = buttons[1]
                 assert share.url.startswith("https://t.me/share/url?url=")
                 assert "TrustTestBot" in share.url

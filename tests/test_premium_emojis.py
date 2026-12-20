@@ -25,8 +25,8 @@ ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
 
 
 def test_registry_loads_all_ui_icons_and_country_flags() -> None:
-    assert len(PREMIUM_EMOJI_ROWS) == 241
-    assert len(PREMIUM_EMOJI_MAP) >= 241
+    assert len(PREMIUM_EMOJI_ROWS) == 242
+    assert len(PREMIUM_EMOJI_MAP) >= 242
 
     for emoji in ["🔥", "⚙️", "✅", "✔️", "❌", "🔔", "⭐", "⚠️", "💬", "💎", "🌐", "📊", "❗️", "💵", "📌", "➕", "✉️", "🥇", "🥈", "🥉"]:
         assert emoji in PREMIUM_EMOJI_MAP, emoji

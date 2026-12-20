@@ -210,7 +210,7 @@ def balance_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [_button(BTN_WITHDRAW, CB_WITHDRAW_START, "success")],
             [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY, "primary")],
-            [_button("⭐ Refer", CB_REFER, "success")],
+            [_button("👥 Refer", CB_REFER, "success")],
             [back_button(CB_HOME)],
         ]
     )
@@ -222,7 +222,7 @@ def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
             styled_inline_btn(
-                "✅ Copy Invite Link",
+                "📎 Copy Invite Link",
                 "success",
                 copy_text=CopyTextButton(text=invite_link),
             )
