@@ -562,10 +562,10 @@ def build_group_forward_card(
     username = (user_bot_username or get_user_bot_username() or "").strip()
     get_number = (
         styled_inline_btn(
-            "✈️ GET NUMBER", "danger", url=f"https://t.me/{username}"
+            "🛫 GET NUMBER", "danger", url=f"https://t.me/{username}"
         )
         if username
-        else styled_inline_btn("✈️ GET NUMBER", "danger", callback_data="otp:view")
+        else styled_inline_btn("🛫 GET NUMBER", "danger", callback_data="otp:view")
     )
     language_flag, language_name = detect_sms_language(content)
     # Telegram caps CopyTextButton text at 256 characters.

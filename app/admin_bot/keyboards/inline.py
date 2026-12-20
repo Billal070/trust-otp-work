@@ -833,13 +833,13 @@ def audit_keyboard(credit_bdt: bool = True) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button("📱 Edit Number", CB_AUDIT_EDIT_NUMBER, "primary"),
-                _button("🔢 Edit OTP / SMS", CB_AUDIT_EDIT_OTP, "primary"),
+                _button("✏️ Edit Number", CB_AUDIT_EDIT_NUMBER, "primary"),
+                _button("✏️ Edit OTP / SMS", CB_AUDIT_EDIT_OTP, "primary"),
             ],
             [
-                _button("👤 Edit Target User", CB_AUDIT_EDIT_TARGET, "primary"),
+                _button("✏️ Edit Target User", CB_AUDIT_EDIT_TARGET, "primary"),
                 _button(
-                    "🌍 Edit Country & Service",
+                    "✏️ Edit Country & Service",
                     CB_AUDIT_EDIT_COUNTRY,
                     "primary",
                 ),

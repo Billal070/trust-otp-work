@@ -361,7 +361,8 @@ def test_group_forward_card_format_and_buttons() -> None:
     assert language_btn.copy_text.text == "53326 is your Facebook code"
     assert language_btn.style == "primary"
     get_number = card.reply_markup.inline_keyboard[1][0]
-    assert get_number.text == "✈️ GET NUMBER"
+    assert get_number.text == "GET NUMBER"
+    assert get_number.icon_custom_emoji_id == "6190647358011744387"
     assert get_number.url == "https://t.me/TrustOtpBot"
     assert get_number.style == "danger"
 
