@@ -74,7 +74,7 @@ async def test_select_service_shows_ranges(bot_settings, monkeypatch) -> None:
 
     assert requested == ["Facebook"]
     assert state.cleared == 1
-    assert edits[0]["text"] == "✅ <b>Select Country for: Facebook:</b>"
+    assert edits[0]["text"] == "🗺️ <b>Select Country for: Facebook:</b>"
     assert "rng:0:" + UUID in _callbacks(edits[0]["reply_markup"])
     assert "rng:0:n:deadbeef" in _callbacks(edits[0]["reply_markup"])
     assert "svc:list" in _callbacks(edits[0]["reply_markup"])
@@ -118,7 +118,7 @@ async def test_country_callback_returns_to_same_service_grid(
     )
     assert requested == ["WhatsApp"]
     assert state.cleared == 1
-    assert edits[0]["text"] == "✅ <b>Select Country for: WhatsApp:</b>"
+    assert edits[0]["text"] == "🗺️ <b>Select Country for: WhatsApp:</b>"
     rows = edits[0]["reply_markup"].inline_keyboard
     assert [b.callback_data for b in rows[0]] == ["rng:1:" + UUID, "rng:1:n:aa"]
     assert rows[-1][0].text == "BACK"

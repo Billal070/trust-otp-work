@@ -92,7 +92,7 @@ def build_services_text(settings: BotSettings) -> str:
 
 
 def build_ranges_text(service_name: str, ranges: list[RangeOption]) -> str:
-    header = f"✅ <b>Select Country for: {esc(service_name)}:</b>"
+    header = f"🗺️ <b>Select Country for: {esc(service_name)}:</b>"
     if not ranges:
         return header + (
             "\n\n😕 <b>No numbers are available for this service right now.</b>\n"

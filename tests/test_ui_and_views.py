@@ -338,7 +338,7 @@ def test_ranges_and_number_text(bot_settings) -> None:
         RangeOption(key="n:aa", range_name="US <Mobile>", range_id=None, available_count=2),
     ]
     text = views.build_ranges_text("Facebook", ranges)
-    assert text == "✅ <b>Select Country for: Facebook:</b>"
+    assert text == "🗺️ <b>Select Country for: Facebook:</b>"
     assert "No numbers are available" in views.build_ranges_text("Facebook", [])
 
     number = SimpleNamespace(msisdn="8801496610532", range_name="BD Robi")
