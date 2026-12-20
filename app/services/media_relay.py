@@ -132,6 +132,7 @@ async def relay_media(
     header: str = "",
     reply_markup=None,
     max_bytes: int | None = None,
+    include_media_caption: bool = True,
 ) -> RelayResult:
     """Download once and re-upload media through the other bot."""
     try:
@@ -148,7 +149,9 @@ async def relay_media(
             return RelayResult(ok=False, error="File too large after download.")
 
         full_caption = header
-        if media.caption:
+        # Support callers already embed the user's caption in the ticket/reply
+        # header; appending media.caption again would duplicate it.
+        if include_media_caption and media.caption:
             full_caption = (
                 f"{header}\n\n{media.caption}" if header else media.caption
             )

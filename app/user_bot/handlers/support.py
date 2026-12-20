@@ -225,6 +225,7 @@ async def support_message_input(
                 header=card,
                 reply_markup=keyboard,
                 max_bytes=SUPPORT_MAX_FILE_BYTES,
+                include_media_caption=False,
             )
             if relay.ok:
                 admin_file_id = admin_file_id or relay.target_file_id

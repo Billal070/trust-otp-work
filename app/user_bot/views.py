@@ -446,13 +446,15 @@ def build_support_admin_card(ticket: SupportTicket, user: User | None) -> str:
             f"📎 <b>Attachment:</b> {esc(media_type)} · "
             f"{esc(truncate(file_name, 60))} ({size / 1024:.1f} KB)"
         )
-    lines.extend(
-        [
-            "",
-            f"💬 <b>Message:</b>\n"
-            f"{esc(truncate(ticket.message_text or media_type or '', 3000))}",
-        ]
-    )
+    message_text = (ticket.message_text or "").strip()
+    if message_text:
+        lines.extend(
+            [
+                "",
+                f"💬 <b>Message:</b>\n"
+                f"{esc(truncate(message_text, 3000))}",
+            ]
+        )
     return "\n".join(lines)
 
 

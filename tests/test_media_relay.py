@@ -151,6 +151,46 @@ async def test_relay_media_dispatches_each_type(media_type: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_relay_media_can_skip_caption_already_in_header() -> None:
+    source = _SourceBot()
+    target = _TargetBot()
+    caption = "This caption is already inside the ticket header"
+    header = f"Support Ticket\n\n💬 Message:\n{caption}"
+    media = MediaPayload("document", "source-id", 100, "f.bin", caption)
+    result = await relay_media(
+        source,
+        target,
+        media,
+        chat_id=111,
+        header=header,
+        include_media_caption=False,
+    )
+    assert result.ok is True
+    sent_caption = target.sent[0]["caption"]
+    assert sent_caption.count(caption) == 1
+    assert sent_caption == header
+
+
+@pytest.mark.asyncio
+async def test_relay_media_captionless_media_has_no_empty_message_block() -> None:
+    source = _SourceBot()
+    target = _TargetBot()
+    media = MediaPayload("photo", "source-id", 100, "p.jpg", "")
+    result = await relay_media(
+        source,
+        target,
+        media,
+        chat_id=111,
+        header="Support Ticket #1",
+        include_media_caption=False,
+    )
+    assert result.ok is True
+    assert target.sent[0]["caption"] == "Support Ticket #1"
+    assert "None" not in target.sent[0]["caption"]
+    assert target.messages == []
+
+
+@pytest.mark.asyncio
 async def test_relay_media_splits_oversized_caption() -> None:
     source = _SourceBot()
     target = _TargetBot()
@@ -163,6 +203,27 @@ async def test_relay_media_splits_oversized_caption() -> None:
     assert result.followup_sent is True
     assert len(target.sent[0]["caption"]) == len(header)
     assert target.messages[-1]["text"] == f"{header}\n\n{'C' * 100}"
+
+
+@pytest.mark.asyncio
+async def test_relay_overflow_split_never_duplicates_caption() -> None:
+    source = _SourceBot()
+    target = _TargetBot()
+    caption = "UNIQUE-CAPTION"
+    header = ("H" * 1100) + caption
+    media = MediaPayload("document", "source-id", 100, "f.bin", caption)
+    result = await relay_media(
+        source,
+        target,
+        media,
+        chat_id=111,
+        header=header,
+        include_media_caption=False,
+    )
+    assert result.ok is True
+    assert result.followup_sent is True
+    assert target.messages[-1]["text"].count(caption) == 1
+    assert caption not in (target.sent[0]["caption"] or "")
 
 
 @pytest.mark.asyncio

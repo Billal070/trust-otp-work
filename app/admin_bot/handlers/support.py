@@ -253,6 +253,7 @@ async def admin_reply_input(
                 ticket.id, reply_text or f"{media.media_type} attachment"
             ),
             max_bytes=SUPPORT_MAX_FILE_BYTES,
+            include_media_caption=False,
         )
         if not relay.ok:
             await state.clear()
