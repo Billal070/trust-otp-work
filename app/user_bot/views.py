@@ -48,8 +48,9 @@ RELEASED_TEXT = (
 
 SUPPORT_PROMPT_TEXT = (
     "🔴 <b>Support Center</b>\n\n"
-    "✍️ Please type your message below and send it. Our team will reply to you "
-    "here in this chat as soon as possible.\n\n"
+    "✍️ Send your message below. You can also attach a <b>Photo</b>, "
+    "<b>File</b>, <b>Voice</b> or <b>Video</b> (max 2 MB), with or without a "
+    "caption. Our team will reply here as soon as possible.\n\n"
     "<i>Tip: include your number, the issue and any relevant details.</i>"
 )
 
@@ -430,13 +431,29 @@ def build_support_admin_card(ticket: SupportTicket, user: User | None) -> str:
         who = f"{esc(user.full_name or 'Unnamed user')}{esc(handle)} · <code>{ticket.user_id}</code>"
     else:
         who = f"<code>{ticket.user_id}</code>"
-    return (
-        f"🆘 <b>New Support Ticket #{ticket.id}</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"👤 <b>User:</b> {who}\n"
-        f"🕒 <b>Time:</b> {esc(format_utc(ticket.created_at))}\n\n"
-        f"💬 <b>Message:</b>\n{esc(truncate(ticket.message_text, 3000))}"
+    lines = [
+        f"🆘 <b>New Support Ticket #{ticket.id}</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+        f"👤 <b>User:</b> {who}",
+        f"🕒 <b>Time:</b> {esc(format_utc(ticket.created_at))}",
+    ]
+    media_type = getattr(ticket, "media_type", None)
+    if media_type:
+        size = getattr(ticket, "media_file_size", None) or 0
+        file_name = getattr(ticket, "media_file_name", None) or "file"
+        lines.append(
+            f"📎 <b>Attachment:</b> {esc(media_type)} · "
+            f"{esc(truncate(file_name, 60))} ({size / 1024:.1f} KB)"
+        )
+    lines.extend(
+        [
+            "",
+            f"💬 <b>Message:</b>\n"
+            f"{esc(truncate(ticket.message_text or media_type or '', 3000))}",
+        ]
     )
+    return "\n".join(lines)
 
 
 def build_support_reply_prompt(

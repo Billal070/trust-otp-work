@@ -51,6 +51,8 @@ class AdminSupportReplyStates(StatesGroup):
 
 class AdminBroadcastStates(StatesGroup):
     waiting_message = State()
+    waiting_button_choice = State()
+    waiting_button_text = State()
     preview = State()
 
 

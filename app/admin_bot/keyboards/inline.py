@@ -42,9 +42,14 @@ from app.admin_bot.constants import (
     CB_FJ_TOGGLE_PREFIX,
     CB_FJ_VIEW_PREFIX,
     CB_FORCE_JOIN,
+    CB_BROADCAST_ADD_BUTTON,
+    CB_BROADCAST_AUDIENCE_ACTIVE,
+    CB_BROADCAST_AUDIENCE_ALL,
     CB_BROADCAST_CANCEL,
     CB_BROADCAST_SEND,
+    CB_BROADCAST_SKIP_BUTTON,
     CB_BROADCAST_START,
+    CB_BROADCAST_STOP,
     CB_CANCEL,
     CB_DASH_REFRESH,
     CB_DASHBOARD,
@@ -74,6 +79,7 @@ from app.admin_bot.constants import (
     CB_SETTINGS_ECONOMY,
     CB_SETTINGS_GENERAL,
     CB_SOURCE_TOGGLE,
+    CB_SUPPORT_CLOSE_PREFIX,
     CB_SUPPORT_LIST,
     CB_SUPPORT_PAGE_PREFIX,
     CB_SUPPORT_REPLY_CANCEL,
@@ -644,7 +650,12 @@ def admin_ticket_keyboard(ticket_id: int, user_id: int) -> InlineKeyboardMarkup:
                     BTN_REPLY,
                     f"{CB_SUPPORT_REPLY_PREFIX}{ticket_id}:{user_id}",
                     "primary",
-                )
+                ),
+                _button(
+                    "✅ Close",
+                    f"{CB_SUPPORT_CLOSE_PREFIX}{ticket_id}",
+                    "danger",
+                ),
             ]
         ]
     )
@@ -857,11 +868,39 @@ def broadcast_prompt_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def broadcast_preview_keyboard() -> InlineKeyboardMarkup:
+def broadcast_button_choice_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button("✅ Send to All Users", CB_BROADCAST_SEND, "success")],
+            [
+                _button("➕ Add URL Button", CB_BROADCAST_ADD_BUTTON, "primary"),
+                _button("⏭️ Skip (No Button)", CB_BROADCAST_SKIP_BUTTON, "success"),
+            ],
             [_button(BTN_CANCEL, CB_BROADCAST_CANCEL, "danger")],
+        ]
+    )
+
+
+def broadcast_preview_keyboard(audience: str = "all") -> InlineKeyboardMarkup:
+    all_label = "✅ All Users" if audience == "all" else "🌐 All Users"
+    active_label = (
+        "✅ Active (7d)" if audience == "active" else "🔥 Active (7d)"
+    )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(all_label, CB_BROADCAST_AUDIENCE_ALL, "primary"),
+                _button(active_label, CB_BROADCAST_AUDIENCE_ACTIVE, "primary"),
+            ],
+            [_button("✅ Confirm & Send", CB_BROADCAST_SEND, "success")],
+            [_button(BTN_CANCEL, CB_BROADCAST_CANCEL, "danger")],
+        ]
+    )
+
+
+def broadcast_status_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_button("❌ Stop Broadcast", CB_BROADCAST_STOP, "danger")]
         ]
     )
 

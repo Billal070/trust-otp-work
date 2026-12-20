@@ -12,6 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.constants import (
+    CB_SUPPORT_CLOSE_PREFIX,
     CB_SUPPORT_LIST,
     CB_SUPPORT_PAGE_PREFIX,
     CB_SUPPORT_REPLY_CANCEL,
@@ -32,6 +33,12 @@ from app.admin_bot.views import (
 )
 from app.db.models import SupportTicket, TicketStatus, User as DBUser
 from app.db.repositories import support_repo
+from app.services.media_relay import (
+    SUPPORT_MAX_FILE_BYTES,
+    SUPPORT_MEDIA_TYPES,
+    extract_media_from_message,
+    relay_media,
+)
 from app.user_bot.utils import answer_callback, safe_edit
 from app.utils import esc, truncate
 
@@ -91,6 +98,26 @@ async def cb_support_page(
     text, keyboard = await _render_support_page(session, page)
     await safe_edit(call, text, keyboard)
     await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_SUPPORT_CLOSE_PREFIX))
+async def cb_close_ticket(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    raw = (call.data or "")[len(CB_SUPPORT_CLOSE_PREFIX) :]
+    if not raw.isdigit():
+        await answer_callback(call, "⚠️ Invalid ticket ID.", show_alert=True)
+        return
+    ticket = await support_repo.close_ticket(session, int(raw))
+    await state.clear()
+    if ticket is None:
+        await answer_callback(call, "⚠️ Ticket not found.", show_alert=True)
+        return
+    await answer_callback(
+        call, f"✅ Ticket #{ticket.id} closed. User unlocked."
+    )
 
 
 @router.callback_query(F.data.startswith(CB_SUPPORT_REPLY_PREFIX))
@@ -177,15 +204,26 @@ async def admin_reply_input(
         )
         return
 
-    if not message.text or not message.text.strip():
+    extraction = extract_media_from_message(
+        message, SUPPORT_MEDIA_TYPES, SUPPORT_MAX_FILE_BYTES
+    )
+    if extraction.error:
         await message.answer(
-            "✍️ Please send your reply as text, or tap <b>❌ Cancel</b>.",
+            f"❌ {esc(extraction.error)}",
             reply_markup=support_reply_cancel_keyboard(),
             parse_mode="HTML",
         )
         return
-
-    reply_text = message.text.strip()
+    media = extraction.media
+    reply_text = (message.html_text or message.text or "").strip()
+    if media is None and not reply_text:
+        await message.answer(
+            "✍️ Send your reply as text, or attach a Photo, File, Voice or "
+            "Video (max 2 MB), then tap <b>❌ Cancel</b> to abort.",
+            reply_markup=support_reply_cancel_keyboard(),
+            parse_mode="HTML",
+        )
+        return
     ticket: SupportTicket | None = await support_repo.get_ticket(
         session, int(ticket_id)
     )
@@ -204,31 +242,61 @@ async def admin_reply_input(
         return
 
     sender = user_bot if user_bot is not None else bot
-    try:
-        await sender.send_message(
+    target_file_id: str | None = None
+    if media is not None:
+        relay = await relay_media(
+            bot,
+            sender,
+            media,
             chat_id=ticket.user_id,
-            text=build_support_reply_to_user(ticket.id, reply_text),
-            parse_mode="HTML",
+            header=build_support_reply_to_user(
+                ticket.id, reply_text or f"{media.media_type} attachment"
+            ),
+            max_bytes=SUPPORT_MAX_FILE_BYTES,
         )
-    except TelegramForbiddenError:
-        await state.clear()
-        await message.answer(
-            f"❌ <b>Could not deliver the reply</b> for Ticket #{ticket.id}: "
-            "the user has blocked the bot or never started it.\n\n"
-            "The ticket remains open — you can try again later.",
-            parse_mode="HTML",
-        )
-        return
-    except TelegramAPIError as exc:
-        await state.clear()
-        await message.answer(
-            f"❌ <b>Could not deliver the reply</b> for Ticket #{ticket.id}: "
-            f"{esc(truncate(str(exc), 300))}\n\nThe ticket remains open.",
-            parse_mode="HTML",
-        )
-        return
+        if not relay.ok:
+            await state.clear()
+            await message.answer(
+                f"❌ <b>Could not deliver the reply</b> for Ticket "
+                f"#{ticket.id}: {esc(truncate(relay.error or 'unknown', 300))}\n\n"
+                "The ticket remains open.",
+                parse_mode="HTML",
+            )
+            return
+        target_file_id = relay.target_file_id
+    else:
+        try:
+            await sender.send_message(
+                chat_id=ticket.user_id,
+                text=build_support_reply_to_user(ticket.id, reply_text),
+                parse_mode="HTML",
+            )
+        except TelegramForbiddenError:
+            await state.clear()
+            await message.answer(
+                f"❌ <b>Could not deliver the reply</b> for Ticket #{ticket.id}: "
+                "the user has blocked the bot or never started it.\n\n"
+                "The ticket remains open — you can try again later.",
+                parse_mode="HTML",
+            )
+            return
+        except TelegramAPIError as exc:
+            await state.clear()
+            await message.answer(
+                f"❌ <b>Could not deliver the reply</b> for Ticket #{ticket.id}: "
+                f"{esc(truncate(str(exc), 300))}\n\nThe ticket remains open.",
+                parse_mode="HTML",
+            )
+            return
 
     await support_repo.mark_replied(session, ticket.id)
+    if media is not None:
+        await support_repo.set_media_file_ids(
+            session,
+            ticket.id,
+            user_bot_file_id=target_file_id,
+            admin_bot_file_id=media.file_id,
+        )
     await state.clear()
     await message.answer(
         "✅ <b>Reply delivered!</b>\n\n"

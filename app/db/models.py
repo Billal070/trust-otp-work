@@ -54,6 +54,7 @@ class WithdrawStatus:
 class TicketStatus:
     OPEN = "open"
     REPLIED = "replied"
+    CLOSED = "closed"
 
 
 class OTPStatus:
@@ -386,6 +387,11 @@ class SupportTicket(Base):
     user_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     admin_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     message_text: Mapped[str] = mapped_column(Text, nullable=False)
+    media_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    media_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    media_file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    user_bot_file_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    admin_bot_file_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
@@ -400,7 +406,9 @@ class SupportTicket(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("status IN ('open', 'replied')", name="status_valid"),
+        CheckConstraint(
+            "status IN ('open', 'replied', 'closed')", name="status_valid"
+        ),
         Index("ix_support_tickets_user_id", "user_id"),
         Index("ix_support_tickets_status", "status"),
     )

@@ -285,6 +285,25 @@ async def credit_otp_reward(
         return user
 
 
+async def get_active_broadcast_user_ids(
+    session: AsyncSession, *, days: int = 7
+) -> list[int]:
+    """Non-banned users with a credited OTP in the last ``days`` days."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))
+    stmt = (
+        select(User.telegram_id)
+        .join(OTPLog, OTPLog.user_id == User.telegram_id)
+        .where(
+            User.is_banned.is_(False),
+            OTPLog.credited_at.is_not(None),
+            OTPLog.credited_at >= cutoff,
+        )
+        .distinct()
+        .order_by(User.telegram_id.asc())
+    )
+    return [int(value) for value in (await session.scalars(stmt)).all()]
+
+
 async def get_broadcast_user_ids(session: AsyncSession) -> list[int]:
     """IDs of all non-banned users for admin broadcasts."""
     stmt = (

@@ -477,6 +477,12 @@ async def test_support_message_creates_ticket_and_notifies_admins(
     async def fake_set_admin_msg(session, ticket_id, admin_message_id):
         admin_msg_ids.append((ticket_id, admin_message_id))
 
+    async def no_pending(session, user_id):
+        return None
+
+    monkeypatch.setattr(
+        support_module.support_repo, "get_pending_ticket_for_user", no_pending
+    )
     monkeypatch.setattr(support_module.support_repo, "create_ticket", fake_create)
     monkeypatch.setattr(support_module, "send_admin_message", fake_send_admin)
     monkeypatch.setattr(support_module.support_repo, "set_admin_message_id", fake_set_admin_msg)
@@ -518,6 +524,12 @@ async def test_support_message_rejects_non_text(bot_settings, monkeypatch) -> No
         nonlocal called
         called = True
 
+    async def no_pending(session, user_id):
+        return None
+
+    monkeypatch.setattr(
+        support_module.support_repo, "get_pending_ticket_for_user", no_pending
+    )
     monkeypatch.setattr(support_module.support_repo, "create_ticket", fake_create)
     message, sent = make_message(None)
     state = FakeState(state="SupportStates:waiting_message")
@@ -532,7 +544,7 @@ async def test_support_message_rejects_non_text(bot_settings, monkeypatch) -> No
     )
 
     assert called is False
-    assert "send your support message as text" in sent[0]["text"]
+    assert "Send a text message or attach" in sent[0]["text"]
     assert state.cleared == 0
 
 

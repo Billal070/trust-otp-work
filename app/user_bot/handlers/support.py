@@ -15,6 +15,12 @@ from app.admin_bot.keyboards.inline import (
 )
 from app.db.models import SupportTicket, TicketStatus, User as DBUser
 from app.db.repositories import support_repo
+from app.services.media_relay import (
+    SUPPORT_MAX_FILE_BYTES,
+    SUPPORT_MEDIA_TYPES,
+    extract_media_from_message,
+    relay_media,
+)
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
     CB_SUPPORT_CANCEL,
@@ -145,16 +151,42 @@ async def support_message_input(
     bot: Bot,
     admin_bot: Bot | None = None,
 ) -> None:
-    if not message.text or not message.text.strip():
+    # Re-check inside the FSM: prevents double-tap / race-condition spam.
+    pending = await support_repo.get_pending_ticket_for_user(
+        session, user.telegram_id
+    )
+    if pending is not None:
+        await state.clear()
         await message.answer(
-            "✍️ Please send your support message as text.",
+            "⏳ You already have an active support request "
+            f"(#{pending.id}) waiting for an admin reply. Please wait until "
+            "an admin replies or resolves it before sending a new message.",
+            parse_mode="HTML",
+        )
+        return
+
+    extraction = extract_media_from_message(
+        message, SUPPORT_MEDIA_TYPES, SUPPORT_MAX_FILE_BYTES
+    )
+    if extraction.error:
+        await message.answer(
+            f"❌ {esc(extraction.error)}",
             reply_markup=support_prompt_keyboard(),
             parse_mode="HTML",
         )
         return
 
-    text = message.text.strip()
-    if len(text) < 2:
+    media = extraction.media
+    text = (message.html_text or message.text or "").strip()
+    if media is None and not text:
+        await message.answer(
+            "✍️ Send a text message or attach a Photo, File, Voice or Video "
+            "(max 2 MB), with or without a caption.",
+            reply_markup=support_prompt_keyboard(),
+            parse_mode="HTML",
+        )
+        return
+    if media is None and len(text) < 2:
         await message.answer(
             "✍️ Please describe your issue in a little more detail.",
             reply_markup=support_prompt_keyboard(),
@@ -167,29 +199,60 @@ async def support_message_input(
         user_id=user.telegram_id,
         user_message_id=message.message_id,
         message_text=text,
+        media_type=media.media_type if media else None,
+        media_file_name=media.file_name if media else None,
+        media_file_size=media.file_size if media else None,
+        user_bot_file_id=media.file_id if media else None,
     )
 
     card = build_support_admin_card(ticket, user)
-    if admin_bot is not None:
-        # Prefer the dedicated admin bot and its Reply callback prefix.
-        delivered = await send_admin_message(
-            admin_bot,
-            settings.admin_ids,
-            card,
-            admin_panel_ticket_keyboard(ticket.id, ticket.user_id),
-        )
+    keyboard = (
+        admin_panel_ticket_keyboard(ticket.id, ticket.user_id)
+        if admin_bot is not None
+        else admin_ticket_keyboard(ticket.id, ticket.user_id)
+    )
+    target_bot = admin_bot if admin_bot is not None else bot
+
+    admin_message_id: int | None = None
+    admin_file_id: str | None = None
+    if media is not None:
+        for admin_id in settings.admin_ids:
+            relay = await relay_media(
+                bot,
+                target_bot,
+                media,
+                chat_id=admin_id,
+                header=card,
+                reply_markup=keyboard,
+                max_bytes=SUPPORT_MAX_FILE_BYTES,
+            )
+            if relay.ok:
+                admin_file_id = admin_file_id or relay.target_file_id
+                if admin_message_id is None and relay.message is not None:
+                    admin_message_id = getattr(
+                        relay.message, "message_id", None
+                    )
+            else:
+                await send_admin_message(
+                    target_bot, [admin_id], card, keyboard
+                )
     else:
         delivered = await send_admin_message(
-            bot,
-            settings.admin_ids,
-            card,
-            admin_ticket_keyboard(ticket.id, ticket.user_id),
+            target_bot, settings.admin_ids, card, keyboard
         )
-    if delivered:
-        await support_repo.set_admin_message_id(session, ticket.id, delivered[0][1])
-    else:
-        logger.warning(
-            "Support ticket #%s was saved, but no admin could be notified", ticket.id
+        if delivered:
+            admin_message_id = delivered[0][1]
+
+    if admin_message_id is not None:
+        await support_repo.set_admin_message_id(
+            session, ticket.id, admin_message_id
+        )
+    if admin_file_id is not None:
+        await support_repo.set_media_file_ids(
+            session,
+            ticket.id,
+            user_bot_file_id=media.file_id if media else None,
+            admin_bot_file_id=admin_file_id,
         )
 
     await state.clear()

@@ -920,6 +920,39 @@ def build_audit_panel_text(
 # ─────────────────────────────────────────────────────────────────────────────
 # Broadcast
 # ─────────────────────────────────────────────────────────────────────────────
+def build_broadcast_preview_text(
+    *,
+    kind: str,
+    recipients: int,
+    audience: str,
+    file_size: int | None = None,
+    caption: str = "",
+    button_label: str | None = None,
+    button_url: str | None = None,
+) -> str:
+    size_line = (
+        f"\n📦 <b>File size:</b> {file_size / (1024 * 1024):.2f} MB"
+        if file_size
+        else ""
+    )
+    cta_line = (
+        f"\n🔗 <b>CTA:</b> {esc(button_label)} → <code>{esc(button_url)}</code>"
+        if button_label and button_url
+        else "\n🔗 <b>CTA:</b> none"
+    )
+    return (
+        "📢 <b>Broadcast Preview</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🧩 <b>Type:</b> {esc(kind)}{size_line}\n"
+        f"👥 <b>Audience:</b> "
+        f"{'🌐 All Users' if audience == 'all' else '🔥 Active (Last 7d)'}\n"
+        f"📬 <b>Recipients:</b> {recipients}{cta_line}\n\n"
+        f"💬 <b>Caption / Text:</b>\n"
+        f"<i>{esc(truncate(caption or '—', 400))}</i>\n\n"
+        "Review below, then confirm to send."
+    )
+
+
 def build_broadcast_summary(
     *, total: int, sent: int, blocked: int, failed: int
 ) -> str:

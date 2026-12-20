@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
-from app.db.repositories import user_repo
+from app.db.repositories import support_repo, user_repo
 from app.services.force_join import check_user_force_join
 from app.services.settings_service import BotSettings
 from app.user_bot.force_join import send_force_join_gate
@@ -182,8 +182,25 @@ async def menu_leaderboard(
 
 
 @router.message(F.text == plain_button_text(BTN_SUPPORT))
-async def menu_support(message: Message, state: FSMContext) -> None:
+async def menu_support(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession | None = None,
+) -> None:
     await state.clear()
+    if session is not None:
+        pending = await support_repo.get_pending_ticket_for_user(
+            session, message.from_user.id if message.from_user else 0
+        )
+        if pending is not None:
+            await message.answer(
+                "⏳ You already have an active support request "
+                f"(#{pending.id}) waiting for an admin reply. Please wait "
+                "until an admin replies or resolves it before sending a new "
+                "message.",
+                parse_mode="HTML",
+            )
+            return
     await state.set_state(SupportStates.waiting_message)
     await message.answer(
         SUPPORT_PROMPT_TEXT,

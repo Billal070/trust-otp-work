@@ -74,6 +74,7 @@ CB_SUPPORT_LIST = "adm:support"
 CB_SUPPORT_PAGE_PREFIX = "adm:sup:page:"  # + page index
 CB_SUPPORT_REPLY_PREFIX = "adm_support_reply:"  # adm_support_reply:{ticket_id}:{user_id}
 CB_SUPPORT_REPLY_CANCEL = "adm_support_cancel"
+CB_SUPPORT_CLOSE_PREFIX = "support_close:"  # + ticket_id
 
 # Users
 CB_USERS_SEARCH = "adm:usr:search"
@@ -129,5 +130,10 @@ CB_AUDIT_BACK = "adm:audit:back"
 CB_BROADCAST_START = "adm:bc:start"
 CB_BROADCAST_SEND = "adm:bc:send"
 CB_BROADCAST_CANCEL = "adm:bc:cancel"
+CB_BROADCAST_ADD_BUTTON = "adm:bc:btn"
+CB_BROADCAST_SKIP_BUTTON = "adm:bc:skip"
+CB_BROADCAST_STOP = "adm:bc:stop"
+CB_BROADCAST_AUDIENCE_ALL = "adm:bc:aud:all"
+CB_BROADCAST_AUDIENCE_ACTIVE = "adm:bc:aud:active"
 
 MAX_BUTTON_TEXT = 48

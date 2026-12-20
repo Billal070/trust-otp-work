@@ -35,6 +35,7 @@ from app.admin_bot.constants import (
     CB_AUDIT_TOGGLE_CREDIT,
     CB_BROADCAST_CANCEL,
     CB_BROADCAST_SEND,
+    CB_BROADCAST_SKIP_BUTTON,
     CB_BROADCAST_START,
     CB_DASH_REFRESH,
     CB_RANGES,
@@ -460,7 +461,10 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert _callback_data(withdraw) == ["wd_approve:42", "wd_reject:42"]
 
     ticket = admin_ticket_keyboard(7, 555)
-    assert _callback_data(ticket) == ["adm_support_reply:7:555"]
+    assert _callback_data(ticket) == [
+        "adm_support_reply:7:555",
+        "support_close:7",
+    ]
     assert "Reply" in _labels(ticket)
 
     card = user_card_keyboard(555, is_banned=False, has_locked=True)
@@ -2218,10 +2222,13 @@ async def test_user_support_routes_to_admin_bot_or_falls_back_to_user_bot(
             for item in admin_bot.sent:
                 assert "Support" in item["text"]
                 assert _callback_data(item["reply_markup"]) == [
-                    f"adm_support_reply:{ticket.id}:555"
+                    f"adm_support_reply:{ticket.id}:555",
+                    f"support_close:{ticket.id}",
                 ]
             assert ticket.admin_message_id in {1001, 1002}
 
+            # Admin reply unlocks the user for a new support request.
+            await support_repo.mark_replied(session, ticket.id)
             # No admin bot -> old user-bot path with support_reply prefix.
             message2, _ = make_message("Need help again", user_id=555)
             state2 = FakeState(state=SupportStates.waiting_message)
@@ -2234,7 +2241,7 @@ async def test_user_support_routes_to_admin_bot_or_falls_back_to_user_bot(
                 bot=user_bot,
             )
             assert len(user_bot.sent) == 2
-            ticket2 = (await support_repo.get_open_tickets(session))[1]
+            ticket2 = (await support_repo.get_open_tickets(session))[0]
             for item in user_bot.sent:
                 assert _callback_data(item["reply_markup"]) == [
                     f"support_reply:{ticket2.id}:555"
@@ -3852,16 +3859,28 @@ async def test_broadcast_fsm_preview_and_send_summary_excludes_banned_users(
             await broadcast_handler.broadcast_message_input(
                 text_message, state=state, session=session
             )
-            assert state.state == AdminBroadcastStates.preview
+            assert state.state == AdminBroadcastStates.waiting_button_choice
             assert state.data["broadcast_kind"] == "text"
             assert state.data["broadcast_text"] == "<b>Big</b> news for everyone"
-            assert "Recipients:</b> 2" in sent[0]["text"]
-            assert "📝 Text" in sent[0]["text"]
-            assert _callback_data(sent[0]["reply_markup"]) == [
-                "adm:bc:send",
-                "adm:bc:cancel",
-            ]
-            assert sent[1]["text"] == "<b>Big</b> news for everyone"
+
+            skip_msg, skip_edits = make_editable_message(chat_id=111)
+            skip_cb, _ = make_callback(
+                CB_BROADCAST_SKIP_BUTTON, user_id=111, message=skip_msg
+            )
+            await broadcast_handler.cb_skip_button(
+                skip_cb, state=state, session=session, bot=FakeBot()
+            )
+            assert state.state == AdminBroadcastStates.preview
+            preview_text = skip_edits[-1]["text"]
+            assert "Recipients:</b> 2" in preview_text
+            assert "text" in preview_text.lower()
+            preview_callbacks = _callback_data(
+                skip_edits[-1]["reply_markup"]
+            )
+            assert "adm:bc:send" in preview_callbacks
+            assert "adm:bc:cancel" in preview_callbacks
+            assert "adm:bc:aud:all" in preview_callbacks
+            assert "adm:bc:aud:active" in preview_callbacks
 
             # Send: deliver via user bot to non-banned users only.
             async def fake_broadcast(bot, user_ids, **kwargs):
@@ -3909,16 +3928,12 @@ async def test_broadcast_photo_preview_validation_and_cancel() -> None:
             await broadcast_handler.broadcast_message_input(
                 photo_message, state=state, session=session
             )
-            assert state.state == AdminBroadcastStates.preview
-            assert state.data == {
-                "broadcast_kind": "photo",
-                "broadcast_text": "Photo caption",
-                "broadcast_photo": "photo-1",
-            }
-            assert "🖼️ Photo" in sent[0]["text"]
-            assert len(photos) == 1
-            assert photos[0]["photo"] == "photo-1"
-            assert photos[0]["caption"] == "Photo caption"
+            assert state.state == AdminBroadcastStates.waiting_button_choice
+            assert state.data["broadcast_kind"] == "photo"
+            assert state.data["broadcast_text"] == "Photo caption"
+            assert state.data["broadcast_media_file_id"] == "photo-1"
+            assert "Inline URL Button" in sent[0]["text"]
+            assert photos == []
 
             # Cancel clears preview and reports cancellation.
             cancel_msg, cancel_edits = make_editable_message(chat_id=111)
@@ -3952,14 +3967,16 @@ async def test_broadcast_photo_preview_validation_and_cancel() -> None:
             assert "expired" in send_answered[-1]["text"].lower()
             assert user_bot.sent == []
 
-            # Non-text/non-photo messages are rejected and keep the state.
+            # Oversized media is rejected before download and keeps the state.
             bad_state = FakeState(state=AdminBroadcastStates.waiting_message)
-            bad_message, bad_sent = make_document_message(file_name="a.pdf")
+            bad_message, bad_sent = make_document_message(
+                file_name="a.pdf", file_size=20 * 1024 * 1024 + 1
+            )
             await broadcast_handler.broadcast_message_input(
                 bad_message, state=bad_state, session=session
             )
             assert bad_state.state == AdminBroadcastStates.waiting_message
-            assert "text" in bad_sent[0]["text"].lower()
+            assert "too large" in bad_sent[0]["text"].lower()
 
             # Empty text is rejected.
             empty_state = FakeState(state=AdminBroadcastStates.waiting_message)
