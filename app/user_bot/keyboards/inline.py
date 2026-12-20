@@ -363,7 +363,7 @@ def withdraw_submitted_keyboard() -> InlineKeyboardMarkup:
 def leaderboard_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_REFRESH, CB_REFRESH_LEADERBOARD, "success")],
+            [_button("⏱️ Refresh", CB_REFRESH_LEADERBOARD, "success")],
             [back_button(CB_HOME)],
         ]
     )
