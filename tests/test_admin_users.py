@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
+from openpyxl import load_workbook
 
 from app.db.models import BonusClaim, OTPLog, User, UserWallet, WithdrawRequest
 from app.services import users_export
@@ -47,6 +48,10 @@ async def test_users_directory_paginates_ten_per_page() -> None:
             markup = sent[0]["reply_markup"]
             rows = markup.inline_keyboard
             assert len(rows[0]) == 2  # Search | Export
+            assert rows[0][0].text == "Search User"
+            assert rows[0][1].text == "Export .xlsx"
+            assert rows[0][1].style == "success"
+            assert rows[0][1].icon_custom_emoji_id == "5431736674147114227"
             assert (
                 len(
                     [
@@ -238,7 +243,7 @@ async def test_chunked_export_format_sanitizes_and_preserves_wallets(
         await seed_rows(
             factory,
             _user(1001, "Bad\nName|Injected", username="bad_user"),
-            _user(1002, "Second User"),
+            _user(1002, "=SUM(1,2)"),
             _user(1003, "Third User"),
             UserWallet(
                 user_id=1001,
@@ -267,34 +272,39 @@ async def test_chunked_export_format_sanitizes_and_preserves_wallets(
             ),
         )
         async with factory() as session:
-            path = tmp_path / "users.txt"
+            path = tmp_path / "users.xlsx"
             count, truncated = await users_export.write_users_export(
                 session, path
             )
-            content = await asyncio.to_thread(
-                path.read_text, encoding="utf-8"
-            )
+            workbook = await asyncio.to_thread(load_workbook, path)
 
     assert (count, truncated) == (3, False)
-    lines = content.splitlines()
-    assert lines[0].startswith(
-        "# trust-otp-work | Users Export | Generated: "
-    )
-    assert lines[0].endswith("| Total: 3")
-    assert lines[1].split(" | ")[:4] == [
-        "user_id",
-        "full_name",
-        "username",
-        "status",
-    ]
-    assert len(lines) == 5
-    first = lines[2].split(" | ")
-    assert first[0] == "1001"
-    assert first[1] == "Bad Name/Injected"
-    assert first[4] == "0.00"
-    assert first[5] == "1.25"
-    assert first[6] == "5.00"
-    assert first[8] == "1"
-    assert first[10] == "bKash:01712345678"
-    assert "bot_settings" not in content
-    assert "<tg-emoji" not in content
+    assert workbook.sheetnames == ["Users"]
+    sheet = workbook["Users"]
+    assert [cell.value for cell in sheet[1]] == users_export.HEADERS
+    assert sheet.freeze_panes == "A2"
+    assert sheet.auto_filter.ref == "A1:M4"
+    assert sheet.max_row == 4
+
+    # Text cells keep leading zeros / long IDs out of scientific notation.
+    assert sheet["A2"].value == "1001"
+    assert sheet["A2"].number_format == "@"
+    assert sheet["K2"].value == "bKash:01712345678"
+    assert sheet["K2"].number_format == "@"
+    assert sheet["B2"].value == "Bad Name/Injected"
+
+    # Formula injection is neutralized, never stored as a formula.
+    assert sheet["B3"].value == "'=SUM(1,2)"
+    assert sheet["B3"].data_type != "f"
+
+    # Money is numeric with 2-decimal format; counts are ints.
+    for column, expected in [("E", 0.0), ("F", 1.25), ("G", 5.0), ("H", 0.0)]:
+        cell = sheet[f"{column}2"]
+        assert isinstance(cell.value, (int, float))
+        assert cell.value == expected
+        assert cell.number_format == "0.00"
+    assert isinstance(sheet["I2"].value, int)
+    assert sheet["I2"].value == 1
+    assert isinstance(sheet["J2"].value, int)
+    # No OTP/SMS/withdraw history sheets or raw config.
+    assert workbook.sheetnames == ["Users"]

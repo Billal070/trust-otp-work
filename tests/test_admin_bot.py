@@ -474,8 +474,9 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     for expected in [
         "Add Balance",
         "Cut Balance",
+        "Withdraw History",
+        "Message User",
         "Ban",
-        "Release Number",
         "Back",
     ]:
         assert expected in card_labels
@@ -483,9 +484,6 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     assert f"{CB_USER_ADD_PREFIX}555" in card_callbacks
     assert f"{CB_USER_CUT_PREFIX}555" in card_callbacks
     assert f"{CB_USER_BAN_PREFIX}555" in card_callbacks
-    assert f"{CB_USER_RELEASE_PREFIX}555" in card_callbacks
-    assert f"{CB_USER_VIEW_PREFIX}555" in card_callbacks
-    assert CB_USERS_SEARCH in card_callbacks
     banned_card = user_card_keyboard(555, is_banned=True, has_locked=False)
     assert "Unban" in _labels(banned_card)
 
@@ -2475,14 +2473,12 @@ async def test_users_search_by_id_and_username_and_card_contents() -> None:
                 assert "7" in card
                 assert "14.00 BDT" in card
                 assert "Active" in card
-                assert "447700900555" in card
-                assert "UK Mobile" in card
+                assert "Used Numbers" not in card
+                assert "UK Mobile" not in card
                 callbacks = _callback_data(sent[0]["reply_markup"])
                 assert f"{CB_USER_ADD_PREFIX}555" in callbacks
                 assert f"{CB_USER_CUT_PREFIX}555" in callbacks
                 assert f"{CB_USER_BAN_PREFIX}555" in callbacks
-                assert f"{CB_USER_RELEASE_PREFIX}555" in callbacks
-                assert f"{CB_USER_VIEW_PREFIX}555" in callbacks
 
             state = FakeState(state=AdminUserStates.waiting_search)
             message, sent = make_message("@nobody", user_id=111)
@@ -2680,7 +2676,7 @@ async def test_user_ban_toggle_release_number_and_card_refresh() -> None:
                 user_bot=user_bot,
             )
             assert await number_repo.get_locked_number(session, 555) is None
-            assert "Used Numbers:</b> —" in edits3[-1]["text"]
+            assert "Used Numbers" not in edits3[-1]["text"]
             assert "Released 1 number" in answered3[-1]["text"]
             assert "Number Released" in user_bot.sent[-1]["text"]
             assert len(user_bot.sent) == 3

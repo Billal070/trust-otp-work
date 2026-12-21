@@ -94,6 +94,7 @@ from app.admin_bot.constants import (
     CB_UPLOAD,
     CB_UPLOAD_ALL,
     CB_UPLOAD_SERVICE_PREFIX,
+    CB_USERS_DIR,
     CB_USERS_EXPORT,
     CB_USERS_OPEN_PREFIX,
     CB_USERS_PAGE_NOOP,
@@ -104,7 +105,6 @@ from app.admin_bot.constants import (
     CB_USER_ADD_PREFIX,
     CB_USER_BAN_PREFIX,
     CB_USER_CUT_PREFIX,
-    CB_USER_RELEASE_PREFIX,
     CB_USER_VIEW_PREFIX,
     CB_WD_ADMIN_APPROVE_PREFIX,
     CB_WD_ADMIN_APPROVE_TRX_PREFIX,
@@ -725,7 +725,7 @@ def users_directory_keyboard(
                 icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["search"],
             ),
             styled_inline_btn(
-                "Export .txt",
+                "Export .xlsx",
                 "success",
                 callback_data=CB_USERS_EXPORT,
                 icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["export_txt"],
@@ -788,7 +788,7 @@ def users_directory_keyboard(
 def user_search_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button(BTN_CANCEL, CB_CANCEL, "danger"), back_button(CB_ADMIN_HOME)]
+            [_button(BTN_CANCEL, CB_CANCEL, "danger"), back_button(CB_USERS_DIR)]
         ]
     )
 
@@ -818,7 +818,7 @@ def search_results_keyboard(users: Sequence) -> InlineKeyboardMarkup:
                 callback_data=CB_USERS_SEARCH,
                 icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["search"],
             ),
-            back_button(CB_ADMIN_HOME),
+            back_button(CB_USERS_DIR),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -864,17 +864,8 @@ def user_card_keyboard(
                 callback_data=f"{CB_USER_BAN_PREFIX}{user_id}",
                 icon_custom_emoji_id=ban_icon,
             ),
-            _button(
-                "🔓 Release Number",
-                f"{CB_USER_RELEASE_PREFIX}{user_id}",
-                "primary",
-            ),
+            back_button(CB_USERS_DIR),
         ],
-        [
-            _button("🔍 Search Another", CB_USERS_SEARCH, "primary"),
-            _button(BTN_REFRESH, f"{CB_USER_VIEW_PREFIX}{user_id}", "primary"),
-        ],
-        [back_button(CB_ADMIN_HOME)],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

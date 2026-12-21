@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.actions import notify_user_safe
-from app.emojis import bypass_premium_emojis
+from app.emojis import bypass_premium_emojis, payment_method_icon_html
 from app.services.settings_service import BotSettings
 from app.services.users_export import write_users_export
 from app.admin_bot.constants import (
@@ -196,24 +196,25 @@ async def cb_users_export(
         return
 
     async with _EXPORT_LOCK:
-        temp = tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", suffix=".txt", delete=False
-        )
+        temp = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False)
         temp.close()
         path = Path(temp.name)
         try:
             written, truncated = await write_users_export(session, path)
-            stamp = time.strftime("%Y%m%d_%H%M", time.gmtime())
-            caption = (
-                f"Total Users: {written} | Generated: {stamp} BD"
-            )
+            from app.bd_time import to_bd_time
+            from datetime import datetime, timezone
+
+            bd_now = to_bd_time(datetime.now(timezone.utc))
+            stamp = bd_now.strftime("%Y%m%d_%H%M")
+            generated = bd_now.strftime("%Y-%m-%d %H:%M")
+            caption = f"Total Users: {written} | Generated: {generated} BD"
             if truncated:
                 caption += "\n⚠️ Export truncated at upload-size guard."
             with bypass_premium_emojis():
                 await bot.send_document(
                     chat_id=admin_id,
                     document=FSInputFile(
-                        path, filename=f"users_export_{stamp}_BD.txt"
+                        path, filename=f"users_export_{stamp}_BD.xlsx"
                     ),
                     caption=caption,
                 )
@@ -228,8 +229,7 @@ async def _user_detail_text(session: AsyncSession, user: User) -> str:
     from app.services.bonus import daily_window, weekly_window
     from app.utils import esc
 
-    locked = await number_repo.get_locked_numbers(session, user.telegram_id)
-    base = build_user_card(user, locked)
+    base = build_user_card(user, None)
     total_withdrawn = await user_repo.get_total_withdrawn(
         session, user.telegram_id
     )
@@ -288,7 +288,8 @@ async def _user_detail_text(session: AsyncSession, user: User) -> str:
     )
     wallet_lines = (
         "\n".join(
-            f"• {esc(name)}: <code>{esc(address)}</code>"
+            f"• {payment_method_icon_html(name)} {esc(name)}: "
+            f"<code>{esc(address)}</code>"
             for name, address in wallets.items()
         )
         or "• <i>No wallets set</i>"
@@ -318,13 +319,12 @@ async def _user_detail_text(session: AsyncSession, user: User) -> str:
 async def _answer_card(
     message: Message, session: AsyncSession, user: User
 ) -> None:
-    locked = await number_repo.get_locked_numbers(session, user.telegram_id)
     await message.answer(
         await _user_detail_text(session, user),
         reply_markup=user_card_keyboard(
             user.telegram_id,
             is_banned=user.is_banned,
-            has_locked=bool(locked),
+            has_locked=False,
         ),
         parse_mode="HTML",
     )
@@ -333,14 +333,13 @@ async def _answer_card(
 async def _edit_card(
     call: CallbackQuery, session: AsyncSession, user: User
 ) -> None:
-    locked = await number_repo.get_locked_numbers(session, user.telegram_id)
     await safe_edit(
         call,
         await _user_detail_text(session, user),
         user_card_keyboard(
             user.telegram_id,
             is_banned=user.is_banned,
-            has_locked=bool(locked),
+            has_locked=False,
         ),
     )
 

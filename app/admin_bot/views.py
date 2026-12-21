@@ -713,21 +713,21 @@ def build_user_card(
         locked_text = f"{len(used_numbers)} number(s): {shown}{more}"
     else:
         locked_text = "—"
-    return "\n".join(
-        [
-            "👤 <b>User Card</b>",
-            "━━━━━━━━━━━━━━━━━━━━",
-            "",
-            f"📝 <b>Name:</b> {defined_name}",
-            f"🆔 <b>ID:</b> <code>{user.telegram_id}</code>",
-            f"🔗 <b>Username:</b> {username}",
-            f"💰 <b>Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>",
-            f"🔢 <b>Total OTPs:</b> <code>{user.total_otps}</code>",
-            f"📈 <b>Total Earned:</b> <code>{format_bdt(user.total_earned_bdt)} BDT</code>",
-            f"🚦 <b>Status:</b> {status_line}",
-            f"📱 <b>Used Numbers:</b> {locked_text}",
-        ]
-    )
+    lines = [
+        "👤 <b>User Card</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+        f"📝 <b>Name:</b> {defined_name}",
+        f"🆔 <b>ID:</b> <code>{user.telegram_id}</code>",
+        f"🔗 <b>Username:</b> {username}",
+        f"💰 <b>Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>",
+        f"🔢 <b>Total OTPs:</b> <code>{user.total_otps}</code>",
+        f"📈 <b>Total Earned:</b> <code>{format_bdt(user.total_earned_bdt)} BDT</code>",
+        f"🚦 <b>Status:</b> {status_line}",
+    ]
+    if used_numbers:
+        lines.append(f"📱 <b>Used Numbers:</b> {locked_text}")
+    return "\n".join(lines)
 
 
 def build_user_not_found_text(query: str) -> str:
