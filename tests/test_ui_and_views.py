@@ -19,6 +19,7 @@ from app.user_bot.constants import (
     BTN_LIVE_TRAFFIC,
     BTN_BALANCE,
     BTN_LEADERBOARD,
+    BTN_REFER,
     BTN_RELEASE_NUMBER,
     BTN_REPLY,
     BTN_SELECT_SERVICE,
@@ -62,20 +63,23 @@ def test_main_menu_keyboard_matches_required_layout() -> None:
     markup = main_menu_keyboard()
     labels = [[button.text for button in row] for row in markup.keyboard]
     assert labels == [
-        [plain_button_text(BTN_GET_NUMBER)],
-        [plain_button_text(BTN_LIVE_TRAFFIC), plain_button_text(BTN_BALANCE)],
-        [plain_button_text(BTN_LEADERBOARD), plain_button_text(BTN_SUPPORT)],
+        ["𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿", "𝗟𝗶𝘃𝗲 𝗧𝗿𝗮𝗳𝗳𝗶𝗰"],
+        ["𝗕𝗮𝗹𝗮𝗻𝗰𝗲", "𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱"],
+        ["𝗦𝘂𝗽𝗽𝗼𝗿𝘁", "𝗥𝗲𝗳𝗲𝗿"],
     ]
-    assert labels == [
-        ["Get Number"],
-        ["Live Traffic", "Balance"],
-        ["Leaderboard", "Support"],
+    # Every button still routes to the same ASCII handler text.
+    assert [
+        [plain_button_text(text) for text in row] for row in labels
+    ] == [
+        ["Get Number", "Live Traffic"],
+        ["Balance", "Leaderboard"],
+        ["Support", "Refer"],
     ]
     assert markup.is_persistent is False
     assert markup.resize_keyboard is True
     assert markup.one_time_keyboard is False
     styles = {
-        button.text: button.style
+        plain_button_text(button.text): button.style
         for row in markup.keyboard
         for button in row
     }
@@ -85,7 +89,10 @@ def test_main_menu_keyboard_matches_required_layout() -> None:
         plain_button_text(BTN_BALANCE): "success",
         plain_button_text(BTN_SUPPORT): "success",
         plain_button_text(BTN_LEADERBOARD): "primary",
+        plain_button_text(BTN_REFER): "primary",
     }
+    refer_button = markup.keyboard[2][1]
+    assert refer_button.icon_custom_emoji_id == "5193063022226086560"
     flat = [text for row in labels for text in row]
     assert not any("2FA" in text or "Bulk" in text for text in flat)
 
@@ -241,7 +248,6 @@ def test_balance_withdraw_and_support_keyboards() -> None:
     assert _rows(kb.balance_keyboard()) == [
         [(plain_button_text(BTN_WITHDRAW), CB_WITHDRAW_START)],
         [(plain_button_text(BTN_WITHDRAW_HISTORY), CB_WITHDRAW_HISTORY)],
-        [("Refer", "ref:dashboard")],
         [(plain_button_text(BTN_BACK), CB_HOME)],
     ]
     methods = _rows(kb.withdraw_methods_keyboard())

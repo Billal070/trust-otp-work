@@ -16,6 +16,7 @@ from app.emojis import (
     apply_premium_emojis,
     button_icon,
     get_service_custom_emoji_id,
+    plain_button_text,
     normalize_emoji,
     service_brand_icon_html,
 )
@@ -193,6 +194,19 @@ def test_styled_buttons_attach_premium_icon_and_strip_duplicate() -> None:
     assert reply.style == "primary"
 
 
+def test_plain_button_text_normalizes_bold_and_legacy_labels() -> None:
+    for bold, legacy in [
+        ("𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿", "Get Number"),
+        ("𝗟𝗶𝘃𝗲 𝗧𝗿𝗮𝗳𝗳𝗶𝗰", "Live Traffic"),
+        ("𝗕𝗮𝗹𝗮𝗻𝗰𝗲", "Balance"),
+        ("𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱", "Leaderboard"),
+        ("𝗦𝘂𝗽𝗽𝗼𝗿𝘁", "Support"),
+        ("𝗥𝗲𝗳𝗲𝗿", "Refer"),
+    ]:
+        assert plain_button_text(bold) == legacy
+        assert plain_button_text(legacy) == legacy
+
+
 def test_button_icon_returns_clean_label_for_all_buttons() -> None:
     assert button_icon("❌ Cancel") == ("Cancel", PREMIUM_EMOJI_MAP["❌"])
     assert button_icon("Plain") == ("Plain", None)
@@ -206,14 +220,17 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
     from app.user_bot.keyboards.reply import main_menu_keyboard
 
     get_number = main_menu_keyboard().keyboard[0][0]
-    assert get_number.text == "Get Number"
+    assert plain_button_text(get_number.text) == "Get Number"
     assert get_number.icon_custom_emoji_id == "5416117059207572332"
-    leaderboard = main_menu_keyboard().keyboard[2][0]
-    assert leaderboard.text == "Leaderboard"
+    leaderboard = main_menu_keyboard().keyboard[1][1]
+    assert plain_button_text(leaderboard.text) == "Leaderboard"
     assert leaderboard.icon_custom_emoji_id == "5188344996356448758"
-    balance = main_menu_keyboard().keyboard[1][1]
-    assert balance.text == "Balance"
+    balance = main_menu_keyboard().keyboard[1][0]
+    assert plain_button_text(balance.text) == "Balance"
     assert balance.icon_custom_emoji_id == "6235459831302460476"
+    refer = main_menu_keyboard().keyboard[2][1]
+    assert plain_button_text(refer.text) == "Refer"
+    assert refer.icon_custom_emoji_id == "5193063022226086560"
 
     home = user_kb.home_keyboard().inline_keyboard[0][0]
     assert home.icon_custom_emoji_id == "5211112665237175703"

@@ -44,7 +44,6 @@ from app.user_bot.constants import (
     CB_COUNTRY_PREFIX,
     CB_HOME,
     CB_NAV_BALANCE,
-    CB_REFER,
     CB_SET_WALLET,
     CB_WALLET_CANCEL,
     CB_WALLET_HISTORY,
@@ -248,7 +247,6 @@ def balance_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [_button(BTN_WITHDRAW, CB_WITHDRAW_START, "success")],
             [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY, "primary")],
-            [_button("👥 Refer", CB_REFER, "success")],
             [back_button(CB_HOME)],
         ]
     )
@@ -282,10 +280,7 @@ def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
 def wallet_dashboard_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                _button("⭐ REFER", CB_REFER, "primary"),
-                _button("⚙️ SET WALLET", CB_SET_WALLET, "success"),
-            ],
+            [_button("⚙️ SET WALLET", CB_SET_WALLET, "success")],
             [
                 _button("💵 WITHDRAW", CB_WITHDRAW_START, "danger"),
                 _button("📊 HISTORY", CB_WALLET_HISTORY, "primary"),

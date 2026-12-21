@@ -147,13 +147,11 @@ def test_wallet_dashboard_rich_pydantic_and_four_colored_buttons() -> None:
         for button in row
     ]
     assert [button.text for button in buttons] == [
-        "REFER",
         "SET WALLET",
         "WITHDRAW",
         "HISTORY",
     ]
     assert [button.style for button in buttons] == [
-        "primary",
         "success",
         "danger",
         "primary",

@@ -419,6 +419,25 @@ async def test_referral_dashboard_shows_live_stats_and_styled_buttons() -> None:
 
 
 @pytest.mark.asyncio
+async def test_main_menu_refer_button_opens_dashboard() -> None:
+    set_user_bot_username("TrustTestBot")
+    try:
+        async with sqlite_factory() as factory:
+            await seed_rows(factory, _user(111, "Alice", username="alice"))
+            async with factory() as session:
+                user = await session.get(User, 111)
+                message, rich, kwargs, html = _rich_message()
+                await referrals_handler.menu_refer(
+                    message, FakeState(), session, user
+                )
+                assert html == []
+                assert len(rich) == 1
+                assert kwargs[0]["reply_markup"] is not None
+    finally:
+        set_user_bot_username(None)
+
+
+@pytest.mark.asyncio
 async def test_referral_dashboard_falls_back_to_html_on_rich_error() -> None:
     set_user_bot_username("TrustTestBot")
     try:

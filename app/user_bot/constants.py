@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 # Persistent reply keyboard buttons
-BTN_GET_NUMBER = "🎯 Get Number"
-BTN_LIVE_TRAFFIC = "📊 Live Traffic"
-BTN_BALANCE = "👛 Balance"
-BTN_LEADERBOARD = "🏆 Leaderboard"
-BTN_SUPPORT = "🔴 Support"
+BTN_GET_NUMBER = "🎯 𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿"
+BTN_LIVE_TRAFFIC = "📊 𝗟𝗶𝘃𝗲 𝗧𝗿𝗮𝗳𝗳𝗶𝗰"
+BTN_BALANCE = "👛 𝗕𝗮𝗹𝗮𝗻𝗰𝗲"
+BTN_LEADERBOARD = "🏆 𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱"
+BTN_SUPPORT = "🔴 𝗦𝘂𝗽𝗽𝗼𝗿𝘁"
+BTN_REFER = "👥 𝗥𝗲𝗳𝗲𝗿"
 
 MENU_BUTTONS: tuple[str, ...] = (
     BTN_GET_NUMBER,
@@ -15,6 +16,7 @@ MENU_BUTTONS: tuple[str, ...] = (
     BTN_BALANCE,
     BTN_LEADERBOARD,
     BTN_SUPPORT,
+    BTN_REFER,
 )
 
 # Shared inline buttons

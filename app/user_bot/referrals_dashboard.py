@@ -50,7 +50,7 @@ def build_referral_dashboard_rich(
 ) -> InputRichMessage:
     rows = [
         [
-            _cell(rich_emoji_label("⭐", "Total Referred")),
+            _cell(rich_emoji_label("👥", "Total Referred")),
             _cell(RichTextCode(text=str(stats.total_referred)), align="right"),
         ],
         [
@@ -78,7 +78,7 @@ def build_referral_dashboard_rich(
     return InputRichMessage(
         blocks=[
             InputRichBlockSectionHeading(
-                text=rich_emoji_label("⭐", "REFERRAL DASHBOARD"), size=1
+                text=rich_emoji_label("👥", "REFERRAL DASHBOARD"), size=1
             ),
             InputRichBlockTable(cells=rows, is_bordered=True),
             InputRichBlockBlockQuotation(blocks=_how_it_works_blocks()),
@@ -90,9 +90,9 @@ def build_referral_dashboard_html(
     stats: ReferralDashboard, invite_link: str
 ) -> str:
     return (
-        "⭐ <b>REFERRAL DASHBOARD</b>\n"
+        "👥 <b>REFERRAL DASHBOARD</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"⭐ <b>Total Referred:</b> <code>{stats.total_referred}</code>\n"
+        f"👥 <b>Total Referred:</b> <code>{stats.total_referred}</code>\n"
         f"✅ <b>Verified (10+ OTPs):</b> "
         f"<code>{stats.verified_referrals}</code>\n"
         f"💸 <b>Referral Earnings:</b> "

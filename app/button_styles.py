@@ -64,12 +64,15 @@ def styled_inline_btn(
 
 
 def styled_reply_btn(
-    text: str, style: ButtonStyleValue | str
+    text: str,
+    style: ButtonStyleValue | str,
+    *,
+    icon_custom_emoji_id: str | None = None,
 ) -> KeyboardButton:
     """Build a reply-keyboard button with a mandatory semantic style."""
-    clean_text, icon_id = button_icon(text)
+    clean_text, leading_icon = button_icon(text)
     return KeyboardButton(
         text=clean_text,
         style=_validate_style(style),
-        icon_custom_emoji_id=icon_id,
+        icon_custom_emoji_id=icon_custom_emoji_id or leading_icon,
     )

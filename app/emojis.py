@@ -9,6 +9,7 @@ flags such as England/Scotland/Wales) are matched longest-first.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterator
 
 from aiogram import Bot
@@ -252,8 +253,12 @@ def button_icon(text: str) -> tuple[str, str | None]:
 
 
 def plain_button_text(text: str) -> str:
-    """Reply-keyboard text Telegram sends back after icon stripping."""
-    return button_icon(text)[0]
+    """Reply-keyboard text Telegram sends back after icon stripping.
+
+    NFKD folds Unicode mathematical-bold labels (𝗚𝗲𝘁) back to ASCII so the
+    same handler matches both the new bold keyboard and legacy plain buttons.
+    """
+    return unicodedata.normalize("NFKD", button_icon(text)[0])
 
 
 def _convert_text_segment(segment: str) -> str:
