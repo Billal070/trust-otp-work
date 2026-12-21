@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
 
-from app.emojis import PREMIUM_EMOJI_MAP
+from app.emojis import PREMIUM_EMOJI_MAP, apply_premium_emojis
 from app.services.otp_formatting import (
     build_credit_notification,
     build_group_card,
@@ -411,6 +412,52 @@ def test_group_forward_long_sms_is_safely_truncated() -> None:
     assert len(card.text) < 4096
     assert "A" * 100 in card.text
     assert card.reply_markup.inline_keyboard[0][1].text == "0.30\u09f3"
+
+
+def _valid_regular_emoji(text: str) -> bool:
+    if not text or text.isspace() or re.search(r"[A-Za-z0-9]", text):
+        return False
+    if text in {"»", ">", "&gt;", "<", "&lt;"} or "<" in text:
+        return False
+    ranges = (
+        (0x1F000, 0x1FAFF),
+        (0x2600, 0x27BF),
+        (0x2190, 0x21FF),
+        (0x2B00, 0x2BFF),
+    )
+    return any(
+        low <= ord(char) <= high
+        for char in text
+        for low, high in ranges
+    )
+
+
+def test_group_forward_tg_emoji_fallbacks_are_single_valid_emojis() -> None:
+    card = build_group_forward_card(
+        msisdn="8801712345678",
+        cli="Facebook",
+        range_label="Bangladesh",
+        otp_code="123456",
+        content="123456 is your Facebook code",
+        user_bot_username="TrustOtpBot",
+        rate_bdt=Decimal("1.50"),
+        worker_name="Shuvo Kundu",
+        today_income_bdt=Decimal("4.00"),
+        total_balance_bdt=Decimal("9.00"),
+    )
+    rendered = apply_premium_emojis(card.text)
+    tags = re.findall(
+        r'<tg-emoji emoji-id="(\d+)">(.*?)</tg-emoji>', rendered, re.S
+    )
+    assert tags
+    for emoji_id, fallback in tags:
+        assert emoji_id.isdigit()
+        assert fallback == fallback.strip()
+        assert "<tg-emoji" not in fallback
+        assert _valid_regular_emoji(fallback), (emoji_id, fallback)
+    # The invalid » fallback must be gone.
+    assert not any(fallback == "»" for _, fallback in tags)
+    assert rendered.count("<tg-emoji") == rendered.count("</tg-emoji>")
 
 
 def test_credit_notification_first_line_is_exact() -> None:

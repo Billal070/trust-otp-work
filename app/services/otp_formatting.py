@@ -719,8 +719,9 @@ def build_group_forward_card(
     brand_icon = service_brand_icon_html(service, fallback="")
     prefix, last3 = _mask_parts(msisdn)
     fire = premium_emoji_html(GROUP_FWD_EMOJI_IDS["fire"], "🔥")
+    # tg-emoji fallback text MUST be one valid regular emoji (never » / >).
     lang_arrow = premium_emoji_html(
-        GROUP_FWD_EMOJI_IDS["lang_arrow"], "»"
+        GROUP_FWD_EMOJI_IDS["lang_arrow"], "➡️"
     )
     language = detect_sms_language_name(content)
 
@@ -734,7 +735,7 @@ def build_group_forward_card(
     rate_cash = premium_emoji_html(
         GROUP_FWD_EMOJI_IDS["rate_cash"], "💸"
     )
-    today_icon = premium_emoji_html(GROUP_FWD_EMOJI_IDS["today"], "🗓")
+    today_icon = premium_emoji_html(GROUP_FWD_EMOJI_IDS["today"], "🗓️")
     money_bag = premium_emoji_html(
         GROUP_FWD_EMOJI_IDS["money_bag"], "💰"
     )
