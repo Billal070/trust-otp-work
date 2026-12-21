@@ -506,7 +506,7 @@ async def test_menu_support_enters_support_state() -> None:
 
     assert state.state == SupportStates.waiting_message
     assert "Support Center" in sent[0]["text"]
-    assert _callbacks(sent[0]["reply_markup"]) == ["nav:home", "support:cancel"]
+    assert _callbacks(sent[0]["reply_markup"]) == ["support:cancel"]
 
 
 @pytest.mark.asyncio

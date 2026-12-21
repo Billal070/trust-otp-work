@@ -20,6 +20,7 @@ from aiogram.methods import EditMessageText, SendMessage
 
 from app.config import get_settings
 from app.premium_emoji_data import (
+    BACK_BTN_EMOJI_ID,
     PAYMENT_METHOD_BRAND_PATTERNS,
     PREMIUM_EMOJI_ROWS,
     SERVICE_BRAND_PATTERNS,
@@ -187,6 +188,7 @@ EMOJI_ALIASES: dict[str, str] = {
     "➖": "❌",
     "🌍": "🌐",
     "⏮️": "❌",
+    "◀️": "❌",
     "🧪": "🎚️",
 }
 
@@ -239,16 +241,20 @@ def button_icon(text: str) -> tuple[str, str | None]:
     """Split a leading premium emoji off a button label.
 
     Returns ``(clean_text, icon_custom_emoji_id)``. A button containing only
-    an emoji is left untouched (never stripped to an empty label).
+    an emoji is left untouched (never stripped to an empty label). Any button
+    whose clean label starts with ``Back`` uses the global Back emoji ID.
     """
-    variant, emoji_id = find_leading_emoji(text or "")
-    if not variant or emoji_id is None:
-        return text, None
-    rest = (text or "")[len(variant) :]
-    if rest.startswith(" "):
-        rest = rest[1:]
+    raw = text or ""
+    variant, emoji_id = find_leading_emoji(raw)
+    rest = raw
+    if variant:
+        rest = raw[len(variant) :]
+        if rest.startswith(" "):
+            rest = rest[1:]
     if not rest.strip():
         return text, None
+    if rest.lstrip().lower().startswith("back"):
+        emoji_id = BACK_BTN_EMOJI_ID
     return rest, emoji_id
 
 

@@ -208,6 +208,36 @@ def test_plain_button_text_normalizes_bold_and_legacy_labels() -> None:
         assert plain_button_text(legacy) == legacy
 
 
+def test_global_back_button_emoji_is_centralized_and_applied() -> None:
+    from app.admin_bot.keyboards.inline import (
+        dashboard_keyboard,
+        fsm_cancel_keyboard,
+    )
+    from app.premium_emoji_data import BACK_BTN_EMOJI_ID
+    from app.user_bot.keyboards.inline import balance_keyboard
+
+    assert BACK_BTN_EMOJI_ID == "6206505206197261313"
+    markups = [
+        balance_keyboard(),
+        dashboard_keyboard(),
+        fsm_cancel_keyboard("adm:settings"),
+    ]
+    found = 0
+    for markup in markups:
+        for row in markup.inline_keyboard:
+            for button in row:
+                if not button.text.lower().startswith("back"):
+                    continue
+                found += 1
+                assert button.icon_custom_emoji_id == BACK_BTN_EMOJI_ID
+                assert button.style is not None
+                assert not any(
+                    arrow in button.text
+                    for arrow in ("⬅️", "🔙", "◀️", "↩️")
+                )
+    assert found >= 3
+
+
 def test_button_text_filter_matches_bold_and_legacy_messages() -> None:
     from app.user_bot.constants import BTN_GET_NUMBER
 

@@ -433,10 +433,7 @@ def leaderboard_keyboard() -> InlineKeyboardMarkup:
 def support_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                _button(BTN_BACK, CB_HOME, "danger"),
-                _button(BTN_CANCEL, CB_SUPPORT_CANCEL, "danger"),
-            ]
+            [_button(BTN_CANCEL, CB_SUPPORT_CANCEL, "danger")]
         ]
     )
 

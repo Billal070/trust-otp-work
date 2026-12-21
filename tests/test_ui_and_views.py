@@ -239,7 +239,6 @@ def test_every_submenu_keyboard_has_back_button() -> None:
         "withdraw_history": kb.withdraw_history_keyboard(),
         "withdraw_submitted": kb.withdraw_submitted_keyboard(),
         "leaderboard": kb.leaderboard_keyboard(),
-        "support_prompt": kb.support_prompt_keyboard(),
     }
     for name, markup in submenus.items():
         labels = [b.text for row in markup.inline_keyboard for b in row]
@@ -285,10 +284,7 @@ def test_balance_withdraw_and_support_keyboards() -> None:
     assert submitted[-1][0][1] == CB_NAV_BALANCE
 
     support = _rows(kb.support_prompt_keyboard())
-    assert support[0] == [
-        (plain_button_text(BTN_BACK), CB_HOME),
-        (plain_button_text("❌ Cancel"), "support:cancel"),
-    ]
+    assert support == [[("Cancel", "support:cancel")]]
     admin_reply = _rows(kb.admin_reply_prompt_keyboard())
     assert admin_reply == [
         [(plain_button_text("❌ Cancel"), CB_SUPPORT_REPLY_CANCEL)]
