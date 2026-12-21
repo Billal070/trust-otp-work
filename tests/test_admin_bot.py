@@ -3737,10 +3737,12 @@ async def test_audit_custom_sms_survives_country_edit_and_reaches_group(
             assert group["chat_id"] == -1001234567890
             assert italian in group["text"]
             assert "is your WhatsApp code" not in group["text"]
-            language_btn = group["reply_markup"].inline_keyboard[0][1]
-            assert language_btn.text == "Italian"
-            assert language_btn.style == "primary"
-            assert language_btn.copy_text.text == italian
+            assert "Italian" in group["text"]
+            rate_btn = group["reply_markup"].inline_keyboard[0][1]
+            assert rate_btn.text == "0.00৳"
+            assert rate_btn.copy_text.text == "0.00৳"
+            assert rate_btn.icon_custom_emoji_id == "6235459831302460476"
+            assert rate_btn.style == "success"
 
 
 @pytest.mark.asyncio

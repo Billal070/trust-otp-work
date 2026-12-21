@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select, update
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Number, NumberStatus, OTPLog, OTPStatus, User, utcnow
 from app.db.transaction import atomic
+from app.bd_time import to_bd_time
 from app.utils import normalize_msisdn
 
 
@@ -28,6 +29,52 @@ class OTPProcessResult:
 class RangeTraffic:
     range_name: str
     otp_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerStats:
+    user_name: str
+    rate_bdt: Decimal
+    today_income_bdt: Decimal
+    total_balance_bdt: Decimal
+
+
+async def get_worker_stats(
+    session: AsyncSession,
+    user_id: int,
+    *,
+    rate_bdt: Decimal,
+    now: datetime | None = None,
+) -> WorkerStats | None:
+    """Full name, live rate, BD-today credited income and wallet balance."""
+    user = await session.get(User, user_id)
+    if user is None:
+        return None
+    moment = now or utcnow()
+    bd_moment = to_bd_time(moment)
+    start_bd = bd_moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_bd = start_bd + timedelta(days=1)
+    start_utc = start_bd.astimezone(timezone.utc)
+    end_utc = end_bd.astimezone(timezone.utc)
+    today_income = await session.scalar(
+        select(func.coalesce(func.sum(OTPLog.reward_bdt), 0)).where(
+            OTPLog.user_id == user_id,
+            OTPLog.credited_at.is_not(None),
+            OTPLog.credited_at >= start_utc,
+            OTPLog.credited_at < end_utc,
+        )
+    )
+    name = (user.full_name or "").strip()
+    if not name and user.username:
+        name = f"@{user.username.lstrip('@')}"
+    return WorkerStats(
+        user_name=name or "Worker",
+        rate_bdt=rate_bdt.quantize(Decimal("0.01")),
+        today_income_bdt=Decimal(str(today_income or 0)).quantize(
+            Decimal("0.01")
+        ),
+        total_balance_bdt=user.balance_bdt.quantize(Decimal("0.01")),
+    )
 
 
 async def get_range_traffic(

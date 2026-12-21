@@ -28,6 +28,18 @@ REFER_BTN_EMOJI_ID = "5193063022226086560"
 BONUS_BTN_EMOJI_ID = "6242063403649606355"
 BACK_BTN_EMOJI_ID = "6206505206197261313"
 
+GROUP_FWD_EMOJI_IDS: dict[str, str] = {
+    "fire": "5424972470023104089",
+    "lang_arrow": "6143415409384104839",
+    "money_bag": "6235459831302460476",
+    "robot": "6224502661060763489",
+    "user": "5193063022226086560",
+    "today": "6238042150324409739",
+    "sms": "5253742260054409879",
+    # Exact existing cash-with-wings (💸) ID already used on the wallet UI.
+    "rate_cash": "5864068125112144897",
+}
+
 BONUS_EMOJI_IDS: dict[str, str] = {
     "header": "6242063403649606355",
     "daily": "5438496463044752972",

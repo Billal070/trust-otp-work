@@ -11,12 +11,17 @@ from aiogram.types import CopyTextButton, InlineKeyboardMarkup
 
 from app.button_styles import styled_inline_btn
 from app.db.models import OTPStatus
-from app.emojis import service_brand_icon_html
+from app.emojis import (
+    PREMIUM_EMOJI_MAP,
+    get_service_custom_emoji_id,
+    premium_emoji_html,
+    service_brand_icon_html,
+)
+from app.premium_emoji_data import GROUP_FWD_EMOJI_IDS
 from app.utils import (
     esc,
     format_reward,
     format_utc,
-    service_emoji,
     split_leading_flag,
     truncate,
 )
@@ -375,6 +380,98 @@ def format_number_with_cc(
     return local
 
 
+_COUNTRY_NAME_TO_ISO: dict[str, str] = {
+    "afghanistan": "AF",
+    "algeria": "DZ",
+    "australia": "AU",
+    "bangladesh": "BD",
+    "brazil": "BR",
+    "canada": "CA",
+    "china": "CN",
+    "egypt": "EG",
+    "france": "FR",
+    "germany": "DE",
+    "ghana": "GH",
+    "india": "IN",
+    "indonesia": "ID",
+    "iran": "IR",
+    "italy": "IT",
+    "japan": "JP",
+    "kenya": "KE",
+    "malaysia": "MY",
+    "mexico": "MX",
+    "myanmar": "MM",
+    "nepal": "NP",
+    "nigeria": "NG",
+    "pakistan": "PK",
+    "philippines": "PH",
+    "portugal": "PT",
+    "russia": "RU",
+    "saudi arabia": "SA",
+    "south africa": "ZA",
+    "south korea": "KR",
+    "spain": "ES",
+    "sri lanka": "LK",
+    "tanzania": "TZ",
+    "thailand": "TH",
+    "turkey": "TR",
+    "uae": "AE",
+    "united arab emirates": "AE",
+    "united kingdom": "GB",
+    "united states": "US",
+    "usa": "US",
+    "uzbekistan": "UZ",
+    "vietnam": "VN",
+}
+_KNOWN_ISO_CODES = frozenset(_COUNTRY_NAME_TO_ISO.values()) | {"GB", "US"}
+
+
+def resolve_iso_code(
+    msisdn: str | None, range_name: str | None = None
+) -> str:
+    """Best-effort uppercase ISO code from the range name or calling code."""
+    label = (range_name or "").strip()
+    flag, _ = split_leading_flag(label)
+    iso = iso_from_flag(flag)
+    if iso:
+        return iso
+    lowered = label.lower()
+    for name, code in sorted(
+        _COUNTRY_NAME_TO_ISO.items(), key=lambda item: len(item[0]), reverse=True
+    ):
+        if name in lowered:
+            return code
+    for token in re.findall(r"\b([A-Z]{2})\b", label):
+        if token in _KNOWN_ISO_CODES:
+            return token
+    _, iso = detect_country_prefix(msisdn)
+    return iso or "??"
+
+
+def _mask_parts(msisdn: str | None) -> tuple[str, str]:
+    digits = digits_only(msisdn)
+    if len(digits) <= 3:
+        return digits, ""
+    if len(digits) > 7:
+        return digits[:-7], digits[-3:]
+    return digits[:-3], digits[-3:]
+
+
+def mask_phone_with_fire(msisdn: str | None) -> str:
+    """Cover the 4 digits before the last 3 with one Flame custom emoji."""
+    digits = digits_only(msisdn)
+    if len(digits) <= 3:
+        return f"+{digits}" if digits else ""
+    prefix, last3 = _mask_parts(msisdn)
+    fire = premium_emoji_html(GROUP_FWD_EMOJI_IDS["fire"], "🔥")
+    return f"+{prefix}{fire}{last3}"
+
+
+def detect_sms_language_name(content: str) -> str:
+    _, name = detect_sms_language(content)
+    return "Bangla" if name == "Bengali" else name
+
+
 def country_for_number(
     msisdn: str | None, range_label: str | None = None
 ) -> tuple[str, str]:
@@ -405,6 +502,8 @@ _SCRIPT_LANGUAGES: tuple[tuple[str, str, str], ...] = (
     ("Russian", "🇷🇺", r"[\u0400-\u04FF]"),
     ("Hindi", "🇮🇳", r"[\u0900-\u097F]"),
     ("Thai", "🇹🇭", r"[\u0E00-\u0E7F]"),
+    ("Greek", "🇬🇷", r"[\u0370-\u03FF]"),
+    ("Hebrew", "🇮🇱", r"[\u0590-\u05FF]"),
     ("Chinese", "🇨🇳", r"[\u3400-\u4DBF\u4E00-\u9FFF]"),
 )
 _JAPANESE_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF]")
@@ -603,51 +702,94 @@ def build_group_forward_card(
     otp_code: str | None,
     content: str,
     user_bot_username: str | None = None,
+    rate_bdt: Decimal | None = None,
+    worker_name: str | None = None,
+    today_income_bdt: Decimal | None = None,
+    total_balance_bdt: Decimal | None = None,
 ) -> OTPCard:
-    """Group OTP card with a copyable SMS code block and quick actions."""
-    flag, iso = country_for_number(msisdn, range_label)
+    """Hybrid group card: crisp header, worker stats quote, SMS quote."""
     service = cli or "Unknown"
     code = _otp_value(otp_code, content)
-    icon = service_brand_icon_html(
-        service, fallback=service_emoji(service)
+    rate = (rate_bdt or Decimal("0.00")).quantize(Decimal("0.01"))
+    iso = resolve_iso_code(msisdn, range_label)
+    flag, _ = country_for_number(msisdn, range_label)
+    flag_icon = premium_emoji_html(
+        PREMIUM_EMOJI_MAP.get(flag), flag or "🚩"
     )
-    masked = mask_group_number(msisdn)
-    header = " ".join(
-        part
-        for part in [flag, f"<b>{esc(iso)}</b>", icon, masked]
-        if part
+    brand_icon = service_brand_icon_html(service, fallback="")
+    prefix, last3 = _mask_parts(msisdn)
+    fire = premium_emoji_html(GROUP_FWD_EMOJI_IDS["fire"], "🔥")
+    lang_arrow = premium_emoji_html(
+        GROUP_FWD_EMOJI_IDS["lang_arrow"], "»"
     )
-    text = (
-        f"{header}\n\n"
-        "💬💬💬\n\n"
-        f'<pre><code class="language-copy">{esc(content or "")}</code></pre>'
+    language = detect_sms_language_name(content)
+
+    header = (
+        f"{flag_icon} <b>{esc(iso)}</b> {brand_icon} | "
+        f"<b>+{prefix}</b>{fire}<b>{last3}</b> | "
+        f"{lang_arrow} <b>{esc(language)}</b>"
     )
+
+    user_icon = premium_emoji_html(GROUP_FWD_EMOJI_IDS["user"], "👤")
+    rate_cash = premium_emoji_html(
+        GROUP_FWD_EMOJI_IDS["rate_cash"], "💸"
+    )
+    today_icon = premium_emoji_html(GROUP_FWD_EMOJI_IDS["today"], "🗓")
+    money_bag = premium_emoji_html(
+        GROUP_FWD_EMOJI_IDS["money_bag"], "💰"
+    )
+    sms_icon = premium_emoji_html(GROUP_FWD_EMOJI_IDS["sms"], "✉️")
+
+    if worker_name:
+        stats_lines = [
+            f"{user_icon} <b>User:</b> {esc(worker_name)}",
+            f"{rate_cash} <b>Rate:</b> ৳{rate:.2f} / OTP",
+            f"{today_icon} <b>Today:</b> "
+            f"৳{(today_income_bdt or Decimal('0.00')):.2f}",
+            f"{money_bag} <b>Balance:</b> "
+            f"৳{(total_balance_bdt or Decimal('0.00')):.2f}",
+        ]
+    else:
+        stats_lines = [f"{rate_cash} <b>Rate:</b> ৳{rate:.2f} / OTP"]
+    stats_block = "<blockquote>" + "\n".join(stats_lines) + "</blockquote>"
+    sms_block = (
+        f"<blockquote>{sms_icon} "
+        f"{esc(truncate(content or '', 3000))}</blockquote>"
+    )
+    text = f"{header}\n\n{stats_block}\n\n{sms_block}"
 
     username = (user_bot_username or get_user_bot_username() or "").strip()
     get_number = (
         styled_inline_btn(
-            "🛫 GET NUMBER", "danger", url=f"https://t.me/{username}"
+            "Get Number",
+            "primary",
+            url=f"https://t.me/{username}",
+            icon_custom_emoji_id=GROUP_FWD_EMOJI_IDS["robot"],
         )
         if username
-        else styled_inline_btn("🛫 GET NUMBER", "danger", callback_data="otp:view")
+        else styled_inline_btn(
+            "Get Number",
+            "primary",
+            callback_data="otp:view",
+            icon_custom_emoji_id=GROUP_FWD_EMOJI_IDS["robot"],
+        )
     )
-    language_flag, language_name = detect_sms_language(content)
-    # Telegram caps CopyTextButton text at 256 characters.
-    sms_copy_text = (content or "")[:256]
+    brand_id = get_service_custom_emoji_id(service)
+    code_button = styled_inline_btn(
+        str(code),
+        "success",
+        copy_text=CopyTextButton(text=str(code)),
+        icon_custom_emoji_id=brand_id,
+    )
+    rate_button = styled_inline_btn(
+        f"{rate:.2f}৳",
+        "success",
+        copy_text=CopyTextButton(text=f"{rate:.2f}৳"),
+        icon_custom_emoji_id=GROUP_FWD_EMOJI_IDS["money_bag"],
+    )
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                styled_inline_btn(
-                    f"📑 {code}",
-                    "primary",
-                    copy_text=CopyTextButton(text=str(code)),
-                ),
-                styled_inline_btn(
-                    f"{language_flag} {language_name}",
-                    "primary",
-                    copy_text=CopyTextButton(text=sms_copy_text),
-                ),
-            ],
+            [code_button, rate_button],
             [get_number],
         ]
     )

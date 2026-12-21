@@ -16,7 +16,6 @@ from app.services.otp_formatting import (
     build_user_otp_card,
     country_for_number,
     detect_country_prefix,
-    detect_sms_language,
     extract_otp,
     flag_from_iso,
     iso_from_flag,
@@ -338,96 +337,80 @@ def test_group_forward_card_format_and_buttons() -> None:
     card = build_group_forward_card(
         msisdn="447481582630",
         cli="Facebook",
-        range_label="🇬🇧 United_2 (GB)",
+        range_label="United_2 (GB)",
         otp_code="53326",
         content="53326 is your Facebook code",
         user_bot_username="TrustOtpBot",
+        rate_bdt=Decimal("1.50"),
+        worker_name="Shuvo <Kundu>",
+        today_income_bdt=Decimal("12.30"),
+        total_balance_bdt=Decimal("45.67"),
     )
-    assert f"🇬🇧 <b>GB</b> {FB_BRAND} <b>+44XXXX2630</b>" in card.text
-    assert "\n\n💬💬💬\n\n" in card.text
-    assert (
-        '<pre><code class="language-copy">53326 is your Facebook code'
-        "</code></pre>" in card.text
-    )
+    text = card.text
+    assert "<b>GB</b>" in text
+    assert "5323261730283863478" in text
+    assert "<b>+44748</b>" in text
+    assert "5424972470023104089" in text
+    assert "<b>630</b>" in text
+    assert "6143415409384104839" in text
+    assert "<b>English</b>" in text
+    assert text.count("<blockquote>") == 2
+    for emoji_id in (
+        "5193063022226086560",
+        "5864068125112144897",
+        "6238042150324409739",
+        "6235459831302460476",
+        "5253742260054409879",
+    ):
+        assert emoji_id in text
+    assert "Shuvo &lt;Kundu&gt;" in text
+    assert "\u09f31.50 / OTP" in text
+    assert "Today:</b> \u09f312.30" in text
+    assert "Balance:</b> \u09f345.67" in text
+    assert "$" not in text
+    assert "language-copy" not in text
 
-    code_btn, language_btn = card.reply_markup.inline_keyboard[0]
+    code_btn, rate_btn = card.reply_markup.inline_keyboard[0]
     assert code_btn.text == "53326"
-    assert code_btn.icon_custom_emoji_id == "6217663806110175239"
-    assert code_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["📑"]
+    assert code_btn.icon_custom_emoji_id == "5323261730283863478"
     assert code_btn.copy_text.text == "53326"
-    assert code_btn.style == "primary"
-    assert language_btn.text == "English"
-    assert language_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇬🇧"]
-    assert language_btn.copy_text.text == "53326 is your Facebook code"
-    assert language_btn.style == "primary"
+    assert code_btn.style == "success"
+    assert rate_btn.text == "1.50\u09f3"
+    assert rate_btn.copy_text.text == "1.50\u09f3"
+    assert rate_btn.icon_custom_emoji_id == "6235459831302460476"
+    assert rate_btn.style == "success"
     get_number = card.reply_markup.inline_keyboard[1][0]
-    assert get_number.text == "GET NUMBER"
-    assert get_number.icon_custom_emoji_id == "6190647358011744387"
+    assert get_number.text == "Get Number"
+    assert get_number.icon_custom_emoji_id == "6224502661060763489"
     assert get_number.url == "https://t.me/TrustOtpBot"
-    assert get_number.style == "danger"
+    assert get_number.style == "primary"
 
-    # Content is escaped inside the copyable code block.
     evil = build_group_forward_card(
         msisdn="+393123455318",
         cli="Telegram",
-        range_label="🇮🇹 Italy v1 (IT)",
+        range_label="Italy v1 (IT)",
         otp_code="999111",
         content="<script>alert(1)</script>",
         user_bot_username="TrustOtpBot",
     )
     assert "<script>" not in evil.text
     assert "&lt;script&gt;" in evil.text
-    assert f"🇮🇹 <b>IT</b> {TG_BRAND} <b>+39XXXX5318</b>" in evil.text
+    assert "<b>IT</b>" in evil.text
 
 
-@pytest.mark.parametrize(
-    ("content", "expected"),
-    [
-        ("556328 è il tuo codice Facebook", ("🇮🇹", "Italian")),
-        (
-            "123456 is your Facebook verification code",
-            ("🇬🇧", "English"),
-        ),
-        (
-            "123456 est votre code de vérification",
-            ("🇫🇷", "French"),
-        ),
-        (
-            "123456 es tu código de verificación",
-            ("🇪🇸", "Spanish"),
-        ),
-        ("Ihr Code lautet 123456", ("🇩🇪", "German")),
-        ("رمز التحقق الخاص بك هو 123456", ("🇸🇦", "Arabic")),
-        ("আপনার যাচাইকরণ কোড 123456", ("🇧🇩", "Bengali")),
-        ("Ваш код подтверждения: 123456", ("🇷🇺", "Russian")),
-        ("123456 is your code", ("🇬🇧", "English")),
-        ("Hello 123456", ("🌐", "English")),
-        ("123456", ("🌐", "SMS")),
-        ("", ("🌐", "SMS")),
-    ],
-)
-def test_detect_sms_language(
-    content: str, expected: tuple[str, str]
-) -> None:
-    assert detect_sms_language(content) == expected
-
-
-def test_group_language_copy_button_truncates_to_256_chars() -> None:
-    content = "A" * 300
+def test_group_forward_long_sms_is_safely_truncated() -> None:
     card = build_group_forward_card(
-        msisdn="+393123455318",
-        cli="Telegram",
-        range_label="🇮🇹 Italy v1 (IT)",
-        otp_code="999111",
-        content=content,
+        msisdn="8801712345678",
+        cli="WhatsApp",
+        range_label="Bangladesh",
+        otp_code="123456",
+        content="A" * 5000,
         user_bot_username="TrustOtpBot",
+        rate_bdt=Decimal("0.30"),
     )
-    language_btn = card.reply_markup.inline_keyboard[0][1]
-    assert language_btn.text == "English"
-    assert language_btn.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🌐"]
-    assert language_btn.style == "primary"
-    assert len(language_btn.copy_text.text) == 256
-    assert language_btn.copy_text.text == content[:256]
+    assert len(card.text) < 4096
+    assert "A" * 100 in card.text
+    assert card.reply_markup.inline_keyboard[0][1].text == "0.30\u09f3"
 
 
 def test_credit_notification_first_line_is_exact() -> None:

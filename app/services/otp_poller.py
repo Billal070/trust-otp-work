@@ -205,6 +205,7 @@ class OTPPoller:
         content = str(record.get("content") or "")
         range_name = str(record.get("range") or "").strip()[:128] or "Unknown Range"
         otp_code = extract_otp(content)
+        rate_bdt = current.range_otp_rate(range_name)
 
         async with self._session_factory() as session:
             result = await otp_repo.process_otp(
@@ -216,8 +217,8 @@ class OTPPoller:
                 range_name=range_name,
                 api_time=api_time,
                 api_status=status,
-                # Live per-range rate; missing/zero means strict 0.00 credit.
-                reward_bdt=current.range_otp_rate(range_name),
+                # Live per-range rate (global fallback only when no override).
+                reward_bdt=rate_bdt,
                 credit_on_pending=current.credit_on_pending,
             )
 
@@ -226,6 +227,21 @@ class OTPPoller:
 
         if result.is_new:
             range_label = current.range_label(range_name)
+            worker_stats = None
+            if result.user_id is not None:
+                try:
+                    async with self._session_factory() as stats_session:
+                        worker_stats = await otp_repo.get_worker_stats(
+                            stats_session,
+                            result.user_id,
+                            rate_bdt=rate_bdt,
+                        )
+                except Exception:  # noqa: BLE001 - stats are best effort
+                    logger.debug(
+                        "Could not load worker stats for %s",
+                        result.user_id,
+                        exc_info=True,
+                    )
             card_common = dict(
                 msisdn=msisdn,
                 cli=cli,
@@ -233,11 +249,18 @@ class OTPPoller:
                 otp_code=otp_code,
                 content=content,
             )
+            group_common = {**card_common, "rate_bdt": rate_bdt}
+            if worker_stats is not None:
+                group_common.update(
+                    worker_name=worker_stats.user_name,
+                    today_income_bdt=worker_stats.today_income_bdt,
+                    total_balance_bdt=worker_stats.total_balance_bdt,
+                )
 
             # 1) Forward to the Telegram group/channel.
             group_ok = False
             if current.otp_group_id is not None:
-                group_card = build_group_forward_card(**card_common)
+                group_card = build_group_forward_card(**group_common)
                 group_ok = await self._send_safe(
                     current.otp_group_id,
                     group_card.text,

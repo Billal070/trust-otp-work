@@ -340,8 +340,10 @@ async def test_new_credited_otp_forwards_to_group_and_user_with_exact_credit_lin
     assert group_msg["chat_id"] == -1001234567890
     assert group_msg["parse_mode"] == "HTML"
     assert "<b>GB</b>" in group_msg["text"]
-    assert "<b>+44XXXX0123</b>" in group_msg["text"]
-    assert 'class="language-copy"' in group_msg["text"]
+    assert "<b>+44770</b>" in group_msg["text"]
+    assert "5424972470023104089" in group_msg["text"]
+    assert "<b>123</b>" in group_msg["text"]
+    assert group_msg["text"].count("<blockquote>") == 2
     assert "Your code is 481920" in group_msg["text"]
     assert group_msg["reply_markup"] is not None
 
