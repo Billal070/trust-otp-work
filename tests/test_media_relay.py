@@ -10,8 +10,9 @@ import pytest
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendMessage
 
-from app.admin_bot.broadcast import broadcast_media
+from app.admin_bot.broadcast import broadcast_media, broadcast_message
 from app.db.models import User
+from app.emojis import apply_premium_emojis
 from app.db.repositories import support_repo
 from app.services.media_relay import (
     SUPPORT_MAX_FILE_BYTES,
@@ -245,6 +246,46 @@ async def test_broadcast_media_downloads_and_uploads_once_then_reuses_file_id() 
     uploads = [item["video"] for item in user.sent]
     assert not isinstance(uploads[0], str)
     assert uploads[1:] == ["target-file-id"] * 4
+
+
+@pytest.mark.asyncio
+async def test_text_broadcast_bypasses_automatic_emoji_mapping() -> None:
+    class MappingTextBot:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send_message(
+            self, chat_id, text, reply_markup=None, parse_mode=None
+        ):
+            self.sent.append(apply_premium_emojis(text))
+
+    bot = MappingTextBot()
+    await broadcast_message(
+        bot, [1], kind="text", text="✅ 🔥 hello", delay_seconds=0
+    )
+    assert bot.sent == ["✅ 🔥 hello"]
+    assert "<tg-emoji" not in bot.sent[0]
+
+
+@pytest.mark.asyncio
+async def test_media_caption_broadcast_bypasses_automatic_emoji_mapping() -> None:
+    class MappingTargetBot(_TargetBot):
+        async def _send(self, media_type: str, **kwargs):
+            if kwargs.get("caption"):
+                kwargs["caption"] = apply_premium_emojis(kwargs["caption"])
+            return await super()._send(media_type, **kwargs)
+
+    target = MappingTargetBot()
+    await broadcast_media(
+        _SourceBot(),
+        target,
+        [1],
+        media=MediaPayload("document", "source-id", 100, "f.pdf", ""),
+        caption="✅ 🔥 caption",
+        delay_seconds=0,
+    )
+    assert target.sent[0]["caption"] == "✅ 🔥 caption"
+    assert "<tg-emoji" not in target.sent[0]["caption"]
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from aiogram import Bot
 from aiogram.client.default import Default
@@ -27,6 +29,23 @@ from app.premium_emoji_data import (
 )
 
 _VARIATION_SELECTORS = ("\ufe0f", "\ufe0e")
+_BYPASS_PREMIUM_EMOJIS: ContextVar[bool] = ContextVar(
+    "bypass_premium_emojis", default=False
+)
+
+
+@contextmanager
+def bypass_premium_emojis():
+    """Send broadcast text/captions exactly as the admin wrote them."""
+    token = _BYPASS_PREMIUM_EMOJIS.set(True)
+    try:
+        yield
+    finally:
+        _BYPASS_PREMIUM_EMOJIS.reset(token)
+
+
+def premium_emojis_bypassed() -> bool:
+    return _BYPASS_PREMIUM_EMOJIS.get()
 
 
 def normalize_emoji(value: str) -> str:
@@ -308,7 +327,7 @@ def apply_premium_emojis(html_text: str) -> str:
     HTML tags/attributes are left untouched, existing ``<tg-emoji>`` content
     is never double-wrapped, and ``<code>`` / ``<pre>`` blocks stay plain.
     """
-    if not html_text:
+    if not html_text or _BYPASS_PREMIUM_EMOJIS.get():
         return html_text
 
     output: list[str] = []
@@ -369,6 +388,7 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
     async def __call__(self, make_request, bot: Bot, method):  # type: ignore[override]
         if (
             self.enabled
+            and not _BYPASS_PREMIUM_EMOJIS.get()
             and isinstance(method, (SendMessage, EditMessageText))
             and (_effective_parse_mode(bot, method) or "").lower() == "html"
         ):
@@ -397,6 +417,7 @@ __all__ = [
     "apply_premium_emojis",
     "button_icon",
     "button_text_matches",
+    "bypass_premium_emojis",
     "find_leading_emoji",
     "get_payment_method_custom_emoji_id",
     "get_service_custom_emoji_id",

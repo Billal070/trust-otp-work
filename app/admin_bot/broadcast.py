@@ -17,6 +17,7 @@ from aiogram.exceptions import (
 )
 from aiogram.types import BufferedInputFile
 
+from app.emojis import bypass_premium_emojis
 from app.services.media_relay import MediaPayload
 
 logger = logging.getLogger(__name__)
@@ -63,21 +64,22 @@ async def broadcast_message(
             logger.info("Broadcast stopped by admin after %d users", index)
             break
         try:
-            if kind == "photo":
-                await bot.send_photo(
-                    chat_id=user_id,
-                    photo=photo_file_id or "",
-                    caption=text or None,
-                    parse_mode="HTML",
-                    reply_markup=reply_markup,
-                )
-            else:
-                await bot.send_message(
-                    chat_id=user_id,
-                    text=text,
-                    parse_mode="HTML",
-                    reply_markup=reply_markup,
-                )
+            with bypass_premium_emojis():
+                if kind == "photo":
+                    await bot.send_photo(
+                        chat_id=user_id,
+                        photo=photo_file_id or "",
+                        caption=text or None,
+                        parse_mode="HTML",
+                        reply_markup=reply_markup,
+                    )
+                else:
+                    await bot.send_message(
+                        chat_id=user_id,
+                        text=text,
+                        parse_mode="HTML",
+                        reply_markup=reply_markup,
+                    )
             sent += 1
         except TelegramForbiddenError:
             blocked += 1
@@ -166,31 +168,34 @@ async def broadcast_media(
         while True:
             attempt += 1
             try:
-                if cached_file_id is not None:
-                    await _send_media(
-                        user_bot,
-                        chat_id=user_id,
-                        media_type=media.media_type,
-                        file=cached_file_id,
-                        caption=media_caption,
-                        reply_markup=reply_markup,
-                    )
-                else:
-                    if data is None:
-                        raise RuntimeError("Broadcast media bytes were released")
-                    sent_message = await _send_media(
-                        user_bot,
-                        chat_id=user_id,
-                        media_type=media.media_type,
-                        file=BufferedInputFile(
-                            data, filename=media.file_name
-                        ),
-                        caption=media_caption,
-                        reply_markup=reply_markup,
-                    )
-                    cached_file_id = _extract_file_id(
-                        sent_message, media.media_type
-                    )
+                with bypass_premium_emojis():
+                    if cached_file_id is not None:
+                        await _send_media(
+                            user_bot,
+                            chat_id=user_id,
+                            media_type=media.media_type,
+                            file=cached_file_id,
+                            caption=media_caption,
+                            reply_markup=reply_markup,
+                        )
+                    else:
+                        if data is None:
+                            raise RuntimeError(
+                                "Broadcast media bytes were released"
+                            )
+                        sent_message = await _send_media(
+                            user_bot,
+                            chat_id=user_id,
+                            media_type=media.media_type,
+                            file=BufferedInputFile(
+                                data, filename=media.file_name
+                            ),
+                            caption=media_caption,
+                            reply_markup=reply_markup,
+                        )
+                        cached_file_id = _extract_file_id(
+                            sent_message, media.media_type
+                        )
                     # Release the raw bytes as soon as the reusable file_id is
                     # captured (remaining users upload nothing).
                     data = None

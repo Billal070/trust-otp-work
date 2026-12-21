@@ -14,6 +14,7 @@ from app.emojis import (
     PREMIUM_EMOJI_MAP,
     PremiumEmojiMiddleware,
     apply_premium_emojis,
+    bypass_premium_emojis,
     button_icon,
     button_text_matches,
     get_service_custom_emoji_id,
@@ -161,6 +162,42 @@ async def test_request_middleware_injects_only_html_messages() -> None:
     assert disabled.text == "✅ done"
 
     assert len(seen) == 6
+
+
+def test_bypass_scope_skips_mapping_and_resets_on_exception() -> None:
+    mapped = apply_premium_emojis("✅ done")
+    assert mapped.startswith('<tg-emoji emoji-id="')
+
+    with bypass_premium_emojis():
+        assert apply_premium_emojis("✅ done") == "✅ done"
+        # Intentional custom emoji markup is preserved untouched.
+        payload = '<tg-emoji emoji-id="123">✅</tg-emoji>'
+        assert apply_premium_emojis(payload) == payload
+
+    assert apply_premium_emojis("✅ done").startswith('<tg-emoji emoji-id="')
+
+    with pytest.raises(RuntimeError):
+        with bypass_premium_emojis():
+            raise RuntimeError("boom")
+    # ContextVar token reset even after an exception.
+    assert apply_premium_emojis("✅ done").startswith('<tg-emoji emoji-id="')
+
+
+@pytest.mark.asyncio
+async def test_request_middleware_respects_bypass_scope() -> None:
+    async def make_request(bot, method):
+        return method
+
+    bot = SimpleNamespace(default=SimpleNamespace(parse_mode=ParseMode.HTML))
+    middleware = PremiumEmojiMiddleware(enabled=True)
+    method = SendMessage(chat_id=1, text="✅ done", parse_mode="HTML")
+    with bypass_premium_emojis():
+        await middleware(make_request, bot, method)
+    assert method.text == "✅ done"
+
+    method2 = SendMessage(chat_id=1, text="✅ done", parse_mode="HTML")
+    await middleware(make_request, bot, method2)
+    assert method2.text.startswith('<tg-emoji emoji-id="')
 
 
 def test_styled_buttons_attach_premium_icon_and_strip_duplicate() -> None:

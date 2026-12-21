@@ -37,6 +37,7 @@ from app.admin_bot.views import (
     build_broadcast_summary,
 )
 from app.db.repositories import user_repo
+from app.emojis import bypass_premium_emojis
 from app.services.media_relay import (
     BROADCAST_MAX_FILE_BYTES,
     BROADCAST_MEDIA_TYPES,
@@ -246,7 +247,8 @@ async def _preview_media(bot: Bot, chat_id: int, data: dict) -> None:
         kwargs["caption"] = caption
         kwargs["parse_mode"] = "HTML"
     try:
-        await getattr(bot, f"send_{kind}")(**kwargs)
+        with bypass_premium_emojis():
+            await getattr(bot, f"send_{kind}")(**kwargs)
     except Exception:  # noqa: BLE001 - preview is best effort
         logger.debug("Could not preview broadcast media", exc_info=True)
 
@@ -260,7 +262,8 @@ async def _send_preview(
     data = await state.get_data()
     await state.set_state(AdminBroadcastStates.preview)
     text, keyboard, _ = await _preview_parts(data, session)
-    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+    with bypass_premium_emojis():
+        await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
     if bot is not None:
         await _preview_media(bot, message.chat.id, data)
 
