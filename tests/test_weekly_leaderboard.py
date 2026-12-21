@@ -205,6 +205,41 @@ class _FakeMessage:
 
 
 @pytest.mark.asyncio
+async def test_refresh_edits_leaderboard_in_place(monkeypatch) -> None:
+    from app.user_bot.handlers import leaderboard as leaderboard_handler
+    from app.user_bot.rich_helpers import RichEditResult
+    from tests.helpers import FakeState, make_callback, make_editable_message
+
+    captured: list[dict] = []
+
+    async def fake_edit(bot, session, **kwargs):
+        captured.append({"bot": bot, "session": session, **kwargs})
+        return RichEditResult(updated=False)
+
+    monkeypatch.setattr(
+        leaderboard_handler, "edit_weekly_leaderboard", fake_edit
+    )
+    message, _ = make_editable_message(chat_id=555)
+    callback, answered = make_callback(
+        "refresh:leaderboard", message=message
+    )
+    bot = object()
+    session = object()
+    await leaderboard_handler.cb_refresh_leaderboard(
+        callback, state=FakeState(), session=session, bot=bot
+    )
+    assert captured == [
+        {
+            "bot": bot,
+            "session": session,
+            "chat_id": 555,
+            "message_id": message.message_id,
+        }
+    ]
+    assert answered[-1]["text"] == "Already up to date"
+
+
+@pytest.mark.asyncio
 async def test_send_leaderboard_uses_rich_and_falls_back_on_bad_request() -> None:
     async with sqlite_factory() as factory:
         await seed_rows(

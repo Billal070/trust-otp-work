@@ -7,6 +7,8 @@ from dataclasses import replace
 from decimal import Decimal
 
 import pytest
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import EditMessageText
 from aiogram.types import (
     InputRichBlockBlockQuotation,
     InputRichBlockParagraph,
@@ -21,6 +23,7 @@ from app.db.repositories import otp_repo
 from app.emojis import PREMIUM_EMOJI_MAP
 from app.user_bot.handlers import traffic as traffic_handler
 from app.user_bot.keyboards.inline import traffic_keyboard
+from app.user_bot.rich_helpers import edit_rich_or_html
 from app.user_bot.traffic_dashboard import (
     build_live_traffic_html,
     build_live_traffic_rich,
@@ -234,26 +237,138 @@ def test_share_formatting_never_shows_zero_for_one_otp() -> None:
 
 
 @pytest.mark.asyncio
-async def test_refresh_callback_resends_and_toasts(monkeypatch, bot_settings) -> None:
-    captured: list[tuple] = []
-
-    async def fake_send(message, session, settings):
-        captured.append((message, session, settings))
-
+async def test_refresh_callback_edits_in_place_and_toasts(
+    monkeypatch, bot_settings
+) -> None:
+    from app.user_bot.rich_helpers import RichEditResult
     from tests.helpers import make_editable_message
 
-    monkeypatch.setattr(traffic_handler, "send_live_traffic", fake_send)
+    captured: list[dict] = []
+
+    async def fake_edit(bot, session, settings, **kwargs):
+        captured.append(
+            {"bot": bot, "session": session, "settings": settings, **kwargs}
+        )
+        return RichEditResult(updated=True)
+
+    monkeypatch.setattr(traffic_handler, "edit_live_traffic", fake_edit)
     message, _ = make_editable_message(chat_id=555)
     callback, answered = make_callback("refresh:traffic", message=message)
     session = object()
+    bot = object()
     await traffic_handler.cb_refresh_traffic(
         callback,
         state=FakeState(),
         session=session,
         settings=bot_settings,
+        bot=bot,
     )
-    assert captured == [(message, session, bot_settings)]
-    assert answered[-1]["text"] == "Updated!"
+    assert captured == [
+        {
+            "bot": bot,
+            "session": session,
+            "settings": bot_settings,
+            "chat_id": 555,
+            "message_id": message.message_id,
+        }
+    ]
+    assert answered[-1]["text"] == "Refreshed"
+
+
+class _DispatchBot:
+    def __init__(self, errors=None) -> None:
+        self.errors = list(errors or [])
+        self.methods = []
+
+    async def __call__(self, method):
+        self.methods.append(method)
+        if self.errors:
+            error = self.errors.pop(0)
+            if error is not None:
+                raise error
+        return None
+
+
+@pytest.mark.asyncio
+async def test_edit_rich_helper_uses_edit_message_text_without_text(
+    bot_settings,
+) -> None:
+    bot = _DispatchBot()
+    rich = build_live_traffic_rich([], bot_settings, now=NOW)
+    result = await edit_rich_or_html(
+        bot,
+        chat_id=555,
+        message_id=77,
+        rich_message=rich,
+        fallback_html="<b>fallback</b>",
+        reply_markup=traffic_keyboard(),
+    )
+    assert result.updated is True
+    assert len(bot.methods) == 1
+    method = bot.methods[0]
+    assert isinstance(method, EditMessageText)
+    assert method.chat_id == 555
+    assert method.message_id == 77
+    assert method.rich_message is rich
+    assert method.text is None
+    assert method.reply_markup == traffic_keyboard()
+
+
+@pytest.mark.asyncio
+async def test_edit_rich_helper_not_modified_is_noop(bot_settings) -> None:
+    pending = EditMessageText(
+        chat_id=555,
+        message_id=77,
+        rich_message=build_live_traffic_rich([], bot_settings, now=NOW),
+    )
+    bot = _DispatchBot(
+        [
+            TelegramBadRequest(
+                method=pending,
+                message="Bad Request: message is not modified",
+            )
+        ]
+    )
+    result = await edit_rich_or_html(
+        bot,
+        chat_id=555,
+        message_id=77,
+        rich_message=pending.rich_message,
+        fallback_html="<b>fallback</b>",
+    )
+    assert result.updated is False
+    assert len(bot.methods) == 1
+
+
+@pytest.mark.asyncio
+async def test_edit_rich_helper_falls_back_to_html_in_place(bot_settings) -> None:
+    rich = build_live_traffic_rich([], bot_settings, now=NOW)
+    pending = EditMessageText(chat_id=555, message_id=77, rich_message=rich)
+    bot = _DispatchBot(
+        [
+            TelegramBadRequest(
+                method=pending,
+                message="Bad Request: can't parse rich message",
+            ),
+            None,
+        ]
+    )
+    result = await edit_rich_or_html(
+        bot,
+        chat_id=555,
+        message_id=77,
+        rich_message=rich,
+        fallback_html="<b>fallback</b>",
+        reply_markup=traffic_keyboard(),
+    )
+    assert result.updated is True
+    assert len(bot.methods) == 2
+    fallback = bot.methods[1]
+    assert isinstance(fallback, EditMessageText)
+    assert fallback.message_id == 77
+    assert fallback.rich_message is None
+    assert fallback.text == "<b>fallback</b>"
+    assert fallback.parse_mode == "HTML"
 
 
 def test_refresh_keyboard_is_fully_colored() -> None:

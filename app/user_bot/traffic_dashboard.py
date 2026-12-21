@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
     InputRichBlockBlockQuotation,
@@ -25,7 +26,12 @@ from app.db.repositories.otp_repo import RangeTraffic
 from app.emojis import PREMIUM_EMOJI_MAP, get_service_custom_emoji_id
 from app.services.settings_service import BotSettings
 from app.user_bot.keyboards.inline import traffic_keyboard
-from app.user_bot.rich_helpers import rich_custom_emoji, rich_emoji_label
+from app.user_bot.rich_helpers import (
+    RichEditResult,
+    edit_rich_or_html,
+    rich_custom_emoji,
+    rich_emoji_label,
+)
 from app.utils import esc, split_leading_flag
 
 try:
@@ -221,3 +227,27 @@ async def send_live_traffic(
             reply_markup=traffic_keyboard(),
             parse_mode="HTML",
         )
+
+
+async def edit_live_traffic(
+    bot: Bot,
+    session: AsyncSession,
+    settings: BotSettings,
+    *,
+    chat_id: int,
+    message_id: int,
+    now: datetime | None = None,
+) -> RichEditResult:
+    """Refresh Live Traffic in place (never sends or deletes a message)."""
+    moment = now or datetime.now(timezone.utc)
+    rows = await otp_repo.get_range_traffic(
+        session, since=moment - timedelta(minutes=10)
+    )
+    return await edit_rich_or_html(
+        bot,
+        chat_id=chat_id,
+        message_id=message_id,
+        rich_message=build_live_traffic_rich(rows, settings, now=moment),
+        fallback_html=build_live_traffic_html(rows, settings, now=moment),
+        reply_markup=traffic_keyboard(),
+    )

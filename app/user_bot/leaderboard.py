@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
     InputRichBlockBlockQuotation,
@@ -26,7 +27,12 @@ from app.db.repositories.user_repo import (
 )
 from app.emojis import PREMIUM_EMOJI_MAP
 from app.user_bot.keyboards.inline import leaderboard_keyboard
-from app.user_bot.rich_helpers import rich_custom_emoji, rich_emoji_label
+from app.user_bot.rich_helpers import (
+    RichEditResult,
+    edit_rich_or_html,
+    rich_custom_emoji,
+    rich_emoji_label,
+)
 from app.utils import esc
 
 MEDALS = ("👑", "🥈", "🥉", "4️⃣", "5️⃣")
@@ -152,3 +158,27 @@ async def send_weekly_leaderboard(
             parse_mode="HTML",
         )
     return rich
+
+
+async def edit_weekly_leaderboard(
+    bot: Bot,
+    session: AsyncSession,
+    *,
+    chat_id: int,
+    message_id: int,
+    premium_emojis: bool | None = None,
+) -> RichEditResult:
+    """Refresh the leaderboard in place (never sends or deletes a message)."""
+    if premium_emojis is None:
+        premium_emojis = get_settings().premium_emojis_enabled
+    entries = await get_weekly_top_otp_users(session, days=7, limit=5)
+    return await edit_rich_or_html(
+        bot,
+        chat_id=chat_id,
+        message_id=message_id,
+        rich_message=build_weekly_leaderboard_rich(
+            entries, premium_emojis=premium_emojis
+        ),
+        fallback_html=build_weekly_leaderboard_html(entries),
+        reply_markup=leaderboard_keyboard(),
+    )
