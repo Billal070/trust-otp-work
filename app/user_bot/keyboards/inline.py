@@ -85,20 +85,19 @@ def home_keyboard() -> InlineKeyboardMarkup:
 
 
 def services_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for index, service_name in enumerate(services):
-        rows.append(
-            [
-                styled_inline_btn(
-                    truncate(service_label(service_name), MAX_BUTTON_TEXT),
-                    "primary",
-                    callback_data=f"{CB_SERVICE_PREFIX}{index}",
-                    icon_custom_emoji_id=get_service_custom_emoji_id(
-                        service_name
-                    ),
-                )
-            ]
+    buttons = [
+        styled_inline_btn(
+            truncate(service_label(service_name), MAX_BUTTON_TEXT),
+            "primary",
+            callback_data=f"{CB_SERVICE_PREFIX}{index}",
+            icon_custom_emoji_id=get_service_custom_emoji_id(service_name),
         )
+        for index, service_name in enumerate(services)
+    ]
+    rows: list[list[InlineKeyboardButton]] = [
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    ]
+    # Navigation stays on its own row below the service grid.
     rows.append([back_button(CB_HOME)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

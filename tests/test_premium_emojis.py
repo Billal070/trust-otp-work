@@ -367,7 +367,9 @@ def test_service_buttons_use_brand_icons_without_forced_emoji(bot_settings) -> N
 
     services = ("Facebook v1", "Instagram v2", "X v1", "Netflix")
     user_buttons = [
-        row[0] for row in user_kb.services_keyboard(services).inline_keyboard[:-1]
+        button
+        for row in user_kb.services_keyboard(services).inline_keyboard[:-1]
+        for button in row
     ]
     assert [button.text for button in user_buttons] == list(services)
     assert [button.icon_custom_emoji_id for button in user_buttons] == [

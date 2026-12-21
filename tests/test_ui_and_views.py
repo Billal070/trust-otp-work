@@ -106,16 +106,28 @@ def test_home_and_services_keyboards() -> None:
 
     markup = kb.services_keyboard(("Facebook", "Instagram", "Telegram"))
     rows = _rows(markup)
-    # Exact stored service names: no automatic 📱 (or any) emoji prefix.
-    assert [row[0][0] for row in rows[:-1]] == [
-        "Facebook",
-        "Instagram",
-        "Telegram",
+    # Exact stored service names, two per row, navigation on its own row.
+    assert rows == [
+        [("Facebook", "svc:0"), ("Instagram", "svc:1")],
+        [("Telegram", "svc:2")],
+        [(plain_button_text(BTN_BACK), CB_HOME)],
     ]
-    assert rows[0][0][1] == "svc:0"
-    assert rows[1][0][1] == "svc:1"
-    assert rows[2][0][1] == "svc:2"
-    assert rows[-1] == [(plain_button_text(BTN_BACK), CB_HOME)]
+    assert [len(row) for row in rows[:-1]] == [2, 1]
+
+    even = kb.services_keyboard(tuple(f"S{index}" for index in range(6)))
+    assert [len(row) for row in even.inline_keyboard[:-1]] == [2, 2, 2]
+    odd = kb.services_keyboard(tuple(f"S{index}" for index in range(5)))
+    assert [len(row) for row in odd.inline_keyboard[:-1]] == [2, 2, 1]
+    assert [
+        button.callback_data
+        for row in odd.inline_keyboard[:-1]
+        for button in row
+    ] == ["svc:0", "svc:1", "svc:2", "svc:3", "svc:4"]
+    assert all(
+        button.style == "primary"
+        for row in odd.inline_keyboard[:-1]
+        for button in row
+    )
     assert markup.inline_keyboard[0][0].style == "primary"
     assert markup.inline_keyboard[-1][0].style == "danger"
     assert max(len(c.encode()) for c in _all_callbacks(markup)) <= 64
