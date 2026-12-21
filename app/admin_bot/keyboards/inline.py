@@ -67,6 +67,7 @@ from app.admin_bot.constants import (
     CB_RANGE_RATE_RESET_PREFIX,
     CB_RANGE_SERVICE_PREFIX,
     CB_RANGE_SERVICE_SET_PREFIX,
+    CB_RAW_SETTINGS,
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
     CB_SET_NUMBER_COOLDOWN,
@@ -771,8 +772,15 @@ def settings_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
                 ),
             ],
             [_button("🛠️ Bot & General", CB_SETTINGS_GENERAL, "primary")],
+            [_button("🗂️ Raw / Debug", CB_RAW_SETTINGS, "primary")],
             [back_button(CB_ADMIN_HOME)],
         ]
+    )
+
+
+def raw_settings_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[back_button(CB_SETTINGS)]]
     )
 
 

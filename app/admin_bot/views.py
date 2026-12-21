@@ -781,40 +781,87 @@ def build_user_release_notification(*, released_count: int) -> str:
 def build_settings_text(
     settings: BotSettings, raw: Mapping[str, str] | None = None
 ) -> str:
-    credit_state = "ON" if settings.credit_on_pending else "OFF"
-    maintenance_state = "ON" if settings.maintenance_mode else "OFF"
-    cooldown_state = (
-        f"{settings.number_cooldown_seconds}s"
-        if settings.number_cooldown_seconds > 0
-        else "Off (0s)"
-    )
+    """Compact operational summary (raw values live behind Raw / Debug)."""
     services = ", ".join(settings.enabled_services) or "—"
-    group_id = str(settings.otp_group_id) if settings.otp_group_id is not None else "—"
-    group_url = settings.otp_group_url or "—"
-    lines = [
-        "⚙️ <b>Bot Settings</b>",
-        "━━━━━━━━━━━━━━━━━━━━",
-        "",
-        f"💰 <b>OTP Reward (BDT):</b> <code>{format_reward(settings.otp_reward_bdt)}</code>",
-        f"💸 <b>Min Withdraw (BDT):</b> <code>{format_bdt(settings.min_withdraw_bdt)}</code>",
-        f"🧩 <b>Enabled Services:</b> {esc(services)}",
-        f"🔢 <b>Numbers Per Allocation:</b> <code>{settings.numbers_per_allocation}</code>",
-        f"📢 <b>OTP Group ID:</b> <code>{esc(group_id)}</code>",
-        f"🔗 <b>OTP Group Link:</b> <code>{esc(truncate(group_url, 200))}</code>",
-        f"⏳ <b>Credit on Pending:</b> {credit_state}",
-        f"⏱️ <b>Number Cooldown:</b> {cooldown_state}",
-        f"🛠️ <b>Maintenance Mode:</b> {maintenance_state}",
-        f"🔀 <b>Lamix Number Source:</b> <code>{esc(settings.lamix_number_source)}</code>",
-        "",
-        "📝 <b>Welcome Message:</b>",
-        f"<i>{esc(truncate(settings.welcome_message, 300))}</i>",
-    ]
-    if raw:
-        lines.extend(["", "🗂️ <b>All bot_settings rows</b>"])
-        for key in sorted(raw.keys()):
-            value = truncate(str(raw[key]).replace("\n", " "), 80)
-            lines.append(f"• <code>{esc(key)}</code> = {esc(value)}")
-    return "\n".join(lines)
+    raw = raw or {}
+    group_text = "Not set"
+    if settings.otp_group_id is not None:
+        db_value = str(raw.get("otp_group_id") or "").strip()
+        source = " (env)" if not db_value else ""
+        group_text = f"<code>{settings.otp_group_id}</code>{source}"
+    group_url = settings.otp_group_url or ""
+    group_link = (
+        f'<a href="{esc(group_url)}">{esc(truncate(group_url, 48))}</a>'
+        if group_url
+        else "Not set"
+    )
+    daily = (
+        f"ON ({settings.daily_bonus_target} OTP → "
+        f"৳{settings.daily_bonus_reward_bdt:.2f})"
+        if settings.daily_bonus_enabled
+        else "OFF"
+    )
+    weekly = (
+        f"ON ({settings.weekly_bonus_target} OTP → "
+        f"৳{settings.weekly_bonus_reward_bdt:.2f})"
+        if settings.weekly_bonus_enabled
+        else "OFF"
+    )
+    return "\n".join(
+        [
+            "⚙️ <b>Bot Settings</b>",
+            "━━━━━━━━━━━━━━━━━━━━",
+            "",
+            "💰 <b>Economy &amp; Bonus</b>",
+            f"• OTP Reward: <code>৳{settings.otp_reward_bdt:.2f}</code>",
+            f"• Min Withdraw: <code>৳{settings.min_withdraw_bdt:.2f}</code>",
+            f"• Withdrawals: {'Paused' if settings.withdraws_paused else 'Active'}",
+            f"• Daily Bonus: {daily}",
+            f"• Weekly Bonus: {weekly}",
+            "",
+            "📱 <b>Allocation &amp; OTP</b>",
+            f"• Services: {esc(services)}",
+            f"• Per Allocation: <code>{settings.numbers_per_allocation}</code> "
+            f"| Cooldown: <code>{settings.number_cooldown_seconds}s</code>",
+            f"• Credit on Pending: "
+            f"{'ON' if settings.credit_on_pending else 'OFF'} "
+            f"| Source: <code>{esc(settings.lamix_number_source)}</code>",
+            "",
+            "🛠️ <b>System &amp; Group</b>",
+            f"• Maintenance: "
+            f"{'ON' if settings.maintenance_mode else 'OFF'}",
+            f"• OTP Group: {group_text}",
+            f"• Group Link: {group_link}",
+        ]
+    )
+
+
+def build_raw_settings_text(
+    raw: Mapping[str, str],
+    *,
+    per_value_limit: int = 400,
+    escaped_budget: int = 3200,
+) -> str:
+    """Every bot_settings row, escaped and safely bounded below 4096 chars."""
+    header = "🗂️ <b>Raw / Debug · bot_settings</b>\n\n"
+    accepted: list[str] = []
+    used = 0
+    truncated = False
+    for key in sorted(raw):
+        value = str(raw[key]).replace("\n", " ")
+        if len(value) > per_value_limit:
+            value = value[:per_value_limit] + "… (truncated)"
+        line = f"{key} = {value}"
+        cost = len(esc(line)) + 1
+        if used + cost > escaped_budget:
+            truncated = True
+            break
+        accepted.append(line)
+        used += cost
+    if truncated:
+        accepted.append("… more rows truncated")
+    body = esc("\n".join(accepted))
+    return f"{header}<pre>{body}</pre>"
 
 
 def build_settings_economy_text(settings: BotSettings) -> str:

@@ -15,6 +15,7 @@ from app.admin_bot.constants import (
     CB_BONUS_EDIT_PREFIX,
     CB_BONUS_SETTINGS,
     CB_BONUS_TOGGLE_PREFIX,
+    CB_RAW_SETTINGS,
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
     CB_SET_NUMBER_COOLDOWN,
@@ -35,6 +36,7 @@ from app.admin_bot.constants import (
 from app.admin_bot.keyboards.inline import (
     bonus_settings_keyboard,
     fsm_cancel_keyboard,
+    raw_settings_keyboard,
     services_manage_keyboard,
     settings_allocation_keyboard,
     settings_economy_keyboard,
@@ -44,6 +46,7 @@ from app.admin_bot.keyboards.inline import (
 from app.admin_bot.states import AdminSettingsStates
 from app.admin_bot.views import (
     build_bonus_settings_text,
+    build_raw_settings_text,
     build_services_manage_text,
     build_settings_allocation_text,
     build_settings_economy_text,
@@ -52,6 +55,7 @@ from app.admin_bot.views import (
 )
 from app.config import Settings
 from app.db.repositories import settings_repo
+from app.emojis import bypass_premium_emojis
 from app.services import settings_service
 from app.services.range_assignment import unassign_service_everywhere
 from app.services.settings_service import (
@@ -122,6 +126,24 @@ async def cb_settings(
         build_settings_text(current, raw),
         settings_keyboard(current),
     )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_RAW_SETTINGS)
+async def cb_raw_settings(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    await state.clear()
+    raw = await settings_repo.get_all(session)
+    # Keep raw JSON/HTML literal: no emoji rewriting, no broken entities.
+    with bypass_premium_emojis():
+        await safe_edit(
+            call,
+            build_raw_settings_text(raw),
+            raw_settings_keyboard(),
+        )
     await answer_callback(call)
 
 

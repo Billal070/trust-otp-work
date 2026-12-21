@@ -38,6 +38,7 @@ from app.admin_bot.constants import (
     CB_BROADCAST_SKIP_BUTTON,
     CB_BROADCAST_START,
     CB_DASH_REFRESH,
+    CB_RAW_SETTINGS,
     CB_RANGES,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
@@ -2764,14 +2765,19 @@ async def test_settings_screen_shows_all_rows_and_updates_decimals(
             current = await settings_service.load_settings(session, app_settings)
             raw = await settings_repo.get_all(session)
             text = build_settings_text(current, raw)
-            assert "custom_extra_key" in text
-            assert "custom_extra_value" in text
-            assert "OTP Reward (BDT):" in text
-            assert "Min Withdraw (BDT):" in text
+            assert "custom_extra_key" not in text
+            assert "custom_extra_value" not in text
+            assert "Hello" not in text  # welcome body is not previewed
+            assert "Economy &amp; Bonus" in text
+            assert "OTP Reward:" in text
+            assert "Min Withdraw:" in text
             assert "Facebook, WhatsApp" in text
-            assert "Credit on Pending:</b> ON" in text
-            assert "Maintenance Mode:</b> OFF" in text
-            assert "Lamix Number Source:" in text
+            assert "Credit on Pending: ON" in text
+            assert "Maintenance: OFF" in text
+            assert "Source: <code>cdrs</code>" in text
+            assert "OTP Group:" in text
+            assert "OTP Group: <code>-100123</code>" in text
+            assert "Daily Bonus:" in text and "Weekly Bonus:" in text
 
             # Open OTP reward prompt, then save a valid decimal.
             msg, edits = make_editable_message(chat_id=111)
@@ -2806,8 +2812,8 @@ async def test_settings_screen_shows_all_rows_and_updates_decimals(
             raw = await settings_repo.get_all(session)
             assert raw["otp_reward_bdt"] == "3.5000"
             assert "OTP Reward updated" in good_sent[0]["text"]
-            assert "3.5000" in good_sent[0]["text"]
-            assert "custom_extra_key" in good_sent[0]["text"]
+            assert "3.50" in good_sent[0]["text"]
+            assert "custom_extra_key" not in good_sent[0]["text"]
 
             # Minimum withdraw prompt + update.
             min_msg, _ = make_editable_message(chat_id=111)
@@ -3150,7 +3156,7 @@ async def test_settings_numbers_per_allocation_and_otp_group_url(
                 "numbers_per_allocation"
             ] == "5"
             assert "Numbers Per Allocation updated" in good_sent[0]["text"]
-            assert "Numbers Per Allocation:</b> <code>5</code>" in good_sent[0]["text"]
+            assert "Per Allocation: <code>5</code>" in good_sent[0]["text"]
 
             # OTP group link: invalid keeps the FSM, valid saves, "clear" removes.
             url_msg, url_edits = make_editable_message(chat_id=111)
@@ -4017,6 +4023,46 @@ async def test_actions_notify_user_safe_handles_errors_without_raising() -> None
     )
     assert sent_fail is False
     assert "network down" in (error_fail or "")
+
+
+@pytest.mark.asyncio
+async def test_raw_settings_debug_screen_is_escaped_bounded_and_backed(
+    app_settings,
+) -> None:
+    long_value = ' <tg-emoji emoji-id="123">✅</tg-emoji>' + "X" * 2000
+    async with sqlite_factory() as factory:
+        await seed_settings(
+            factory,
+            {
+                "welcome_message": long_value,
+                "custom_extra_key": "custom_extra_value",
+                "emoji_test": "✅ done",
+                "range_display_labels": json.dumps(
+                    {"🇧🇩 BD": "🇧🇩 Bangladesh"}
+                ),
+            },
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            cb, _ = make_callback(
+                CB_RAW_SETTINGS, user_id=111, message=msg
+            )
+            await settings_handler.cb_raw_settings(
+                cb, state=FakeState(), session=session
+            )
+            text = edits[-1]["text"]
+            assert "Raw / Debug" in text
+            assert "welcome_message =" in text
+            assert "custom_extra_key = custom_extra_value" in text
+            assert "✅ done" in text
+            assert "&lt;tg-emoji" in text
+            assert "<tg-emoji" not in text
+            assert "… (truncated)" in text
+            assert len(text) < 4096
+            button = edits[-1]["reply_markup"].inline_keyboard[0][0]
+            assert button.callback_data == "adm:settings"
+            assert button.icon_custom_emoji_id == "6206505206197261313"
+            assert button.style in {"primary", "success", "danger"}
 
 
 def test_broadcast_pacing_constant_is_about_twenty_per_second() -> None:

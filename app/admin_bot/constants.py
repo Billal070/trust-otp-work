@@ -86,6 +86,7 @@ CB_USER_RELEASE_PREFIX = "adm:usr:release:"  # + telegram_id
 
 # Settings
 CB_SETTINGS = "adm:settings"
+CB_RAW_SETTINGS = "adm:set:raw"
 CB_SETTINGS_ECONOMY = "adm:set:cat:economy"
 CB_SETTINGS_ALLOCATION = "adm:set:cat:allocation"
 CB_SETTINGS_GENERAL = "adm:set:cat:general"
