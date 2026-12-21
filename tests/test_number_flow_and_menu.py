@@ -180,12 +180,16 @@ async def test_select_range_allocates_and_shows_number_card(bot_settings, monkey
     }
     assert state.cleared == 1
     card = edits[0]["text"]
-    assert "UK Mobile <b>Allocated</b> ☑️" in card
+    assert "<b>Facebook</b>" in card
+    assert "<b>UK Mobile</b>" in card
     assert "Waiting for OTP" in card
+    assert "৳0.00" in card and "Per OTP" in card
+    assert "Stay active &amp; keep earning!" in card
     assert _callbacks(edits[0]["reply_markup"]) == [
-        "ctry:0",
         "otp:view",
+        "num:cc:toggle",
         f"chg:0:{UUID}",
+        "svc:list",
     ]
     assert answered[0]["show_alert"] is False
     assert "1 number(s) assigned" in (answered[0]["text"] or "")
@@ -219,9 +223,10 @@ async def test_select_range_handles_local_fallback_range_key(bot_settings, monke
     assert allocated["range_key"] == "n:deadbeef"
     assert allocated["range_name"] == "Local Range"
     assert _callbacks(edits[0]["reply_markup"]) == [
-        "ctry:1",
         "otp:view",
+        "num:cc:toggle",
         "chg:1:n:deadbeef",
+        "svc:list",
     ]
 
 
@@ -340,11 +345,13 @@ async def test_change_number_allocates_alternative(bot_settings, monkeypatch) ->
     assert allocated["range_key"] == "n:deadbeef"
     assert allocated["count"] == 3
     assert state.cleared == 1
-    assert "Local Range <b>Allocated</b> ☑️" in edits[0]["text"]
+    assert "<b>Telegram</b>" in edits[0]["text"]
+    assert "<b>Local Range</b>" in edits[0]["text"]
     assert _callbacks(edits[0]["reply_markup"]) == [
-        "ctry:2",
         "otp:view",
+        "num:cc:toggle",
         "chg:2:n:deadbeef",
+        "svc:list",
     ]
     assert "Changed to 1 new number" in (answered[0]["text"] or "")
 

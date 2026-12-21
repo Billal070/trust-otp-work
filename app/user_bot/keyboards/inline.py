@@ -18,13 +18,18 @@ from app.emojis import (
     get_service_custom_emoji_id,
 )
 from app.db.repositories.number_repo import RangeOption
+from app.services.otp_formatting import (
+    CALLING_CODE_TO_ISO,
+    flag_from_iso,
+    format_number_with_cc,
+    split_country_code,
+)
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
     BTN_BACK,
     BTN_BACK_COUNTRY,
     BTN_CANCEL,
     BTN_CHANGE_NUMBER,
-    BTN_COUNTRY,
     BTN_REFRESH,
     BTN_RELEASE_NUMBER,
     BTN_REPLY,
@@ -32,8 +37,8 @@ from app.user_bot.constants import (
     BTN_VIEW_OTP,
     BTN_WITHDRAW,
     BTN_WITHDRAW_HISTORY,
+    CB_CC_TOGGLE,
     CB_CHANGE_PREFIX,
-    CB_COUNTRY_PREFIX,
     CB_HOME,
     CB_NAV_BALANCE,
     CB_REFER,
@@ -60,7 +65,7 @@ from app.user_bot.constants import (
     CB_WITHDRAW_START,
     MAX_BUTTON_TEXT,
 )
-from app.utils import format_msisdn, service_label, split_leading_flag, truncate
+from app.utils import service_label, split_leading_flag, truncate
 
 
 def _button(
@@ -149,46 +154,65 @@ def numbers_keyboard(
     settings: BotSettings,
     *,
     display_label: str = "",
+    include_cc: bool = False,
 ) -> InlineKeyboardMarkup:
-    """Allocated numbers with tap-to-copy buttons plus country/OTP nav.
-
-    Each number is a full-width ``copy_text`` button (one tap copies it to the
-    clipboard). The navigation row returns to the same service's country grid
-    and opens the OTP group (or alerts when no URL is configured).
-    """
+    """One full-width copy button per number plus OTP / CC / Change / Back."""
+    calling_code, _ = (
+        split_country_code(numbers[0].msisdn) if numbers else ("", "")
+    )
     flag, _ = split_leading_flag(display_label)
+    if not flag and calling_code:
+        iso = CALLING_CODE_TO_ISO.get(calling_code)
+        flag = flag_from_iso(iso) if iso else ""
+
     rows: list[list[InlineKeyboardButton]] = []
     for number in numbers:
-        text = format_msisdn(number.msisdn)
-        label = f"{flag} {text}".strip() if flag else text
+        formatted = format_number_with_cc(
+            number.msisdn, include_cc=include_cc
+        )
+        label = f"{flag} {formatted}".strip() if flag else formatted
         rows.append(
             [
                 styled_inline_btn(
                     truncate(label, 64),
                     "success",
-                    copy_text=CopyTextButton(text=text),
+                    copy_text=CopyTextButton(text=formatted),
                 )
             ]
         )
 
     otp_button = (
-        styled_inline_btn(BTN_VIEW_OTP, "primary", url=settings.otp_group_url)
+        styled_inline_btn(BTN_VIEW_OTP, "danger", url=settings.otp_group_url)
         if settings.otp_group_url
-        else _button(BTN_VIEW_OTP, CB_VIEW_OTP, "primary")
+        else _button(BTN_VIEW_OTP, CB_VIEW_OTP, "danger")
     )
-    rows.append(
-        [
-            _button(BTN_COUNTRY, f"{CB_COUNTRY_PREFIX}{service_index}", "primary"),
-            otp_button,
-        ]
-    )
+    action_row = [otp_button]
+    if calling_code:
+        if include_cc:
+            action_row.append(
+                _button(
+                    f"➖ Remove CC | +{calling_code}",
+                    CB_CC_TOGGLE,
+                    "danger",
+                )
+            )
+        else:
+            action_row.append(
+                _button(
+                    f"➕ Add CC | +{calling_code}",
+                    CB_CC_TOGGLE,
+                    "success",
+                )
+            )
+    rows.append(action_row)
     rows.append(
         [
             _button(
-                BTN_CHANGE_NUMBER,
+                "🔄 Change",
                 f"{CB_CHANGE_PREFIX}{service_index}:{range_key}",
-                "danger",
-            )
+                "primary",
+            ),
+            _button("⬅️ Back", CB_SERVICES, "primary"),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)

@@ -239,7 +239,7 @@ async def test_cb_select_range_read_then_request_number_on_real_session(
 
         assert len(edits) == 1
         card = edits[0]["text"]
-        assert "UK Mobile <b>Allocated</b> ☑️" in card
+        assert "<b>Facebook</b>" in card and "<b>UK Mobile</b>" in card
         copy_texts = [
             button.copy_text.text
             for row in edits[0]["reply_markup"].inline_keyboard
@@ -249,8 +249,8 @@ async def test_cb_select_range_read_then_request_number_on_real_session(
         # id=9 stays assigned, so only the two still-available r1 numbers are
         # allocated in this batch.
         assert set(copy_texts) == {
-            "+447700900002",
-            "+447700900004",
+            "7700900002",
+            "7700900004",
         }
         assert "2 number(s) assigned" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
@@ -302,7 +302,7 @@ async def test_cb_change_number_read_then_request_number_on_real_session(
 
         assert len(edits) == 1
         card = edits[0]["text"]
-        assert "UK Mobile <b>Allocated</b> ☑️" in card
+        assert "<b>Facebook</b>" in card and "<b>UK Mobile</b>" in card
         # The held id=2 is kept locked during the search and excluded, so only
         # the generic id=1 is allocated as the fresh batch.
         copy_texts = {
@@ -311,7 +311,7 @@ async def test_cb_change_number_read_then_request_number_on_real_session(
             for button in row
             if button.copy_text is not None
         }
-        assert copy_texts == {"+447700900004"}
+        assert copy_texts == {"7700900004"}
         assert "Changed to 1 new number(s)" in (answered[0]["text"] or "")
         assert answered[0]["show_alert"] is False
         assert session.in_transaction() is False

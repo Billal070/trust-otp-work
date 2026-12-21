@@ -316,6 +316,36 @@ def detect_country_prefix(msisdn: str | None) -> tuple[str, str]:
     return digits[:2], ""
 
 
+def split_country_code(msisdn: str | None) -> tuple[str, str]:
+    """Split an E.164-ish number into ``(calling_code, local_number)``.
+
+    Returns ``("", raw_digits)`` when the calling code is unknown so callers
+    can safely hide the Add CC control.
+    """
+    digits = digits_only(msisdn)
+    if not digits:
+        return "", ""
+    calling_code, iso = detect_country_prefix(digits)
+    if (
+        not iso
+        or not calling_code
+        or not digits.startswith(calling_code)
+        or len(digits) <= len(calling_code)
+    ):
+        return "", digits
+    return calling_code, digits[len(calling_code) :]
+
+
+def format_number_with_cc(
+    msisdn: str | None, *, include_cc: bool = False
+) -> str:
+    """Format a number with or without its country calling code."""
+    calling_code, local = split_country_code(msisdn)
+    if include_cc and calling_code:
+        return f"+{calling_code}{local}"
+    return local
+
+
 def country_for_number(
     msisdn: str | None, range_label: str | None = None
 ) -> tuple[str, str]:

@@ -21,6 +21,7 @@ from app.emojis import (
     PREMIUM_EMOJI_MAP,
     payment_method_icon_html,
     premium_emoji_html,
+    service_brand_icon_html,
 )
 from app.premium_emoji_data import WITHDRAW_HISTORY_EMOJI_IDS
 from app.services.settings_service import BotSettings
@@ -32,6 +33,7 @@ from app.utils import (
     mask_msisdn,
     render_welcome,
     service_label,
+    split_leading_flag,
     truncate,
 )
 
@@ -117,14 +119,30 @@ def build_numbers_text(
     rate_bdt: Decimal | None = None,
 ) -> str:
     """Card for one multi-number allocation (country label + waiting note)."""
-    label = display_label or settings.range_label(
-        numbers[0].range_name if numbers else service_name
-    )
+    range_name = numbers[0].range_name if numbers else service_name
+    label = display_label or settings.range_label(range_name)
+    flag, _ = split_leading_flag(label)
+    flag = flag or "🚩"
+    flag_icon = premium_emoji_html(PREMIUM_EMOJI_MAP.get(flag), flag)
+    platform_icon = service_brand_icon_html(service_name)
     rate = rate_bdt if rate_bdt is not None else Decimal("0.00")
+    header = " ".join(
+        part
+        for part in [
+            platform_icon,
+            f"<b>{esc(service_name)}</b>",
+            "·",
+            flag_icon,
+            f"<b>{esc(range_name)}</b>",
+        ]
+        if part
+    )
     return (
-        f"{esc(label)} <b>Allocated</b> ☑️\n\n"
-        "⏱️ <b>Waiting for OTP.........</b>\n"
-        f"💵 <b>Rate:</b> {rate:.2f}৳ / OTP"
+        f"{header}\n"
+        "────────────────────────\n"
+        "⏳ <i>Waiting for OTP...</i>\n"
+        f"💸 <b>৳{rate:.2f}</b> Per OTP\n"
+        "🔥 <i>Stay active &amp; keep earning!</i>"
     )
 
 

@@ -15,7 +15,6 @@ from app.user_bot import views
 from app.user_bot.constants import (
     BTN_BACK,
     BTN_CHANGE_NUMBER,
-    BTN_COUNTRY,
     BTN_GET_NUMBER,
     BTN_LIVE_TRAFFIC,
     BTN_BALANCE,
@@ -172,41 +171,46 @@ def test_numbers_keyboard_tap_to_copy_flag_and_otp_url(bot_settings) -> None:
         1, "n:abc", numbers, bot_settings, display_label="🇧🇩 Bangladesh"
     )
     rows = markup.inline_keyboard
-    assert rows[0][0].text == "+8801496610532"
-    assert rows[0][0].copy_text.text == "+8801496610532"
+    assert rows[0][0].text == "1496610532"
+    assert rows[0][0].copy_text.text == "1496610532"
     assert rows[0][0].callback_data is None
     assert rows[0][0].style == "success"
-    assert rows[1][0].text == "+8801712345678"
-    assert rows[1][0].copy_text.text == "+8801712345678"
+    assert rows[1][0].text == "1712345678"
+    assert rows[1][0].copy_text.text == "1712345678"
     assert rows[1][0].style == "success"
     assert (rows[2][0].text, rows[2][0].callback_data) == (
-        plain_button_text(BTN_COUNTRY),
-        "ctry:1",
-    )
-    assert rows[2][0].style == "primary"
-    assert (rows[2][1].text, rows[2][1].callback_data) == (
         plain_button_text(BTN_VIEW_OTP),
         "otp:view",
     )
-    assert rows[2][1].style == "primary"
+    assert rows[2][0].style == "danger"
+    assert (rows[2][1].text, rows[2][1].callback_data) == (
+        "Add CC | +880",
+        "num:cc:toggle",
+    )
+    assert rows[2][1].style == "success"
     assert (rows[3][0].text, rows[3][0].callback_data) == (
-        plain_button_text(BTN_CHANGE_NUMBER),
+        "Change",
         "chg:1:n:abc",
     )
-    assert rows[3][0].style == "danger"
+    assert rows[3][0].style == "primary"
+    assert (rows[3][1].text, rows[3][1].callback_data) == (
+        "Back",
+        "svc:list",
+    )
+    assert rows[3][1].style == "primary"
 
     with_url = replace(bot_settings, otp_group_url="https://t.me/otp_group")
     markup_url = kb.numbers_keyboard(
         0, "r1", numbers[:1], with_url, display_label="Bangladesh"
     )
-    nav = markup_url.inline_keyboard[1]
-    assert nav[0].callback_data == "ctry:0"
-    assert nav[1].text == plain_button_text(BTN_VIEW_OTP)
-    assert nav[1].url == "https://t.me/otp_group"
-    assert nav[1].callback_data is None
-    assert nav[1].style == "primary"
+    action = markup_url.inline_keyboard[1]
+    assert action[0].text == plain_button_text(BTN_VIEW_OTP)
+    assert action[0].url == "https://t.me/otp_group"
+    assert action[0].callback_data is None
+    assert action[0].style == "danger"
+    assert action[1].callback_data == "num:cc:toggle"
     # No flag in the label -> no flag prefix on the number button.
-    assert markup_url.inline_keyboard[0][0].text == "+8801496610532"
+    assert markup_url.inline_keyboard[0][0].text == "1496610532"
 
 
 def test_every_submenu_keyboard_has_back_button() -> None:
@@ -346,11 +350,14 @@ def test_ranges_and_number_text(bot_settings) -> None:
         bot_settings,
         display_label="🇧🇩 Bangladesh",
     )
-    assert card == (
-        "🇧🇩 Bangladesh <b>Allocated</b> ☑️\n\n"
-        "⏱️ <b>Waiting for OTP.........</b>\n"
-        "💵 <b>Rate:</b> 0.00৳ / OTP"
-    )
+    assert "<b>WhatsApp</b>" in card
+    assert "<b>BD Robi</b>" in card
+    assert "5334998226636390258" in card  # WhatsApp brand icon
+    assert "5291824687096027834" in card  # 🇧🇩 country flag icon
+    assert "Waiting for OTP..." in card
+    assert "৳0.00" in card and "Per OTP" in card
+    assert "Stay active &amp; keep earning!" in card
+    assert "$" not in card
 
     # Legacy single-number card remains available for older callers.
     legacy = views.build_number_text(number, "WhatsApp", bot_settings)

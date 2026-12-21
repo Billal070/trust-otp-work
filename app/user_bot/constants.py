@@ -37,6 +37,7 @@ CB_SERVICES = "svc:list"
 CB_SERVICE_PREFIX = "svc:"  # svc:{service_index}
 CB_RANGE_PREFIX = "rng:"  # rng:{service_index}:{range_key}
 CB_CHANGE_PREFIX = "chg:"  # chg:{service_index}:{range_key}
+CB_CC_TOGGLE = "num:cc:toggle"
 CB_COUNTRY_PREFIX = "ctry:"  # ctry:{service_index}
 CB_VIEW_OTP = "otp:view"  # fallback when otp_group_url is not configured
 CB_RELEASE = "rel:num"
