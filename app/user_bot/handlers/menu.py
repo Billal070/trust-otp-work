@@ -114,8 +114,8 @@ async def cmd_start(
         parse_mode="HTML",
     )
     await message.answer(
-        "👇 <b>Quick start</b>\nTap the button below to choose a service.",
-        reply_markup=home_keyboard(),
+        build_services_text(settings),
+        reply_markup=services_keyboard(settings.enabled_services),
         parse_mode="HTML",
     )
 

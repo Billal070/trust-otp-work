@@ -110,9 +110,13 @@ class BotSettings:
     weekly_bonus_reward_bdt: Decimal = Decimal(DEFAULT_WEEKLY_BONUS_REWARD_BDT)
 
     def range_otp_rate(self, range_name: str | None) -> Decimal:
-        return get_effective_range_rate(
-            {"otp_rate_bdt": self.range_otp_rates.get(range_name or "")}
-        )
+        """Range override if configured, else the global per-OTP reward."""
+        key = range_name or ""
+        if key in self.range_otp_rates:
+            return get_effective_range_rate(
+                {"otp_rate_bdt": self.range_otp_rates[key]}
+            )
+        return self.otp_reward_bdt.quantize(Decimal("0.01"))
 
     @property
     def enabled_withdraw_methods(self) -> tuple[str, ...]:

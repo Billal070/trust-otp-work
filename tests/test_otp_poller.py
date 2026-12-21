@@ -213,7 +213,7 @@ async def test_poll_once_processes_records_oldest_first(wire_settings, monkeypat
         "Your code is 222222",
     ]
     assert [p["otp_code"] for p in harness.processed] == ["111111", "333333", "222222"]
-    assert all(p["reward_bdt"] == Decimal("0.0000") for p in harness.processed)
+    assert all(p["reward_bdt"] == Decimal("2.0000") for p in harness.processed)
     assert all(p["credit_on_pending"] is True for p in harness.processed)
 
 

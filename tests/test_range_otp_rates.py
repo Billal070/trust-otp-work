@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -22,6 +24,7 @@ from app.emojis import PREMIUM_EMOJI_MAP
 from app.services import settings_service
 from app.services.settings_service import get_effective_range_rate
 from app.user_bot.keyboards.inline import ranges_keyboard
+from app.user_bot.views import build_numbers_text
 from tests.admin_helpers import seed_rows, seed_settings, sqlite_factory
 from tests.helpers import FakeState, make_callback, make_editable_message, make_message
 
@@ -211,6 +214,38 @@ def test_parse_range_rate_accepts_two_decimals_and_rejects_invalid() -> None:
         assert numbers_handler.parse_range_rate(raw) == expected
     for raw in ["-1", "abc", "1.234", "", "NaN", "Infinity"]:
         assert numbers_handler.parse_range_rate(raw) is None
+
+
+def test_allocation_card_uses_range_override_then_global(bot_settings) -> None:
+    settings = replace(
+        bot_settings,
+        otp_reward_bdt=Decimal("1.50"),
+        range_otp_rates={"Italy v1": Decimal("2.25")},
+    )
+    italy = [
+        SimpleNamespace(msisdn="393471234567", range_name="Italy v1")
+    ]
+    text = build_numbers_text(
+        italy,
+        "Facebook",
+        settings,
+        display_label="🇮🇹 Italy v1",
+        rate_bdt=settings.range_otp_rate("Italy v1"),
+    )
+    assert "৳2.25" in text
+    assert "৳1.50" not in text
+
+    other = [
+        SimpleNamespace(msisdn="255778455182", range_name="Tanzania v1")
+    ]
+    text = build_numbers_text(
+        other,
+        "Facebook",
+        settings,
+        display_label="🇹🇿 Tanzania v1",
+        rate_bdt=settings.range_otp_rate("Tanzania v1"),
+    )
+    assert "৳1.50" in text
 
 
 @pytest.mark.asyncio

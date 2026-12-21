@@ -183,7 +183,7 @@ async def test_select_range_allocates_and_shows_number_card(bot_settings, monkey
     assert "<b>Facebook</b>" in card
     assert "<b>UK Mobile</b>" in card
     assert "Waiting for OTP" in card
-    assert "৳0.00" in card and "Per OTP" in card
+    assert "৳2.00" in card and "Per OTP" in card
     assert "Stay active &amp; keep earning!" in card
     assert _callbacks(edits[0]["reply_markup"]) == [
         "otp:view",
@@ -478,8 +478,11 @@ async def test_cmd_start_sends_welcome_with_menu_and_inline_quick_start(
         ["𝗕𝗮𝗹𝗮𝗻𝗰𝗲", "𝗥𝗲𝗳𝗲𝗿"],
         ["𝗕𝗼𝗻𝘂𝘀", "𝗦𝘂𝗽𝗽𝗼𝗿𝘁"],
     ]
-    assert "svc:list" in _callbacks(quickstart["reply_markup"])
-    assert quickstart["reply_markup"].inline_keyboard[0][0].text == "Select Service"
+    assert "svc:0" in _callbacks(quickstart["reply_markup"])
+    assert quickstart["reply_markup"].inline_keyboard[0][0].text == "Facebook"
+    assert all(
+        "Select Service" not in item.get("text", "") for item in sent
+    )
 
 
 @pytest.mark.asyncio
