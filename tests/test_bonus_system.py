@@ -15,8 +15,18 @@ from app.admin_bot.constants import (
 )
 from app.admin_bot.handlers import settings as settings_handler
 from app.admin_bot.states import AdminSettingsStates
+from aiogram.types import (
+    InputRichBlockBlockQuotation,
+    InputRichBlockSectionHeading,
+    InputRichBlockTable,
+    InputRichMessage,
+)
+
 from app.db.models import OTPLog, User
 from app.db.repositories import settings_repo
+from app.premium_emoji_data import BONUS_EMOJI_IDS
+from app.user_bot.bonus_view import build_bonus_rich
+from app.user_bot.keyboards.inline import bonus_keyboard
 from app.services.bonus import (
     claim_bonus,
     daily_window,
@@ -161,6 +171,90 @@ async def test_weekly_claim_uses_monday_period(bot_settings) -> None:
             )
             assert claimed.status == "claimed"
             assert (await session.get(User, 555)).balance_bdt == Decimal("10.0000")
+
+
+def _emoji_ids(node) -> list[str]:
+    from aiogram.types import RichTextCustomEmoji
+
+    if isinstance(node, RichTextCustomEmoji):
+        return [node.custom_emoji_id]
+    if isinstance(node, (list, tuple)):
+        return [item for value in node for item in _emoji_ids(value)]
+    child = getattr(node, "text", None)
+    return _emoji_ids(child) if child is not None else []
+
+
+@pytest.mark.asyncio
+async def test_bonus_rich_table_and_clean_three_state_buttons(bot_settings) -> None:
+    settings = replace(
+        bot_settings,
+        daily_bonus_enabled=True,
+        daily_bonus_target=2,
+        daily_bonus_reward_bdt=Decimal("5.00"),
+        weekly_bonus_enabled=True,
+        weekly_bonus_target=3,
+        weekly_bonus_reward_bdt=Decimal("10.00"),
+    )
+    async with sqlite_factory() as factory:
+        await seed_rows(factory, _user())
+        async with factory() as session:
+            await seed_rows(
+                factory, _otp(555, 1, MONDAY_BD), _otp(555, 2, MONDAY_BD)
+            )
+            status = await get_bonus_status(
+                session, 555, settings, now=MONDAY_BD
+            )
+            rich = build_bonus_rich(status)
+            assert isinstance(rich, InputRichMessage)
+            heading, table, footer = rich.blocks
+            assert isinstance(heading, InputRichBlockSectionHeading)
+            assert BONUS_EMOJI_IDS["header"] in _emoji_ids(heading.text)
+            assert isinstance(table, InputRichBlockTable)
+            assert table.is_bordered is True
+            assert [cell.text.text for cell in table.cells[0]] == [
+                "Tier",
+                "Progress",
+                "Reward",
+            ]
+            assert all(cell.is_header is True for cell in table.cells[0])
+            assert _emoji_ids(table.cells[1][0].text) == [
+                BONUS_EMOJI_IDS["daily"]
+            ]
+            assert _emoji_ids(table.cells[1][2].text) == [
+                BONUS_EMOJI_IDS["reward"]
+            ]
+            assert _emoji_ids(table.cells[2][0].text) == [
+                BONUS_EMOJI_IDS["weekly"]
+            ]
+            assert isinstance(footer, InputRichBlockBlockQuotation)
+            assert BONUS_EMOJI_IDS["calendar"] in _emoji_ids(
+                footer.blocks[0].text
+            )
+            serialized = rich.model_dump_json()
+            assert "░" not in serialized and "▓" not in serialized
+
+            keyboard = bonus_keyboard(status)
+            buttons = [
+                button for row in keyboard.inline_keyboard for button in row
+            ]
+            assert len(buttons) == 2
+            assert all(button.text not in {"Refresh", "🔄 Refresh"} for button in buttons)
+            daily_button, weekly_button = buttons
+            assert daily_button.text == "Claim Daily Bonus (+৳5.00)"
+            assert daily_button.style == "success"
+            assert daily_button.icon_custom_emoji_id == BONUS_EMOJI_IDS["header"]
+            assert weekly_button.text == "Weekly Bonus • Ineligible"
+            assert weekly_button.style == "danger"
+            assert weekly_button.icon_custom_emoji_id == BONUS_EMOJI_IDS["locked"]
+
+            await claim_bonus(session, 555, "daily", settings, now=MONDAY_BD)
+            claimed_status = await get_bonus_status(
+                session, 555, settings, now=MONDAY_BD
+            )
+            claimed_button = bonus_keyboard(claimed_status).inline_keyboard[0][0]
+            assert claimed_button.text == "Daily Bonus • Claimed"
+            assert claimed_button.style == "primary"
+            assert claimed_button.icon_custom_emoji_id == BONUS_EMOJI_IDS["claimed"]
 
 
 @pytest.mark.asyncio

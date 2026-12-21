@@ -21,7 +21,6 @@ MENU_BUTTONS: tuple[str, ...] = (
     BTN_SUPPORT,
 )
 
-CB_BONUS_REFRESH = "bonus:refresh"
 CB_BONUS_CLAIM_PREFIX = "bonus:claim:"  # bonus:claim:daily|weekly
 
 # Shared inline buttons

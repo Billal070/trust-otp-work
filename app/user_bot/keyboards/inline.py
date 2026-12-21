@@ -17,7 +17,7 @@ from app.emojis import (
     get_payment_method_custom_emoji_id,
     get_service_custom_emoji_id,
 )
-from app.premium_emoji_data import CHANGE_BTN_EMOJI_ID
+from app.premium_emoji_data import BONUS_EMOJI_IDS, CHANGE_BTN_EMOJI_ID
 from app.db.repositories.number_repo import RangeOption
 from app.services.otp_formatting import (
     CALLING_CODE_TO_ISO,
@@ -43,7 +43,6 @@ from app.user_bot.constants import (
     CB_CHANGE_PREFIX,
     CB_COUNTRY_PREFIX,
     CB_BONUS_CLAIM_PREFIX,
-    CB_BONUS_REFRESH,
     CB_HOME,
     CB_NAV_BALANCE,
     CB_SET_WALLET,
@@ -263,22 +262,27 @@ def bonus_keyboard(status) -> InlineKeyboardMarkup:
         if not state.enabled:
             continue
         if state.claimed:
-            label, style = f"✅ {title} Bonus • Claimed", "primary"
+            label = f"{title} Bonus • Claimed"
+            style = "primary"
+            icon_id = BONUS_EMOJI_IDS["claimed"]
         elif state.otp_count >= state.target:
-            label = f"🎁 Claim {title} Bonus (+৳{state.reward_bdt:.2f})"
+            label = f"Claim {title} Bonus (+৳{state.reward_bdt:.2f})"
             style = "success"
+            icon_id = BONUS_EMOJI_IDS["header"]
         else:
-            label, style = f"🔒 {title} Bonus • Ineligible", "danger"
+            label = f"{title} Bonus • Ineligible"
+            style = "danger"
+            icon_id = BONUS_EMOJI_IDS["locked"]
         rows.append(
             [
-                _button(
+                styled_inline_btn(
                     label,
-                    f"{CB_BONUS_CLAIM_PREFIX}{state.bonus_type}",
                     style,
+                    callback_data=f"{CB_BONUS_CLAIM_PREFIX}{state.bonus_type}",
+                    icon_custom_emoji_id=icon_id,
                 )
             ]
         )
-    rows.append([_button("🔄 Refresh", CB_BONUS_REFRESH, "primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
