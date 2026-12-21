@@ -353,7 +353,7 @@ def test_group_forward_card_format_and_buttons() -> None:
     assert "<b>+44748</b>" in text
     assert "5424972470023104089" in text
     assert "<b>630</b>" in text
-    assert "6143415409384104839" in text
+    assert "6143027659736622370" in text
     assert "<b>English</b>" in text
     assert text.count("<blockquote>") == 2
     for emoji_id in (
@@ -382,7 +382,7 @@ def test_group_forward_card_format_and_buttons() -> None:
     assert rate_btn.style == "success"
     get_number = card.reply_markup.inline_keyboard[1][0]
     assert get_number.text == "Get Number"
-    assert get_number.icon_custom_emoji_id == "6224502661060763489"
+    assert get_number.icon_custom_emoji_id == "4940635119791637363"
     assert get_number.url == "https://t.me/TrustOtpBot"
     assert get_number.style == "primary"
 
