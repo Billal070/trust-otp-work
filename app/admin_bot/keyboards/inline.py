@@ -94,7 +94,13 @@ from app.admin_bot.constants import (
     CB_UPLOAD,
     CB_UPLOAD_ALL,
     CB_UPLOAD_SERVICE_PREFIX,
+    CB_USERS_EXPORT,
+    CB_USERS_OPEN_PREFIX,
+    CB_USERS_PAGE_NOOP,
+    CB_USERS_PAGE_PREFIX,
+    CB_USERS_MESSAGE_PREFIX,
     CB_USERS_SEARCH,
+    CB_USERS_WITHDRAW_HISTORY_PREFIX,
     CB_USER_ADD_PREFIX,
     CB_USER_BAN_PREFIX,
     CB_USER_CUT_PREFIX,
@@ -125,6 +131,7 @@ from app.emojis import (
     get_service_custom_emoji_id,
 )
 from app.db.repositories.number_repo import RangeStock
+from app.premium_emoji_data import BACK_BTN_EMOJI_ID
 from app.services.settings_service import BotSettings
 from app.utils import format_bdt, service_label, truncate
 
@@ -701,6 +708,83 @@ def support_reply_cancel_keyboard() -> InlineKeyboardMarkup:
 # ─────────────────────────────────────────────────────────────────────────────
 # Users
 # ─────────────────────────────────────────────────────────────────────────────
+def users_directory_keyboard(
+    users: Sequence,
+    *,
+    page: int,
+    total_pages: int,
+) -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            styled_inline_btn(
+                "Search User",
+                "primary",
+                callback_data=CB_USERS_SEARCH,
+                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["search"],
+            ),
+            styled_inline_btn(
+                "Export .txt",
+                "success",
+                callback_data=CB_USERS_EXPORT,
+                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["export_txt"],
+            ),
+        ]
+    ]
+    for user in users:
+        name = (
+            user.full_name.strip()
+            or (f"@{user.username}" if user.username else f"ID:{user.telegram_id}")
+        )
+        rows.append(
+            [
+                styled_inline_btn(
+                    truncate(name, 36),
+                    "danger" if user.is_banned else "primary",
+                    callback_data=(
+                        f"{CB_USERS_OPEN_PREFIX}{page}:{user.telegram_id}"
+                    ),
+                    icon_custom_emoji_id=(
+                        ADMIN_USERS_EMOJI_IDS["banned"]
+                        if user.is_banned
+                        else ADMIN_USERS_EMOJI_IDS["active"]
+                    ),
+                )
+            ]
+        )
+    if total_pages > 1:
+        nav: list[InlineKeyboardButton] = []
+        if page > 1:
+            nav.append(
+                styled_inline_btn(
+                    "◀️ Prev",
+                    "primary",
+                    callback_data=f"{CB_USERS_PAGE_PREFIX}{page - 1}",
+                    preserve_text_emoji=True,
+                )
+            )
+        nav.append(
+            styled_inline_btn(
+                f"Page {page}/{total_pages}",
+                "primary",
+                callback_data=CB_USERS_PAGE_NOOP,
+            )
+        )
+        if page < total_pages:
+            nav.append(
+                styled_inline_btn(
+                    "Next ▶️",
+                    "primary",
+                    callback_data=f"{CB_USERS_PAGE_PREFIX}{page + 1}",
+                    preserve_text_emoji=True,
+                )
+            )
+        rows.append(nav)
+    rows.append([back_button(CB_ADMIN_HOME)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def user_search_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -709,18 +793,77 @@ def user_search_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def search_results_keyboard(users: Sequence) -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
+
+    rows = [
+        [
+            _button(
+                truncate(
+                    user.full_name
+                    or (f"@{user.username}" if user.username else str(user.telegram_id)),
+                    40,
+                ),
+                f"{CB_USER_VIEW_PREFIX}{user.telegram_id}",
+                "primary",
+            )
+        ]
+        for user in users
+    ]
+    rows.append(
+        [
+            styled_inline_btn(
+                "New Search",
+                "primary",
+                callback_data=CB_USERS_SEARCH,
+                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["search"],
+            ),
+            back_button(CB_ADMIN_HOME),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def user_card_keyboard(
     user_id: int, *, is_banned: bool, has_locked: bool
 ) -> InlineKeyboardMarkup:
-    ban_label = "✅ Unban" if is_banned else "🚫 Ban"
+    from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
+
+    ban_label = "Unban" if is_banned else "Ban"
     ban_style = "success" if is_banned else "danger"
+    ban_icon = (
+        ADMIN_USERS_EMOJI_IDS["unban"]
+        if is_banned
+        else ADMIN_USERS_EMOJI_IDS["ban"]
+    )
     rows: list[list[InlineKeyboardButton]] = [
         [
             _button("➕ Add Balance", f"{CB_USER_ADD_PREFIX}{user_id}", "success"),
             _button("➖ Cut Balance", f"{CB_USER_CUT_PREFIX}{user_id}", "danger"),
         ],
         [
-            _button(ban_label, f"{CB_USER_BAN_PREFIX}{user_id}", ban_style),
+            styled_inline_btn(
+                "Withdraw History",
+                "primary",
+                callback_data=f"{CB_USERS_WITHDRAW_HISTORY_PREFIX}{user_id}:1",
+                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS[
+                    "withdraw_history"
+                ],
+            ),
+            styled_inline_btn(
+                "Message User",
+                "primary",
+                callback_data=f"{CB_USERS_MESSAGE_PREFIX}{user_id}",
+                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["envelope"],
+            ),
+        ],
+        [
+            styled_inline_btn(
+                ban_label,
+                ban_style,
+                callback_data=f"{CB_USER_BAN_PREFIX}{user_id}",
+                icon_custom_emoji_id=ban_icon,
+            ),
             _button(
                 "🔓 Release Number",
                 f"{CB_USER_RELEASE_PREFIX}{user_id}",
@@ -734,6 +877,52 @@ def user_card_keyboard(
         [back_button(CB_ADMIN_HOME)],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def user_withdraw_history_keyboard(
+    user_id: int, page: int, total_pages: int
+) -> InlineKeyboardMarkup:
+    nav: list[InlineKeyboardButton] = []
+    if page > 1:
+        nav.append(
+            styled_inline_btn(
+                "◀ Prev",
+                "primary",
+                callback_data=(
+                    f"{CB_USERS_WITHDRAW_HISTORY_PREFIX}{user_id}:{page - 1}"
+                ),
+            )
+        )
+    nav.append(
+        styled_inline_btn(
+            f"Page {page}/{total_pages}",
+            "primary",
+            callback_data=CB_USERS_PAGE_NOOP,
+        )
+    )
+    if page < total_pages:
+        nav.append(
+            styled_inline_btn(
+                "Next ▶",
+                "primary",
+                callback_data=(
+                    f"{CB_USERS_WITHDRAW_HISTORY_PREFIX}{user_id}:{page + 1}"
+                ),
+            )
+        )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            nav,
+            [
+                styled_inline_btn(
+                    "Back",
+                    "danger",
+                    callback_data=f"{CB_USER_VIEW_PREFIX}{user_id}",
+                    icon_custom_emoji_id=BACK_BTN_EMOJI_ID,
+                )
+            ],
+        ]
+    )
 
 
 def balance_input_keyboard(back_callback: str) -> InlineKeyboardMarkup:

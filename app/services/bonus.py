@@ -88,6 +88,13 @@ def weekly_window(now: datetime | None = None) -> BonusWindow:
     )
 
 
+def daily_weekly_keys(now: datetime | None = None) -> dict[str, str]:
+    return {
+        DAILY: daily_window(now).period_key,
+        WEEKLY: weekly_window(now).period_key,
+    }
+
+
 def progress_bar(count: int, target: int) -> tuple[str, int]:
     target = max(1, int(target))
     pct = 100 if count >= target else max(0, min(100, int(count * 100 / target)))

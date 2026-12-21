@@ -2577,10 +2577,24 @@ async def test_user_add_and_cut_balance_atomic_with_notifications() -> None:
                 bot=FakeBot(),
                 user_bot=cut_user_bot,
             )
+            assert cut_state.state == AdminUserStates.entering_cut_note
+            assert (await session.get(User, 555)).balance_bdt == Decimal("150.2500")
+            assert "reason/note" in cut_sent[0]["text"].lower()
+            assert cut_user_bot.sent == []
+
+            note_msg, note_sent = make_message("testing deduction", user_id=111)
+            await users_handler.cut_note_input(
+                note_msg,
+                state=cut_state,
+                session=session,
+                bot=FakeBot(),
+                user_bot=cut_user_bot,
+            )
             assert cut_state.state is None
             assert (await session.get(User, 555)).balance_bdt == Decimal("0.0000")
-            assert "Deducted 150.25 BDT" in cut_sent[0]["text"]
-            assert "clamped" in cut_sent[0]["text"].lower()
+            assert "Deducted 150.25 BDT" in note_sent[0]["text"]
+            assert "clamped" in note_sent[0]["text"].lower()
+            assert "testing deduction" in note_sent[0]["text"]
             assert len(cut_user_bot.sent) == 1
             assert "150.25 BDT" in cut_user_bot.sent[0]["text"]
             assert "0.00 BDT" in cut_user_bot.sent[0]["text"]

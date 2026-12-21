@@ -78,6 +78,14 @@ CB_SUPPORT_CLOSE_PREFIX = "support_close:"  # + ticket_id
 
 # Users
 CB_USERS_SEARCH = "adm:usr:search"
+CB_USERS_DIR = "adm:usr:dir"
+CB_USERS_PAGE_PREFIX = "adm:usr:page:"  # + page
+CB_USERS_EXPORT = "adm:usr:export"
+CB_USERS_OPEN_PREFIX = "adm:usr:open:"  # + page:telegram_id
+CB_USERS_WITHDRAW_HISTORY_PREFIX = "adm:usr:wdh:"  # + telegram_id:page
+CB_USERS_MESSAGE_PREFIX = "adm:usr:msg:"  # + telegram_id
+CB_USERS_BAN_CONFIRM_PREFIX = "adm:usr:banok:"  # + telegram_id
+CB_USERS_PAGE_NOOP = "adm:usr:noop"
 CB_USER_VIEW_PREFIX = "adm:usr:view:"  # + telegram_id
 CB_USER_ADD_PREFIX = "adm:usr:add:"  # + telegram_id
 CB_USER_CUT_PREFIX = "adm:usr:cut:"  # + telegram_id

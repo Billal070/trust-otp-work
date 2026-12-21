@@ -42,6 +42,7 @@ def styled_inline_btn(
     url: str | None = None,
     copy_text: Any = None,
     icon_custom_emoji_id: str | None = None,
+    preserve_text_emoji: bool = False,
     **kwargs: Any,
 ) -> InlineKeyboardButton:
     """Build an inline button with a mandatory semantic style.
@@ -51,7 +52,10 @@ def styled_inline_btn(
     ``icon_custom_emoji_id`` takes priority over that extraction while the
     label is still cleaned.
     """
-    clean_text, leading_icon = button_icon(text)
+    if preserve_text_emoji:
+        clean_text, leading_icon = text, None
+    else:
+        clean_text, leading_icon = button_icon(text)
     return InlineKeyboardButton(
         text=clean_text,
         style=_validate_style(style),

@@ -16,6 +16,8 @@ class AdminUserStates(StatesGroup):
     waiting_search = State()
     adding_balance = State()
     cutting_balance = State()
+    entering_cut_note = State()
+    messaging_user = State()
 
 
 class AdminSettingsStates(StatesGroup):

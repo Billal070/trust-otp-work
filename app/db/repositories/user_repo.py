@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -219,6 +219,93 @@ async def find_user(session: AsyncSession, query: str) -> User | None:
     if _DIGITS_RE.match(text):
         return await session.get(User, int(text))
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class AdminUserRow:
+    telegram_id: int
+    full_name: str
+    username: str | None
+    is_banned: bool
+
+
+async def get_users_overview(
+    session: AsyncSession,
+) -> tuple[int, int, int]:
+    """(total, active, banned) using fast aggregates only."""
+    row = (
+        await session.execute(
+            select(
+                func.count(User.telegram_id),
+                func.count(User.telegram_id).filter(User.is_banned.is_(False)),
+                func.count(User.telegram_id).filter(User.is_banned.is_(True)),
+            )
+        )
+    ).one()
+    return int(row[0] or 0), int(row[1] or 0), int(row[2] or 0)
+
+
+async def list_users_page(
+    session: AsyncSession, *, offset: int = 0, limit: int = 10
+) -> list[AdminUserRow]:
+    rows = (
+        await session.execute(
+            select(
+                User.telegram_id, User.full_name, User.username, User.is_banned
+            )
+            .order_by(User.telegram_id.desc())
+            .offset(max(0, offset))
+            .limit(max(1, limit))
+        )
+    ).all()
+    return [
+        AdminUserRow(
+            telegram_id=int(row.telegram_id),
+            full_name=row.full_name or "",
+            username=row.username,
+            is_banned=bool(row.is_banned),
+        )
+        for row in rows
+    ]
+
+
+async def search_admin_users(
+    session: AsyncSession, query: str, *, limit: int = 10
+) -> list[AdminUserRow]:
+    text = (query or "").strip()
+    if not text:
+        return []
+    stmt = select(
+        User.telegram_id, User.full_name, User.username, User.is_banned
+    )
+    if text.isdigit():
+        stmt = stmt.where(User.telegram_id == int(text))
+    elif text.startswith("@"):
+        handle = text[1:].strip().lower()
+        stmt = stmt.where(func.lower(User.username) == handle)
+    else:
+        escaped = (
+            text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
+        stmt = stmt.where(
+            or_(
+                User.full_name.ilike(pattern, escape="\\"),
+                User.username.ilike(pattern, escape="\\"),
+            )
+        )
+    rows = (
+        await session.execute(stmt.order_by(User.telegram_id.desc()).limit(limit))
+    ).all()
+    return [
+        AdminUserRow(
+            telegram_id=int(row.telegram_id),
+            full_name=row.full_name or "",
+            username=row.username,
+            is_banned=bool(row.is_banned),
+        )
+        for row in rows
+    ]
 
 
 async def adjust_balance(

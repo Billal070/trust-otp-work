@@ -30,7 +30,10 @@ from app.admin_bot.handlers.dashboard import show_dashboard_message
 from app.admin_bot.handlers.numbers_sync import show_numbers_message
 from app.admin_bot.handlers.settings import show_settings_message
 from app.admin_bot.handlers.support import show_support_tickets_message
-from app.admin_bot.handlers.users import begin_user_search_message
+from app.admin_bot.handlers.users import (
+    begin_user_search_message,
+    show_users_directory_message,
+)
 from app.admin_bot.handlers.withdraws import show_withdraws_message
 from app.admin_bot.keyboards.inline import home_keyboard
 from app.admin_bot.keyboards.reply import admin_main_menu_keyboard
@@ -100,8 +103,13 @@ async def menu_withdraws(
 async def menu_users(
     message: Message,
     state: FSMContext,
+    session: AsyncSession | None = None,
 ) -> None:
-    await begin_user_search_message(message, state)
+    await state.clear()
+    if session is None:
+        await begin_user_search_message(message, state)
+    else:
+        await show_users_directory_message(message, session=session)
 
 
 @router.message(button_text_matches(BTN_SETTINGS))

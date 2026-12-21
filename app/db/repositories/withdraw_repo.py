@@ -327,6 +327,19 @@ async def get_user_withdraw_history(
     return await get_history(session, user_id, limit=limit)
 
 
+async def get_user_history_page(
+    session: AsyncSession, user_id: int, *, limit: int = 5, offset: int = 0
+) -> list[WithdrawRequest]:
+    stmt = (
+        select(WithdrawRequest)
+        .where(WithdrawRequest.user_id == user_id)
+        .order_by(WithdrawRequest.created_at.desc(), WithdrawRequest.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
 async def get_user_approved_totals(
     session: AsyncSession, user_id: int
 ) -> tuple[int, Decimal]:
