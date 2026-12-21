@@ -194,8 +194,8 @@ def test_numbers_keyboard_tap_to_copy_flag_and_otp_url(bot_settings) -> None:
     )
     assert rows[3][0].style == "primary"
     assert (rows[3][1].text, rows[3][1].callback_data) == (
-        "Back",
-        "svc:list",
+        "COUNTRY",
+        "ctry:1",
     )
     assert rows[3][1].style == "primary"
 
@@ -351,10 +351,13 @@ def test_ranges_and_number_text(bot_settings) -> None:
         display_label="🇧🇩 Bangladesh",
     )
     assert "<b>WhatsApp</b>" in card
-    assert "<b>BD Robi</b>" in card
+    assert "<b>Bangladesh</b>" in card
+    assert "BD Robi" not in card  # raw/native name must not be shown
     assert "5334998226636390258" in card  # WhatsApp brand icon
     assert "5291824687096027834" in card  # 🇧🇩 country flag icon
     assert "Waiting for OTP..." in card
+    assert 'emoji-id="6255561528083221310"' in card
+    assert card.count("<tg-emoji") == card.count("</tg-emoji>")
     assert "৳0.00" in card and "Per OTP" in card
     assert "Stay active &amp; keep earning!" in card
     assert "$" not in card

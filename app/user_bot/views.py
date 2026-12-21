@@ -23,7 +23,10 @@ from app.emojis import (
     premium_emoji_html,
     service_brand_icon_html,
 )
-from app.premium_emoji_data import WITHDRAW_HISTORY_EMOJI_IDS
+from app.premium_emoji_data import (
+    WAITING_OTP_EMOJI_ID,
+    WITHDRAW_HISTORY_EMOJI_IDS,
+)
 from app.services.settings_service import BotSettings
 from app.utils import (
     esc,
@@ -120,8 +123,11 @@ def build_numbers_text(
 ) -> str:
     """Card for one multi-number allocation (country label + waiting note)."""
     range_name = numbers[0].range_name if numbers else service_name
+    # Always prefer the Admin-edited label; the raw name is only the final
+    # fallback inside settings.range_label().
     label = display_label or settings.range_label(range_name)
     flag, _ = split_leading_flag(label)
+    range_label_text = label[len(flag) :].strip() if flag else label
     flag = flag or "🚩"
     flag_icon = premium_emoji_html(PREMIUM_EMOJI_MAP.get(flag), flag)
     platform_icon = service_brand_icon_html(service_name)
@@ -133,14 +139,15 @@ def build_numbers_text(
             f"<b>{esc(service_name)}</b>",
             "·",
             flag_icon,
-            f"<b>{esc(range_name)}</b>",
+            f"<b>{esc(range_label_text)}</b>",
         ]
         if part
     )
+    waiting_icon = premium_emoji_html(WAITING_OTP_EMOJI_ID, "⏳")
     return (
         f"{header}\n"
         "────────────────────────\n"
-        "⏳ <i>Waiting for OTP...</i>\n"
+        f"{waiting_icon} <i>Waiting for OTP...</i>\n"
         f"💸 <b>৳{rate:.2f}</b> Per OTP\n"
         "🔥 <i>Stay active &amp; keep earning!</i>"
     )

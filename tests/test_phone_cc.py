@@ -95,7 +95,7 @@ def test_number_buttons_are_full_width_one_per_row(bot_settings) -> None:
     assert action[1].callback_data == CB_CC_TOGGLE
     assert "Add CC | +234" in action[1].text
     nav = markup.inline_keyboard[4]
-    assert [button.callback_data for button in nav] == ["chg:0:r1", "svc:list"]
+    assert [button.callback_data for button in nav] == ["chg:0:r1", "ctry:0"]
     assert all(button.style in {"primary", "success", "danger"} for row in markup.inline_keyboard for button in row)
 
 

@@ -189,7 +189,7 @@ async def test_select_range_allocates_and_shows_number_card(bot_settings, monkey
         "otp:view",
         "num:cc:toggle",
         f"chg:0:{UUID}",
-        "svc:list",
+        "ctry:0",
     ]
     assert answered[0]["show_alert"] is False
     assert "1 number(s) assigned" in (answered[0]["text"] or "")
@@ -226,7 +226,7 @@ async def test_select_range_handles_local_fallback_range_key(bot_settings, monke
         "otp:view",
         "num:cc:toggle",
         "chg:1:n:deadbeef",
-        "svc:list",
+        "ctry:1",
     ]
 
 
@@ -351,7 +351,7 @@ async def test_change_number_allocates_alternative(bot_settings, monkeypatch) ->
         "otp:view",
         "num:cc:toggle",
         "chg:2:n:deadbeef",
-        "svc:list",
+        "ctry:2",
     ]
     assert "Changed to 1 new number" in (answered[0]["text"] or "")
 

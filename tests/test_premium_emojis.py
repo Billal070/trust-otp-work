@@ -244,7 +244,7 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
     assert allocated[0][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🇧🇩"]
     assert allocated[1][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["✉️"]
     assert allocated[1][1].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["➕"]
-    assert allocated[2][0].icon_custom_emoji_id == PREMIUM_EMOJI_MAP["⚙️"]
+    assert allocated[2][0].icon_custom_emoji_id == "6219501618321173646"
 
     dashboard = admin_kb.dashboard_keyboard().inline_keyboard[0][0]
     assert dashboard.text == "Refresh"

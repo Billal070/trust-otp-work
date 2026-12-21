@@ -17,6 +17,7 @@ from app.emojis import (
     get_payment_method_custom_emoji_id,
     get_service_custom_emoji_id,
 )
+from app.premium_emoji_data import CHANGE_BTN_EMOJI_ID
 from app.db.repositories.number_repo import RangeOption
 from app.services.otp_formatting import (
     CALLING_CODE_TO_ISO,
@@ -30,6 +31,7 @@ from app.user_bot.constants import (
     BTN_BACK_COUNTRY,
     BTN_CANCEL,
     BTN_CHANGE_NUMBER,
+    BTN_COUNTRY,
     BTN_REFRESH,
     BTN_RELEASE_NUMBER,
     BTN_REPLY,
@@ -39,6 +41,7 @@ from app.user_bot.constants import (
     BTN_WITHDRAW_HISTORY,
     CB_CC_TOGGLE,
     CB_CHANGE_PREFIX,
+    CB_COUNTRY_PREFIX,
     CB_HOME,
     CB_NAV_BALANCE,
     CB_REFER,
@@ -207,12 +210,17 @@ def numbers_keyboard(
     rows.append(action_row)
     rows.append(
         [
+            styled_inline_btn(
+                "Change",
+                "primary",
+                callback_data=f"{CB_CHANGE_PREFIX}{service_index}:{range_key}",
+                icon_custom_emoji_id=CHANGE_BTN_EMOJI_ID,
+            ),
             _button(
-                "🔄 Change",
-                f"{CB_CHANGE_PREFIX}{service_index}:{range_key}",
+                BTN_COUNTRY,
+                f"{CB_COUNTRY_PREFIX}{service_index}",
                 "primary",
             ),
-            _button("⬅️ Back", CB_SERVICES, "primary"),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
