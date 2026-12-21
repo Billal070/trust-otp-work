@@ -15,6 +15,7 @@ from app.emojis import (
     PremiumEmojiMiddleware,
     apply_premium_emojis,
     button_icon,
+    button_text_matches,
     get_service_custom_emoji_id,
     plain_button_text,
     normalize_emoji,
@@ -207,6 +208,16 @@ def test_plain_button_text_normalizes_bold_and_legacy_labels() -> None:
         assert plain_button_text(legacy) == legacy
 
 
+def test_button_text_filter_matches_bold_and_legacy_messages() -> None:
+    from app.user_bot.constants import BTN_GET_NUMBER
+
+    predicate = button_text_matches(BTN_GET_NUMBER)
+    assert predicate(SimpleNamespace(text="𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿")) is True
+    assert predicate(SimpleNamespace(text="Get Number")) is True
+    assert predicate(SimpleNamespace(text="𝗕𝗮𝗹𝗮𝗻𝗰𝗲")) is False
+    assert predicate(SimpleNamespace(text=None)) is False
+
+
 def test_button_icon_returns_clean_label_for_all_buttons() -> None:
     assert button_icon("❌ Cancel") == ("Cancel", PREMIUM_EMOJI_MAP["❌"])
     assert button_icon("Plain") == ("Plain", None)
@@ -221,7 +232,7 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
 
     get_number = main_menu_keyboard().keyboard[0][0]
     assert plain_button_text(get_number.text) == "Get Number"
-    assert get_number.icon_custom_emoji_id == "5416117059207572332"
+    assert get_number.icon_custom_emoji_id == "5465169893580086142"
     leaderboard = main_menu_keyboard().keyboard[1][1]
     assert plain_button_text(leaderboard.text) == "Leaderboard"
     assert leaderboard.icon_custom_emoji_id == "5188344996356448758"

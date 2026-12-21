@@ -38,7 +38,7 @@ from app.admin_bot.views import ADMIN_HOME_TEXT, ADMIN_START_TEXT
 from app.config import Settings
 from app.services.settings_service import BotSettings
 from app.user_bot.utils import answer_callback, safe_edit
-from app.emojis import plain_button_text
+from app.emojis import button_text_matches
 
 router = Router(name="admin_menu")
 
@@ -63,7 +63,7 @@ async def cmd_cancel(message: Message, state: FSMContext) -> None:
     )
 
 
-@router.message(F.text == plain_button_text(BTN_DASHBOARD))
+@router.message(button_text_matches(BTN_DASHBOARD))
 async def menu_dashboard(
     message: Message,
     state: FSMContext,
@@ -74,7 +74,7 @@ async def menu_dashboard(
     await show_dashboard_message(message, session=session, number_sync=number_sync)
 
 
-@router.message(F.text == plain_button_text(BTN_NUMBERS))
+@router.message(button_text_matches(BTN_NUMBERS))
 async def menu_numbers(
     message: Message,
     state: FSMContext,
@@ -85,7 +85,7 @@ async def menu_numbers(
     await show_numbers_message(message, settings=settings, number_sync=number_sync)
 
 
-@router.message(F.text == plain_button_text(BTN_WITHDRAWS))
+@router.message(button_text_matches(BTN_WITHDRAWS))
 async def menu_withdraws(
     message: Message,
     state: FSMContext,
@@ -96,7 +96,7 @@ async def menu_withdraws(
     await show_withdraws_message(message, session=session, settings=settings)
 
 
-@router.message(F.text == plain_button_text(BTN_USERS))
+@router.message(button_text_matches(BTN_USERS))
 async def menu_users(
     message: Message,
     state: FSMContext,
@@ -104,7 +104,7 @@ async def menu_users(
     await begin_user_search_message(message, state)
 
 
-@router.message(F.text == plain_button_text(BTN_SETTINGS))
+@router.message(button_text_matches(BTN_SETTINGS))
 async def menu_settings(
     message: Message,
     state: FSMContext,
@@ -117,7 +117,7 @@ async def menu_settings(
     )
 
 
-@router.message(F.text == plain_button_text(BTN_BROADCAST))
+@router.message(button_text_matches(BTN_BROADCAST))
 async def menu_broadcast(
     message: Message,
     state: FSMContext,
@@ -125,7 +125,7 @@ async def menu_broadcast(
     await begin_broadcast_message(message, state)
 
 
-@router.message(F.text == plain_button_text(BTN_SUPPORT_TICKETS))
+@router.message(button_text_matches(BTN_SUPPORT_TICKETS))
 async def menu_support_tickets(
     message: Message,
     state: FSMContext,

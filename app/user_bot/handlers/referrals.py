@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
-from app.emojis import plain_button_text
+from app.emojis import button_text_matches
 from app.services.otp_formatting import get_user_bot_username
 from app.services.referrals import build_invite_link, get_referral_dashboard
 from app.user_bot.constants import BTN_REFER, CB_REFER
@@ -43,7 +43,7 @@ async def _send_dashboard(
         )
 
 
-@router.message(F.text == plain_button_text(BTN_REFER))
+@router.message(button_text_matches(BTN_REFER))
 async def menu_refer(
     message: Message,
     state: FSMContext,

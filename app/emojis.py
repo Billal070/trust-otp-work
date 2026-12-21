@@ -261,6 +261,22 @@ def plain_button_text(text: str) -> str:
     return unicodedata.normalize("NFKD", button_icon(text)[0])
 
 
+def button_text_matches(expected: str):
+    """Aiogram-compatible filter comparing normalized incoming button text.
+
+    ``F.text == plain_button_text(...)`` compares the raw bold string against
+    an ASCII-normalized constant and never matches. This predicate normalizes
+    both sides so bold and legacy labels route to the same handler.
+    """
+    target = plain_button_text(expected)
+
+    def _predicate(event) -> bool:
+        text = getattr(event, "text", None)
+        return text is not None and plain_button_text(text) == target
+
+    return _predicate
+
+
 def _convert_text_segment(segment: str) -> str:
     if not segment:
         return segment
@@ -374,6 +390,7 @@ __all__ = [
     "PremiumEmojiMiddleware",
     "apply_premium_emojis",
     "button_icon",
+    "button_text_matches",
     "find_leading_emoji",
     "get_payment_method_custom_emoji_id",
     "get_service_custom_emoji_id",

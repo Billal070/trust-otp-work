@@ -33,7 +33,7 @@ from app.user_bot.leaderboard import send_weekly_leaderboard
 from app.user_bot.states import SupportStates
 from app.user_bot.traffic_dashboard import send_live_traffic
 from app.user_bot.wallet import send_wallet_dashboard
-from app.emojis import plain_button_text
+from app.emojis import button_text_matches
 from app.user_bot.utils import answer_callback, safe_edit, telegram_full_name
 from app.utils import esc
 from app.user_bot.views import (
@@ -133,7 +133,7 @@ async def cmd_cancel(message: Message, state: FSMContext) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 # Persistent reply-keyboard buttons
 # ─────────────────────────────────────────────────────────────────────────────
-@router.message(F.text == plain_button_text(BTN_GET_NUMBER))
+@router.message(button_text_matches(BTN_GET_NUMBER))
 async def menu_get_number(
     message: Message,
     state: FSMContext,
@@ -147,7 +147,7 @@ async def menu_get_number(
     )
 
 
-@router.message(F.text == plain_button_text(BTN_LIVE_TRAFFIC))
+@router.message(button_text_matches(BTN_LIVE_TRAFFIC))
 async def menu_live_traffic(
     message: Message,
     state: FSMContext,
@@ -158,7 +158,7 @@ async def menu_live_traffic(
     await send_live_traffic(message, session, settings)
 
 
-@router.message(F.text == plain_button_text(BTN_BALANCE))
+@router.message(button_text_matches(BTN_BALANCE))
 async def menu_balance(
     message: Message,
     state: FSMContext,
@@ -170,7 +170,7 @@ async def menu_balance(
     await send_wallet_dashboard(message, session, user, settings)
 
 
-@router.message(F.text == plain_button_text(BTN_LEADERBOARD))
+@router.message(button_text_matches(BTN_LEADERBOARD))
 async def menu_leaderboard(
     message: Message,
     state: FSMContext,
@@ -181,7 +181,7 @@ async def menu_leaderboard(
     await send_weekly_leaderboard(message, session)
 
 
-@router.message(F.text == plain_button_text(BTN_SUPPORT))
+@router.message(button_text_matches(BTN_SUPPORT))
 async def menu_support(
     message: Message,
     state: FSMContext,
