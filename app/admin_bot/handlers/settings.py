@@ -12,6 +12,9 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.constants import (
+    CB_BONUS_EDIT_PREFIX,
+    CB_BONUS_SETTINGS,
+    CB_BONUS_TOGGLE_PREFIX,
     CB_SET_GROUP,
     CB_SET_MIN_WITHDRAW,
     CB_SET_NUMBER_COOLDOWN,
@@ -30,6 +33,7 @@ from app.admin_bot.constants import (
     CB_TOGGLE_MAINTENANCE,
 )
 from app.admin_bot.keyboards.inline import (
+    bonus_settings_keyboard,
     fsm_cancel_keyboard,
     services_manage_keyboard,
     settings_allocation_keyboard,
@@ -39,6 +43,7 @@ from app.admin_bot.keyboards.inline import (
 )
 from app.admin_bot.states import AdminSettingsStates
 from app.admin_bot.views import (
+    build_bonus_settings_text,
     build_services_manage_text,
     build_settings_allocation_text,
     build_settings_economy_text,
@@ -635,6 +640,147 @@ async def otp_group_url_input(
         f"✅ <b>OTP Group Link updated</b> ({esc(shown)}).\n\n"
         + build_settings_text(current, raw_settings),
         reply_markup=settings_keyboard(current),
+        parse_mode="HTML",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Bonus settings
+# ─────────────────────────────────────────────────────────────────────────────
+_BONUS_EDIT_FIELDS = {
+    "daily_target": ("daily_bonus_target", "🎯 Daily Target", "target"),
+    "daily_reward": ("daily_bonus_reward_bdt", "💸 Daily Reward", "reward"),
+    "weekly_target": ("weekly_bonus_target", "🎯 Weekly Target", "target"),
+    "weekly_reward": ("weekly_bonus_reward_bdt", "💸 Weekly Reward", "reward"),
+}
+
+
+async def _show_bonus_hub(
+    call: CallbackQuery,
+    session: AsyncSession,
+    app_settings: Settings | None,
+    notice: str | None = None,
+) -> None:
+    current = await load_settings(session, app_settings)
+    text = build_bonus_settings_text(current)
+    if notice:
+        text = f"{notice}\n\n{text}"
+    await safe_edit(call, text, bonus_settings_keyboard(current))
+
+
+@router.callback_query(F.data == CB_BONUS_SETTINGS)
+async def cb_bonus_settings(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    await state.clear()
+    await _show_bonus_hub(call, session, app_settings)
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_BONUS_TOGGLE_PREFIX))
+async def cb_bonus_toggle(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    await state.clear()
+    bonus_type = (call.data or "")[len(CB_BONUS_TOGGLE_PREFIX) :]
+    if bonus_type not in {"daily", "weekly"}:
+        await answer_callback(call, "⚠️ Invalid bonus type.", show_alert=True)
+        return
+    current = await load_settings(session, app_settings)
+    key = f"{bonus_type}_bonus_enabled"
+    new_value = not getattr(current, key)
+    await update_setting(session, key, "true" if new_value else "false")
+    await _show_bonus_hub(
+        call,
+        session,
+        app_settings,
+        f"{'✅ Enabled' if new_value else '❌ Disabled'} {bonus_type.title()} Bonus.",
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_BONUS_EDIT_PREFIX))
+async def cb_bonus_edit(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    field = (call.data or "")[len(CB_BONUS_EDIT_PREFIX) :]
+    config = _BONUS_EDIT_FIELDS.get(field)
+    if config is None:
+        await answer_callback(call, "⚠️ Invalid bonus setting.", show_alert=True)
+        return
+    key, title, kind = config
+    current = await load_settings(session, app_settings)
+    value = getattr(current, key)
+    await state.clear()
+    await state.set_state(AdminSettingsStates.entering_bonus_value)
+    await state.update_data(bonus_setting_key=key, bonus_setting_kind=kind)
+    prompt = (
+        f"{title}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"Current: <code>{value}</code>\n\n"
+        + (
+            "✍️ Send a positive whole number (OTPs required)."
+            if kind == "target"
+            else "✍️ Send a positive BDT amount with up to 2 decimals."
+        )
+    )
+    await safe_edit(call, prompt, fsm_cancel_keyboard(CB_BONUS_SETTINGS))
+    await answer_callback(call)
+
+
+@router.message(AdminSettingsStates.entering_bonus_value, ~F.text.startswith("/"))
+async def bonus_value_input(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    app_settings: Settings | None = None,
+) -> None:
+    data = await state.get_data()
+    key = data.get("bonus_setting_key")
+    kind = data.get("bonus_setting_kind")
+    raw = (message.text or "").strip()
+    if not key or kind is None:
+        await state.clear()
+        await message.answer("⚠️ Session expired. Open 🎁 Bonus Settings again.")
+        return
+
+    if kind == "target":
+        if not raw.isdigit() or int(raw) < 1:
+            await message.answer(
+                "❌ Send a positive whole number (e.g. <code>300</code>).",
+                reply_markup=fsm_cancel_keyboard(CB_BONUS_SETTINGS),
+                parse_mode="HTML",
+            )
+            return
+        value = str(int(raw))
+    else:
+        parsed = parse_setting_decimal(raw)
+        if parsed is None or parsed <= 0:
+            await message.answer(
+                "❌ Send a positive BDT amount with up to 2 decimals "
+                "(e.g. <code>20.00</code>).",
+                reply_markup=fsm_cancel_keyboard(CB_BONUS_SETTINGS),
+                parse_mode="HTML",
+            )
+            return
+        value = str(parsed)
+
+    await update_setting(session, key, value)
+    await state.clear()
+    current = await load_settings(session, app_settings)
+    await message.answer(
+        f"✅ Bonus setting updated to <code>{value}</code>.\n\n"
+        + build_bonus_settings_text(current),
+        reply_markup=bonus_settings_keyboard(current),
         parse_mode="HTML",
     )
 

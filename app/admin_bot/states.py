@@ -27,6 +27,7 @@ class AdminSettingsStates(StatesGroup):
     entering_numbers_per_allocation = State()
     entering_otp_group_url = State()
     entering_number_cooldown = State()
+    entering_bonus_value = State()
 
 
 class AdminWithdrawStates(StatesGroup):

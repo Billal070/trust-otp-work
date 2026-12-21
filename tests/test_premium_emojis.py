@@ -236,12 +236,15 @@ def test_key_user_and_admin_buttons_carry_premium_icon_ids(bot_settings) -> None
     leaderboard = main_menu_keyboard().keyboard[1][1]
     assert plain_button_text(leaderboard.text) == "Leaderboard"
     assert leaderboard.icon_custom_emoji_id == "5188344996356448758"
-    balance = main_menu_keyboard().keyboard[1][0]
+    balance = main_menu_keyboard().keyboard[2][0]
     assert plain_button_text(balance.text) == "Balance"
     assert balance.icon_custom_emoji_id == "6235459831302460476"
     refer = main_menu_keyboard().keyboard[2][1]
     assert plain_button_text(refer.text) == "Refer"
     assert refer.icon_custom_emoji_id == "5193063022226086560"
+    bonus = main_menu_keyboard().keyboard[3][0]
+    assert plain_button_text(bonus.text) == "Bonus"
+    assert bonus.icon_custom_emoji_id == "6242063403649606355"
 
     home = user_kb.home_keyboard().inline_keyboard[0][0]
     assert home.icon_custom_emoji_id == "5211112665237175703"

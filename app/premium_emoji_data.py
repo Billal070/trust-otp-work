@@ -25,6 +25,7 @@ PAYMENT_METHOD_BRAND_PATTERNS: dict[str, tuple[str, str]] = {
 # Withdraw History icon IDs (kept separate so global 📩/📌/✅ mappings are
 # never changed by this screen).
 REFER_BTN_EMOJI_ID = "5193063022226086560"
+BONUS_BTN_EMOJI_ID = "6242063403649606355"
 WAITING_OTP_EMOJI_ID = "6255561528083221310"
 CHANGE_BTN_EMOJI_ID = "6219501618321173646"
 

@@ -42,6 +42,9 @@ from app.admin_bot.constants import (
     CB_FJ_TOGGLE_PREFIX,
     CB_FJ_VIEW_PREFIX,
     CB_FORCE_JOIN,
+    CB_BONUS_EDIT_PREFIX,
+    CB_BONUS_SETTINGS,
+    CB_BONUS_TOGGLE_PREFIX,
     CB_BROADCAST_ADD_BUTTON,
     CB_BROADCAST_AUDIENCE_ACTIVE,
     CB_BROADCAST_AUDIENCE_ALL,
@@ -782,6 +785,7 @@ def settings_economy_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
                 _button("💰 OTP Reward (BDT)", CB_SET_REWARD, "primary"),
                 _button("💸 Min Withdraw (BDT)", CB_SET_MIN_WITHDRAW, "primary"),
             ],
+            [_button("🎁 Bonus Settings", CB_BONUS_SETTINGS, "primary")],
             [
                 _button(
                     f"⏳ Credit on Pending: {credit_state}",
@@ -837,6 +841,66 @@ def settings_general_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
                 )
             ],
             [back_button(CB_SETTINGS)],
+        ]
+    )
+
+
+def bonus_settings_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
+    daily_toggle = (
+        _button(
+            "🎚️ Disable Daily",
+            f"{CB_BONUS_TOGGLE_PREFIX}daily",
+            "danger",
+        )
+        if settings.daily_bonus_enabled
+        else _button(
+            "🎚️ Enable Daily",
+            f"{CB_BONUS_TOGGLE_PREFIX}daily",
+            "success",
+        )
+    )
+    weekly_toggle = (
+        _button(
+            "🎚️ Disable Weekly",
+            f"{CB_BONUS_TOGGLE_PREFIX}weekly",
+            "danger",
+        )
+        if settings.weekly_bonus_enabled
+        else _button(
+            "🎚️ Enable Weekly",
+            f"{CB_BONUS_TOGGLE_PREFIX}weekly",
+            "success",
+        )
+    )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    "🎯 Edit Daily Target",
+                    f"{CB_BONUS_EDIT_PREFIX}daily_target",
+                    "primary",
+                ),
+                _button(
+                    "💸 Edit Daily Reward",
+                    f"{CB_BONUS_EDIT_PREFIX}daily_reward",
+                    "primary",
+                ),
+            ],
+            [daily_toggle],
+            [
+                _button(
+                    "🎯 Edit Weekly Target",
+                    f"{CB_BONUS_EDIT_PREFIX}weekly_target",
+                    "primary",
+                ),
+                _button(
+                    "💸 Edit Weekly Reward",
+                    f"{CB_BONUS_EDIT_PREFIX}weekly_reward",
+                    "primary",
+                ),
+            ],
+            [weekly_toggle],
+            [_button("⬅️ Back", CB_SETTINGS_ECONOMY, "danger")],
         ]
     )
 

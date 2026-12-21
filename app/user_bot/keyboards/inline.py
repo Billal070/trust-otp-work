@@ -42,6 +42,8 @@ from app.user_bot.constants import (
     CB_CC_TOGGLE,
     CB_CHANGE_PREFIX,
     CB_COUNTRY_PREFIX,
+    CB_BONUS_CLAIM_PREFIX,
+    CB_BONUS_REFRESH,
     CB_HOME,
     CB_NAV_BALANCE,
     CB_SET_WALLET,
@@ -250,6 +252,34 @@ def balance_keyboard() -> InlineKeyboardMarkup:
             [back_button(CB_HOME)],
         ]
     )
+
+
+def bonus_keyboard(status) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for state, title in (
+        (status.daily, "Daily"),
+        (status.weekly, "Weekly"),
+    ):
+        if not state.enabled:
+            continue
+        if state.claimed:
+            label, style = f"✅ {title} Bonus • Claimed", "primary"
+        elif state.otp_count >= state.target:
+            label = f"🎁 Claim {title} Bonus (+৳{state.reward_bdt:.2f})"
+            style = "success"
+        else:
+            label, style = f"🔒 {title} Bonus • Ineligible", "danger"
+        rows.append(
+            [
+                _button(
+                    label,
+                    f"{CB_BONUS_CLAIM_PREFIX}{state.bonus_type}",
+                    style,
+                )
+            ]
+        )
+    rows.append([_button("🔄 Refresh", CB_BONUS_REFRESH, "primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:

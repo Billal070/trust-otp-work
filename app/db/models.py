@@ -375,6 +375,38 @@ class ReferralEarning(Base):
     )
 
 
+class BonusClaim(Base):
+    __tablename__ = "bonus_claims"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    bonus_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    period_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    otp_count_at_claim: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_at_claim: Mapped[int] = mapped_column(Integer, nullable=False)
+    reward_bdt: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "bonus_type",
+            "period_key",
+            name="uq_bonus_claims_user_type_period",
+        ),
+    )
+
+
 class SupportTicket(Base):
     __tablename__ = "support_tickets"
 

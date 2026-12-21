@@ -33,6 +33,12 @@ DEFAULT_NUMBERS_PER_ALLOCATION = 3
 MIN_NUMBERS_PER_ALLOCATION = 1
 MAX_NUMBERS_PER_ALLOCATION = 10
 DEFAULT_OTP_GROUP_URL = ""
+DEFAULT_DAILY_BONUS_ENABLED = True
+DEFAULT_DAILY_BONUS_TARGET = 300
+DEFAULT_DAILY_BONUS_REWARD_BDT = "20.00"
+DEFAULT_WEEKLY_BONUS_ENABLED = True
+DEFAULT_WEEKLY_BONUS_TARGET = 3500
+DEFAULT_WEEKLY_BONUS_REWARD_BDT = "250.00"
 DEFAULT_WITHDRAW_METHODS: tuple[tuple[str, bool], ...] = (
     ("bKash", True),
     ("Nagad", True),
@@ -62,6 +68,12 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     ),
     "range_otp_rates": "{}",
     "number_cooldown_seconds": "10",
+    "daily_bonus_enabled": "true",
+    "daily_bonus_target": str(DEFAULT_DAILY_BONUS_TARGET),
+    "daily_bonus_reward_bdt": DEFAULT_DAILY_BONUS_REWARD_BDT,
+    "weekly_bonus_enabled": "true",
+    "weekly_bonus_target": str(DEFAULT_WEEKLY_BONUS_TARGET),
+    "weekly_bonus_reward_bdt": DEFAULT_WEEKLY_BONUS_REWARD_BDT,
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -90,6 +102,12 @@ class BotSettings:
     )
     range_otp_rates: dict[str, Decimal] = field(default_factory=dict)
     number_cooldown_seconds: int = DEFAULT_NUMBER_COOLDOWN_SECONDS
+    daily_bonus_enabled: bool = DEFAULT_DAILY_BONUS_ENABLED
+    daily_bonus_target: int = DEFAULT_DAILY_BONUS_TARGET
+    daily_bonus_reward_bdt: Decimal = Decimal(DEFAULT_DAILY_BONUS_REWARD_BDT)
+    weekly_bonus_enabled: bool = DEFAULT_WEEKLY_BONUS_ENABLED
+    weekly_bonus_target: int = DEFAULT_WEEKLY_BONUS_TARGET
+    weekly_bonus_reward_bdt: Decimal = Decimal(DEFAULT_WEEKLY_BONUS_REWARD_BDT)
 
     def range_otp_rate(self, range_name: str | None) -> Decimal:
         return get_effective_range_rate(
@@ -334,6 +352,14 @@ def parse_range_otp_rates(raw: str | None) -> dict[str, Decimal]:
     return rates
 
 
+def parse_positive_int(raw: str | None, fallback: int) -> int:
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return fallback
+    return value if value >= 1 else fallback
+
+
 def parse_bool_setting(raw: str | None, fallback: bool = False) -> bool:
     """Public boolean parser for repositories that read bot_settings."""
     return _parse_bool(raw, fallback)
@@ -396,6 +422,20 @@ def parse_settings(
     welcome = raw.get("welcome_message")
     if welcome is None or not welcome.strip():
         welcome = DEFAULT_WELCOME_MESSAGE
+    daily_reward = _parse_money(
+        raw.get("daily_bonus_reward_bdt"),
+        Decimal(DEFAULT_DAILY_BONUS_REWARD_BDT),
+        "daily_bonus_reward_bdt",
+    )
+    if daily_reward <= 0:
+        daily_reward = Decimal(DEFAULT_DAILY_BONUS_REWARD_BDT)
+    weekly_reward = _parse_money(
+        raw.get("weekly_bonus_reward_bdt"),
+        Decimal(DEFAULT_WEEKLY_BONUS_REWARD_BDT),
+        "weekly_bonus_reward_bdt",
+    )
+    if weekly_reward <= 0:
+        weekly_reward = Decimal(DEFAULT_WEEKLY_BONUS_REWARD_BDT)
     return BotSettings(
         otp_reward_bdt=reward,
         min_withdraw_bdt=min_withdraw,
@@ -420,6 +460,16 @@ def parse_settings(
         number_cooldown_seconds=parse_number_cooldown(
             raw.get("number_cooldown_seconds")
         ),
+        daily_bonus_enabled=_parse_bool(raw.get("daily_bonus_enabled"), True),
+        daily_bonus_target=parse_positive_int(
+            raw.get("daily_bonus_target"), DEFAULT_DAILY_BONUS_TARGET
+        ),
+        daily_bonus_reward_bdt=daily_reward,
+        weekly_bonus_enabled=_parse_bool(raw.get("weekly_bonus_enabled"), True),
+        weekly_bonus_target=parse_positive_int(
+            raw.get("weekly_bonus_target"), DEFAULT_WEEKLY_BONUS_TARGET
+        ),
+        weekly_bonus_reward_bdt=weekly_reward,
     )
 
 

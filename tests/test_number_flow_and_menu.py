@@ -473,9 +473,10 @@ async def test_cmd_start_sends_welcome_with_menu_and_inline_quick_start(
     assert isinstance(welcome["reply_markup"], ReplyKeyboardMarkup)
     layout = [[b.text for b in row] for row in welcome["reply_markup"].keyboard]
     assert layout == [
-        ["𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿", "𝗟𝗶𝘃𝗲 𝗧𝗿𝗮𝗳𝗳𝗶𝗰"],
-        ["𝗕𝗮𝗹𝗮𝗻𝗰𝗲", "𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱"],
-        ["𝗦𝘂𝗽𝗽𝗼𝗿𝘁", "𝗥𝗲𝗳𝗲𝗿"],
+        ["𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿"],
+        ["𝗟𝗶𝘃𝗲 𝗧𝗿𝗮𝗳𝗳𝗶𝗰", "𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱"],
+        ["𝗕𝗮𝗹𝗮𝗻𝗰𝗲", "𝗥𝗲𝗳𝗲𝗿"],
+        ["𝗕𝗼𝗻𝘂𝘀", "𝗦𝘂𝗽𝗽𝗼𝗿𝘁"],
     ]
     assert "svc:list" in _callbacks(quickstart["reply_markup"])
     assert quickstart["reply_markup"].inline_keyboard[0][0].text == "Select Service"

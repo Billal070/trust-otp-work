@@ -18,6 +18,7 @@ from app.user_bot.constants import (
     BTN_GET_NUMBER,
     BTN_LIVE_TRAFFIC,
     BTN_BALANCE,
+    BTN_BONUS,
     BTN_LEADERBOARD,
     BTN_REFER,
     BTN_RELEASE_NUMBER,
@@ -63,17 +64,19 @@ def test_main_menu_keyboard_matches_required_layout() -> None:
     markup = main_menu_keyboard()
     labels = [[button.text for button in row] for row in markup.keyboard]
     assert labels == [
-        ["𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿", "𝗟𝗶𝘃𝗲 𝗧𝗿𝗮𝗳𝗳𝗶𝗰"],
-        ["𝗕𝗮𝗹𝗮𝗻𝗰𝗲", "𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱"],
-        ["𝗦𝘂𝗽𝗽𝗼𝗿𝘁", "𝗥𝗲𝗳𝗲𝗿"],
+        ["𝗚𝗲𝘁 𝗡𝘂𝗺𝗯𝗲𝗿"],
+        ["𝗟𝗶𝘃𝗲 𝗧𝗿𝗮𝗳𝗳𝗶𝗰", "𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱"],
+        ["𝗕𝗮𝗹𝗮𝗻𝗰𝗲", "𝗥𝗲𝗳𝗲𝗿"],
+        ["𝗕𝗼𝗻𝘂𝘀", "𝗦𝘂𝗽𝗽𝗼𝗿𝘁"],
     ]
     # Every button still routes to the same ASCII handler text.
     assert [
         [plain_button_text(text) for text in row] for row in labels
     ] == [
-        ["Get Number", "Live Traffic"],
-        ["Balance", "Leaderboard"],
-        ["Support", "Refer"],
+        ["Get Number"],
+        ["Live Traffic", "Leaderboard"],
+        ["Balance", "Refer"],
+        ["Bonus", "Support"],
     ]
     assert markup.is_persistent is False
     assert markup.resize_keyboard is True
@@ -90,6 +93,7 @@ def test_main_menu_keyboard_matches_required_layout() -> None:
         plain_button_text(BTN_SUPPORT): "success",
         plain_button_text(BTN_LEADERBOARD): "primary",
         plain_button_text(BTN_REFER): "primary",
+        plain_button_text(BTN_BONUS): "success",
     }
     refer_button = markup.keyboard[2][1]
     assert refer_button.icon_custom_emoji_id == "5193063022226086560"

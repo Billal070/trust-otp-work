@@ -9,15 +9,20 @@ BTN_BALANCE = "👛 𝗕𝗮𝗹𝗮𝗻𝗰𝗲"
 BTN_LEADERBOARD = "🏆 𝗟𝗲𝗮𝗱𝗲𝗿𝗯𝗼𝗮𝗿𝗱"
 BTN_SUPPORT = "🔴 𝗦𝘂𝗽𝗽𝗼𝗿𝘁"
 BTN_REFER = "👥 𝗥𝗲𝗳𝗲𝗿"
+BTN_BONUS = "🎁 𝗕𝗼𝗻𝘂𝘀"
 
 MENU_BUTTONS: tuple[str, ...] = (
     BTN_GET_NUMBER,
     BTN_LIVE_TRAFFIC,
-    BTN_BALANCE,
     BTN_LEADERBOARD,
-    BTN_SUPPORT,
+    BTN_BALANCE,
     BTN_REFER,
+    BTN_BONUS,
+    BTN_SUPPORT,
 )
+
+CB_BONUS_REFRESH = "bonus:refresh"
+CB_BONUS_CLAIM_PREFIX = "bonus:claim:"  # bonus:claim:daily|weekly
 
 # Shared inline buttons
 BTN_BACK = "🔙 Back"

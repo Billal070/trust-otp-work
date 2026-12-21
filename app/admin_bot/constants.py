@@ -99,6 +99,9 @@ CB_SET_GROUP = "adm:set:group"
 CB_SET_NUMBERS_PER_ALLOC = "adm:set:npalloc"
 CB_SET_OTP_GROUP_URL = "adm:set:groupurl"
 CB_SET_NUMBER_COOLDOWN = "adm:set:cooldown"
+CB_BONUS_SETTINGS = "adm:bonus"
+CB_BONUS_EDIT_PREFIX = "adm:bonus:edit:"  # daily_target|daily_reward|...
+CB_BONUS_TOGGLE_PREFIX = "adm:bonus:toggle:"  # daily|weekly
 CB_TOGGLE_CREDIT = "adm:set:toggle:credit"
 CB_TOGGLE_MAINTENANCE = "adm:set:toggle:maint"
 

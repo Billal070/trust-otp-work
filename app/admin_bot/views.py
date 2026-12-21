@@ -859,6 +859,38 @@ def build_settings_general_text(settings: BotSettings) -> str:
     )
 
 
+def build_bonus_settings_text(settings: BotSettings) -> str:
+    def line(title: str, enabled: bool, target: int, reward: Decimal) -> str:
+        state = "✅ Active" if enabled else "❌ Disabled"
+        return (
+            f"<b>{title}</b>\n"
+            f"• Status: {state}\n"
+            f"• Target: <code>{target} OTP</code>\n"
+            f"• Reward: <code>৳{reward:.2f}</code>"
+        )
+
+    return (
+        "🎁 <b>Bonus Settings</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        + line(
+            "Daily Bonus",
+            settings.daily_bonus_enabled,
+            settings.daily_bonus_target,
+            settings.daily_bonus_reward_bdt,
+        )
+        + "\n\n"
+        + line(
+            "Weekly Bonus",
+            settings.weekly_bonus_enabled,
+            settings.weekly_bonus_target,
+            settings.weekly_bonus_reward_bdt,
+        )
+        + "\n\n"
+        "🕒 <i>Daily resets 12:00 AM BD · Weekly resets Monday "
+        "12:00 AM BD.</i>"
+    )
+
+
 def build_services_manage_text(settings: BotSettings) -> str:
     lines = [
         "🧩 <b>Manage Services</b>",
