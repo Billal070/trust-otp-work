@@ -301,7 +301,7 @@ def referral_keyboard(invite_link: str) -> InlineKeyboardMarkup:
 def wallet_dashboard_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button("⚙️ SET WALLET", CB_SET_WALLET, "success")],
+            [_button("👝 SET WALLET", CB_SET_WALLET, "success")],
             [
                 _button("💵 WITHDRAW", CB_WITHDRAW_START, "danger"),
                 _button("📊 HISTORY", CB_WALLET_HISTORY, "primary"),
@@ -341,7 +341,7 @@ def withdraw_missing_wallet_keyboard(method_name: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _button(
-                    f"⚙️ Set {method_name} Wallet",
+                    f"👝 Set {method_name} Wallet",
                     f"{CB_WALLET_SET_METHOD_PREFIX}{method_name}",
                     "success",
                 )

@@ -48,7 +48,7 @@ async def cb_set_wallet(
     ]
     await safe_edit(
         call,
-        "⚙️ <b>Set Wallet</b>\n"
+        "👝 <b>Set Wallet</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         "Choose a payment method to save or update your wallet address.",
         set_wallet_methods_keyboard(methods),
@@ -83,7 +83,7 @@ async def cb_wallet_method(
     )
     await safe_edit(
         call,
-        f"⚙️ <b>Set {esc(method)} Wallet</b>\n"
+        f"👝 <b>Set {esc(method)} Wallet</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"📌 <b>Current:</b> {current}\n\n"
         "✍️ Send your wallet number/address (3–200 characters).",
