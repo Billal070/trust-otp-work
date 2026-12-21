@@ -7,7 +7,6 @@ from aiogram.fsm.state import State, StatesGroup
 
 class WithdrawStates(StatesGroup):
     choosing_method = State()
-    entering_account = State()
     entering_amount = State()
 
 

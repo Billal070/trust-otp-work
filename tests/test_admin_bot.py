@@ -137,6 +137,7 @@ from app.db.models import (
     SupportTicket,
     TicketStatus,
     User,
+    UserWallet,
     WithdrawMethod,
     WithdrawRequest,
     WithdrawStatus,
@@ -2130,7 +2131,15 @@ async def test_withdraw_notification_uses_admin_bot_with_buttons_and_user_bot_fa
 @pytest.mark.asyncio
 async def test_user_withdraw_submission_routes_to_admin_bot_when_configured() -> None:
     async with sqlite_factory() as factory:
-        await seed_rows(factory, _user(balance="500.00"))
+        await seed_rows(
+            factory,
+            _user(balance="500.00"),
+            UserWallet(
+                user_id=555,
+                method_name=WithdrawMethod.BKASH,
+                wallet_address="01712345678",
+            ),
+        )
         async with factory() as session:
             user = await session.get(User, 555)
             message, sent = make_message("100", user_id=555)

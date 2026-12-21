@@ -37,7 +37,6 @@ from app.user_bot.constants import (
     BTN_REPLY,
     BTN_SELECT_SERVICE,
     BTN_VIEW_OTP,
-    BTN_WITHDRAW,
     BTN_WITHDRAW_HISTORY,
     CB_CC_TOGGLE,
     CB_CHANGE_PREFIX,
@@ -59,8 +58,6 @@ from app.user_bot.constants import (
     CB_SUPPORT_REPLY_CANCEL,
     CB_SUPPORT_REPLY_PREFIX,
     CB_VIEW_OTP,
-    CB_WITHDRAW_BACK_ACCOUNT,
-    CB_WITHDRAW_BACK_METHOD,
     CB_WITHDRAW_CANCEL,
     CB_WITHDRAW_HISTORY,
     CB_WITHDRAW_HISTORY_REFRESH,
@@ -239,16 +236,6 @@ def traffic_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [_button("⏱️ Refresh", CB_REFRESH_TRAFFIC, "success")],
-        ]
-    )
-
-
-def balance_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [_button(BTN_WITHDRAW, CB_WITHDRAW_START, "success")],
-            [_button(BTN_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY, "primary")],
-            [back_button(CB_HOME)],
         ]
     )
 
@@ -462,12 +449,9 @@ def admin_ticket_keyboard(ticket_id: int, user_id: int) -> InlineKeyboardMarkup:
 
 # Constants referenced by inline flows (kept here so handlers import one place).
 __all__ = [
-    "CB_WITHDRAW_BACK_ACCOUNT",
-    "CB_WITHDRAW_BACK_METHOD",
     "admin_reply_prompt_keyboard",
     "admin_ticket_keyboard",
     "back_button",
-    "balance_keyboard",
     "home_keyboard",
     "leaderboard_keyboard",
     "number_keyboard",

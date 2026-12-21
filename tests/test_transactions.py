@@ -19,7 +19,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
 from app.db import models as db_models
-from app.db.models import Base, Number, NumberStatus, User, WithdrawRequest, WithdrawStatus
+from app.db.models import (
+    Base,
+    Number,
+    NumberStatus,
+    User,
+    UserWallet,
+    WithdrawRequest,
+    WithdrawStatus,
+)
 from app.db.repositories import number_repo, withdraw_repo
 from app.db.transaction import atomic
 from app.user_bot.handlers import balance as balance_module
@@ -65,6 +73,13 @@ async def _seed_inventory(factory) -> None:
                     username="tester",
                     full_name="Test User",
                     balance_bdt=Decimal("100.0000"),
+                )
+            )
+            session.add(
+                UserWallet(
+                    user_id=555,
+                    method_name="bKash",
+                    wallet_address="01712345678",
                 )
             )
             # Generic (Lamix-synced style) available number, lower id first.

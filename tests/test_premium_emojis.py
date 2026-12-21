@@ -214,11 +214,11 @@ def test_global_back_button_emoji_is_centralized_and_applied() -> None:
         fsm_cancel_keyboard,
     )
     from app.premium_emoji_data import BACK_BTN_EMOJI_ID
-    from app.user_bot.keyboards.inline import balance_keyboard
+    from app.user_bot.keyboards.inline import withdraw_methods_keyboard
 
     assert BACK_BTN_EMOJI_ID == "6206505206197261313"
     markups = [
-        balance_keyboard(),
+        withdraw_methods_keyboard(),
         dashboard_keyboard(),
         fsm_cancel_keyboard("adm:settings"),
     ]

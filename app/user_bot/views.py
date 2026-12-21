@@ -247,27 +247,6 @@ async def build_traffic_text(
 # ─────────────────────────────────────────────────────────────────────────────
 # Balance / withdrawals
 # ─────────────────────────────────────────────────────────────────────────────
-async def build_balance_text(
-    session: AsyncSession, telegram_id: int, settings: BotSettings
-) -> str:
-    user = await _fresh_user(session, telegram_id)
-    if user is None:
-        return "💰 <b>Your Wallet</b>\n\n<i>Account not found.</i>"
-    total_withdrawn = await user_repo.get_total_withdrawn(session, telegram_id)
-    pending = await user_repo.get_pending_withdrawn(session, telegram_id)
-    return (
-        "💰 <b>Your Wallet</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"👛 <b>Current Balance:</b> <code>{format_bdt(user.balance_bdt)} BDT</code>\n"
-        f"🔢 <b>Total OTPs:</b> <code>{user.total_otps}</code>\n"
-        f"📈 <b>Total Earned:</b> <code>{format_bdt(user.total_earned_bdt)} BDT</code>\n"
-        f"📤 <b>Total Withdrawn:</b> <code>{format_bdt(total_withdrawn)} BDT</code>\n"
-        f"⏳ <b>Pending Withdrawals:</b> <code>{format_bdt(pending)} BDT</code>\n\n"
-        f"🎁 <b>Reward per OTP:</b> <code>{format_reward(settings.otp_reward_bdt)} BDT</code>\n"
-        f"📉 <b>Minimum Withdrawal:</b> <code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>"
-    )
-
-
 def build_withdraw_methods_text(balance: Decimal, settings: BotSettings) -> str:
     return (
         "💸 <b>Withdraw Funds</b>\n"
@@ -275,31 +254,6 @@ def build_withdraw_methods_text(balance: Decimal, settings: BotSettings) -> str:
         f"💵 <b>Available Balance:</b> <code>{format_bdt(balance)} BDT</code>\n"
         f"📉 <b>Minimum Withdrawal:</b> <code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>\n\n"
         "Where would you like to receive your money?"
-    )
-
-
-def build_withdraw_account_prompt(method: str) -> str:
-    if method == "bKash":
-        detail = (
-            "Enter the <b>bKash personal number</b> (11 digits, e.g. "
-            "<code>01XXXXXXXXX</code>)."
-        )
-    elif method == "Nagad":
-        detail = (
-            "Enter the <b>Nagad personal number</b> (11 digits, e.g. "
-            "<code>01XXXXXXXXX</code>)."
-        )
-    elif method == "Binance":
-        detail = (
-            "Enter your <b>Binance Pay ID</b> (your Binance Pay email or numeric ID)."
-        )
-    else:
-        detail = f"Enter your <b>{esc(method)}</b> account details."
-    return (
-        f"💳 <b>{payment_method_icon_html(method)} {esc(method)} Withdrawal</b>\n"
-        "<b>Step 2 of 3 · Account details</b>\n\n"
-        f"{detail}\n\n"
-        "⚠️ <i>Please double-check the details — withdrawals cannot be reversed.</i>"
     )
 
 

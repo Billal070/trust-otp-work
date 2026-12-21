@@ -26,19 +26,14 @@ from app.user_bot.constants import (
     BTN_SELECT_SERVICE,
     BTN_SUPPORT,
     BTN_VIEW_OTP,
-    BTN_WITHDRAW,
-    BTN_WITHDRAW_HISTORY,
     CB_HOME,
     CB_NAV_BALANCE,
     CB_RELEASE,
     CB_SERVICES,
     CB_SUPPORT_REPLY_CANCEL,
-    CB_WITHDRAW_BACK_ACCOUNT,
-    CB_WITHDRAW_BACK_METHOD,
     CB_WITHDRAW_CANCEL,
     CB_WITHDRAW_HISTORY,
     CB_WITHDRAW_HISTORY_REFRESH,
-    CB_WITHDRAW_START,
 )
 from app.user_bot.keyboards import inline as kb
 from app.user_bot.keyboards.reply import main_menu_keyboard
@@ -232,10 +227,8 @@ def test_every_submenu_keyboard_has_back_button() -> None:
         ),
         "number": kb.number_keyboard(0, "n:1"),
         "released": kb.released_keyboard(),
-        "balance": kb.balance_keyboard(),
         "withdraw_methods": kb.withdraw_methods_keyboard(),
-        "withdraw_account": kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD),
-        "withdraw_amount": kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_ACCOUNT),
+        "withdraw_amount": kb.withdraw_input_keyboard(CB_NAV_BALANCE),
         "withdraw_history": kb.withdraw_history_keyboard(),
         "withdraw_submitted": kb.withdraw_submitted_keyboard(),
         "leaderboard": kb.leaderboard_keyboard(),
@@ -248,11 +241,6 @@ def test_every_submenu_keyboard_has_back_button() -> None:
 
 
 def test_balance_withdraw_and_support_keyboards() -> None:
-    assert _rows(kb.balance_keyboard()) == [
-        [(plain_button_text(BTN_WITHDRAW), CB_WITHDRAW_START)],
-        [(plain_button_text(BTN_WITHDRAW_HISTORY), CB_WITHDRAW_HISTORY)],
-        [(plain_button_text(BTN_BACK), CB_HOME)],
-    ]
     methods = _rows(kb.withdraw_methods_keyboard())
     assert methods[0] == [
         ("bKash", "wd:method:bKash"),
@@ -266,15 +254,12 @@ def test_balance_withdraw_and_support_keyboards() -> None:
     ]
     assert methods[2] == [(plain_button_text(BTN_BACK), CB_NAV_BALANCE)]
 
-    account_kb = _rows(kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD))
-    assert account_kb == [
-        [
-            (plain_button_text(BTN_BACK), CB_WITHDRAW_BACK_METHOD),
-            (plain_button_text("❌ Cancel"), CB_WITHDRAW_CANCEL),
-        ]
-    ]
-    amount_kb = _rows(kb.withdraw_input_keyboard(CB_WITHDRAW_BACK_ACCOUNT))
-    assert amount_kb[0][0] == (plain_button_text(BTN_BACK), CB_WITHDRAW_BACK_ACCOUNT)
+    amount_kb = _rows(kb.withdraw_input_keyboard(CB_NAV_BALANCE))
+    assert amount_kb[0][0] == (plain_button_text(BTN_BACK), CB_NAV_BALANCE)
+    assert amount_kb[0][1] == (
+        plain_button_text("❌ Cancel"),
+        CB_WITHDRAW_CANCEL,
+    )
 
     history = _rows(kb.withdraw_history_keyboard())
     assert history[0][0][1] == CB_WITHDRAW_HISTORY_REFRESH
@@ -436,29 +421,6 @@ async def test_traffic_text_empty_states(monkeypatch) -> None:
     assert "No numbers are currently available" in text
 
 
-@pytest.mark.asyncio
-async def test_balance_text(bot_settings, monkeypatch) -> None:
-    user = _user()
-    session = SimpleNamespace(scalar=lambda stmt: _async(user))
-
-    async def fake_total(session, telegram_id):
-        return Decimal("100.0000")
-
-    async def fake_pending(session, telegram_id):
-        return Decimal("50.0000")
-
-    monkeypatch.setattr(views.user_repo, "get_total_withdrawn", fake_total)
-    monkeypatch.setattr(views.user_repo, "get_pending_withdrawn", fake_pending)
-
-    text = await views.build_balance_text(session, 555, bot_settings)
-    assert "125.50 BDT" in text
-    assert "<code>12</code>" in text
-    assert "240.00 BDT" in text
-    assert "100.00 BDT" in text
-    assert "50.00 BDT" in text
-    assert "Minimum Withdrawal" in text
-
-
 def _async(value):
     async def _coro():
         return value
@@ -511,9 +473,6 @@ def test_withdraw_prompts_and_success_text() -> None:
     methods = views.build_withdraw_methods_text(Decimal("125.50"), settings)
     assert "125.50 BDT" in methods and "50.00 BDT" in methods and "Step 1 of 3" in methods
 
-    assert "bKash" in views.build_withdraw_account_prompt("bKash")
-    assert "Nagad" in views.build_withdraw_account_prompt("Nagad")
-    assert "Binance Pay ID" in views.build_withdraw_account_prompt("Binance")
 
     amount_prompt = views.build_withdraw_amount_prompt(
         "bKash", "01712345678", Decimal("125.50"), settings

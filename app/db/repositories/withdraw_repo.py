@@ -9,7 +9,13 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import User, WithdrawRequest, WithdrawStatus, utcnow
+from app.db.models import (
+    User,
+    UserWallet,
+    WithdrawRequest,
+    WithdrawStatus,
+    utcnow,
+)
 from app.db.repositories import settings_repo
 from app.db.transaction import atomic
 from app.services.referrals import (
@@ -28,6 +34,7 @@ ERR_INSUFFICIENT_BALANCE = "insufficient_balance"
 ERR_INVALID_AMOUNT = "invalid_amount"
 ERR_WITHDRAWS_PAUSED = "withdraws_paused"
 ERR_METHOD_DISABLED = "method_disabled"
+ERR_WALLET_NOT_SET = "wallet_not_set"
 
 OUTCOME_APPROVED = "approved"
 OUTCOME_REJECTED = "rejected"
@@ -130,6 +137,18 @@ async def create_withdraw_request(
         )
         if not method_enabled:
             return None, ERR_METHOD_DISABLED
+
+        # Zero-trust payout destination: always the DB-bound wallet for this
+        # user/method, never free-text FSM or caller input.
+        wallet = await session.scalar(
+            select(UserWallet).where(
+                UserWallet.user_id == user_id,
+                UserWallet.method_name == method,
+            )
+        )
+        if wallet is None:
+            return None, ERR_WALLET_NOT_SET
+        account_info = wallet.wallet_address
 
         user = (
             await session.scalars(

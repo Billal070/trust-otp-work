@@ -153,7 +153,7 @@ def _withdraw_state():
     [
         ("abc", "Invalid amount"),
         ("0", "Invalid amount"),
-        ("49.99", "Below minimum"),
+        ("49.99", "Minimum withdrawal"),
         ("100.01", "Insufficient balance"),
     ],
 )
@@ -184,7 +184,7 @@ async def test_withdraw_amount_validation_rejects_bad_input(
     assert called is False
     assert len(sent) == 1
     assert expected_fragment in sent[0]["text"]
-    assert "wd:back:account" in [
+    assert "nav:balance" in [
         b.callback_data
         for row in sent[0]["reply_markup"].inline_keyboard
         for b in row
@@ -220,6 +220,10 @@ async def test_withdraw_amount_success_deducts_creates_request_and_notifies_admi
         notified.update({"bot": bot, "admin_ids": admin_ids, "request": req, "user": fresh_user})
         return [(111, 1)]
 
+    async def fake_wallet(session, user_id, method):
+        return SimpleNamespace(wallet_address="01712345678")
+
+    monkeypatch.setattr(balance_module.wallet_repo, "get_wallet", fake_wallet)
     monkeypatch.setattr(balance_module.withdraw_repo, "create_withdraw_request", fake_create)
     monkeypatch.setattr(balance_module, "notify_admins_withdraw", fake_notify)
 
@@ -268,6 +272,10 @@ async def test_withdraw_amount_handles_repo_rejection_without_clearing_state(
     async def fake_create(session, **kwargs):
         return None, ERR_INSUFFICIENT_BALANCE
 
+    async def fake_wallet(session, user_id, method):
+        return SimpleNamespace(wallet_address="01712345678")
+
+    monkeypatch.setattr(balance_module.wallet_repo, "get_wallet", fake_wallet)
     monkeypatch.setattr(balance_module.withdraw_repo, "create_withdraw_request", fake_create)
     message, sent = make_message("60")
     state = _withdraw_state()
@@ -336,55 +344,8 @@ async def test_withdraw_amount_missing_state_data_expires_session(
     )
     assert state.cleared == 1
     assert "withdrawal session expired" in sent[0]["text"]
-    assert "Your Wallet" in sent[0]["text"]
-    assert "100.00 BDT" in sent[0]["text"]
-
-
-@pytest.mark.asyncio
-async def test_withdraw_account_input_validates_then_advances_to_amount(
-    bot_settings, monkeypatch
-) -> None:
-    user = _user()
-    message, sent = make_message("+880 1712-345678")
-    state = FakeState(
-        {"method": WithdrawMethod.NAGAD, "account_info": None},
-        state="WithdrawStates:entering_account",
-    )
-    session = FakeSession(scalar_results=[user])
-
-    await balance_module.withdraw_account_input(
-        message=message,
-        state=state,
-        session=session,
-        user=user,
-        settings=bot_settings,
-    )
-    assert state.state == balance_module.WithdrawStates.entering_amount
-    assert state.data["account_info"] == "01712345678"
-    assert "Step 3 of 3" in sent[0]["text"]
-    assert "01712345678" in sent[0]["text"]
-    back_callbacks = [
-        b.callback_data for row in sent[0]["reply_markup"].inline_keyboard for b in row
-    ]
-    assert "wd:back:account" in back_callbacks
-
-
-@pytest.mark.asyncio
-async def test_withdraw_account_input_rejects_invalid_number(bot_settings) -> None:
-    message, sent = make_message("12345")
-    state = FakeState(
-        {"method": WithdrawMethod.BKASH, "account_info": None},
-        state="WithdrawStates:entering_account",
-    )
-    await balance_module.withdraw_account_input(
-        message=message,
-        state=state,
-        session=FakeSession(),
-        user=_user(),
-        settings=bot_settings,
-    )
-    assert state.state == "WithdrawStates:entering_account"
-    assert "valid <b>bKash</b>" in sent[0]["text"]
+    assert all("Your Wallet" not in item["text"] for item in sent if "text" in item)
+    assert "rich_message" in sent[1]
 
 
 @pytest.mark.asyncio

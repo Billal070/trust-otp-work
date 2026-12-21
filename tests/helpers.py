@@ -29,6 +29,10 @@ def make_message(
             sent.append({"text": text, **kwargs})
             return None
 
+        async def answer_rich(self, rich_message, **kwargs: Any):
+            sent.append({"rich_message": rich_message, **kwargs})
+            return None
+
     message = FakeMessage(
         message_id=message_id,
         date=datetime.now(timezone.utc),
@@ -81,6 +85,10 @@ def make_editable_message(*, chat_id: int = 555):
 
         async def answer(self, text: str, **kwargs: Any):  # pragma: no cover
             edits.append({"text": text, "fallback": True, **kwargs})
+            return None
+
+        async def answer_rich(self, rich_message, **kwargs: Any):
+            edits.append({"rich_message": rich_message, **kwargs})
             return None
 
     message = EditableMessage(
@@ -145,15 +153,36 @@ class FakeBot:
 class FakeSession:
     """Minimal AsyncSession stand-in for handler tests."""
 
-    def __init__(self, scalar_results: list[Any] | None = None, get_results: dict[Any, Any] | None = None):
+    def __init__(
+        self,
+        scalar_results: list[Any] | None = None,
+        get_results: dict[Any, Any] | None = None,
+        scalars_results: list[list[Any]] | None = None,
+    ):
         self._scalar_results = list(scalar_results or [])
         self._get_results = dict(get_results or {})
+        self._scalars_results = list(scalars_results or [])
         self.commits = 0
 
     async def scalar(self, stmt: Any) -> Any:
         if self._scalar_results:
             return self._scalar_results.pop(0)
         return None
+
+    async def scalars(self, stmt: Any):
+        rows = self._scalars_results.pop(0) if self._scalars_results else []
+
+        class _Result:
+            def all(self):
+                return list(rows)
+
+            def first(self):
+                return rows[0] if rows else None
+
+            def one_or_none(self):
+                return rows[0] if len(rows) == 1 else None
+
+        return _Result()
 
     async def get(self, model: Any, key: Any) -> Any:
         return self._get_results.get((model, key), self._get_results.get(key))

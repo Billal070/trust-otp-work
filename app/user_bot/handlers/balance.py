@@ -21,12 +21,12 @@ from app.db.repositories.withdraw_repo import (
     ERR_INVALID_AMOUNT,
     ERR_METHOD_DISABLED,
     ERR_USER_NOT_FOUND,
+    ERR_WALLET_NOT_SET,
     ERR_WITHDRAWS_PAUSED,
 )
 from app.services.settings_service import BotSettings
 from app.user_bot.constants import (
-    CB_WITHDRAW_BACK_ACCOUNT,
-    CB_WITHDRAW_BACK_METHOD,
+    CB_NAV_BALANCE,
     CB_WITHDRAW_CANCEL,
     CB_WITHDRAW_HISTORY,
     CB_WITHDRAW_HISTORY_REFRESH,
@@ -34,7 +34,6 @@ from app.user_bot.constants import (
     CB_WITHDRAW_START,
 )
 from app.user_bot.keyboards.inline import (
-    balance_keyboard,
     withdraw_history_keyboard,
     withdraw_input_keyboard,
     withdraw_methods_keyboard,
@@ -44,9 +43,8 @@ from app.user_bot.keyboards.inline import (
 from app.user_bot.notifications import notify_admins_withdraw
 from app.user_bot.states import WithdrawStates
 from app.user_bot.utils import answer_callback, safe_edit
+from app.user_bot.wallet import send_wallet_dashboard
 from app.user_bot.views import (
-    build_balance_text,
-    build_withdraw_account_prompt,
     build_withdraw_amount_prompt,
     build_withdraw_history_text,
     build_withdraw_methods_text,
@@ -119,12 +117,12 @@ async def _session_expired(
     settings: BotSettings,
 ) -> None:
     await state.clear()
-    text = (
+    await message.answer(
         "⚠️ <b>Your withdrawal session expired.</b>\n"
-        "Please start the withdrawal again.\n\n"
-        + await build_balance_text(session, user.telegram_id, settings)
+        "Please start the withdrawal again.",
+        parse_mode="HTML",
     )
-    await message.answer(text, reply_markup=balance_keyboard(), parse_mode="HTML")
+    await send_wallet_dashboard(message, session, user, settings)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -215,60 +213,9 @@ async def cb_withdraw_method(
         build_withdraw_amount_prompt(
             method, wallet.wallet_address, balance_bdt, settings
         ),
-        withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD),
+        withdraw_input_keyboard(CB_NAV_BALANCE),
     )
     await answer_callback(call, "✅ Saved wallet loaded.")
-
-
-@router.callback_query(F.data == CB_WITHDRAW_BACK_METHOD)
-async def cb_withdraw_back_method(
-    call: CallbackQuery,
-    state: FSMContext,
-    session: AsyncSession,
-    user: User,
-    settings: BotSettings,
-) -> None:
-    await state.set_state(WithdrawStates.choosing_method)
-    await state.update_data(method=None, account_info=None)
-    fresh = await _fresh_user(session, user.telegram_id) or user
-    await safe_edit(
-        call,
-        build_withdraw_methods_text(fresh.balance_bdt, settings),
-        withdraw_methods_keyboard(settings.enabled_withdraw_methods),
-    )
-    await answer_callback(call)
-
-
-@router.callback_query(F.data == CB_WITHDRAW_BACK_ACCOUNT)
-async def cb_withdraw_back_account(
-    call: CallbackQuery,
-    state: FSMContext,
-    session: AsyncSession,
-    user: User,
-    settings: BotSettings,
-) -> None:
-    data = await state.get_data()
-    method = data.get("method")
-    if method not in settings.enabled_withdraw_methods:
-        await state.set_state(WithdrawStates.choosing_method)
-        fresh = await _fresh_user(session, user.telegram_id) or user
-        await safe_edit(
-            call,
-            build_withdraw_methods_text(fresh.balance_bdt, settings),
-            withdraw_methods_keyboard(settings.enabled_withdraw_methods),
-        )
-        await answer_callback(
-            call, "⚠️ Session expired — please choose a method again.", show_alert=True
-        )
-        return
-    await state.set_state(WithdrawStates.entering_account)
-    await state.update_data(account_info=None)
-    await safe_edit(
-        call,
-        build_withdraw_account_prompt(method),
-        withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD),
-    )
-    await answer_callback(call)
 
 
 @router.callback_query(F.data == CB_WITHDRAW_CANCEL)
@@ -280,12 +227,9 @@ async def cb_withdraw_cancel(
     settings: BotSettings,
 ) -> None:
     await state.clear()
-    text = (
-        "❌ <b>Withdrawal cancelled.</b>\n\n"
-        + await build_balance_text(session, user.telegram_id, settings)
-    )
-    await safe_edit(call, text, balance_keyboard())
-    await answer_callback(call)
+    await answer_callback(call, "❌ Withdrawal cancelled.")
+    if call.message is not None:
+        await send_wallet_dashboard(call.message, session, user, settings)
 
 
 @router.callback_query(F.data.in_({CB_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY_REFRESH}))
@@ -308,50 +252,6 @@ async def cb_withdraw_history(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# FSM: account number / Binance Pay ID
-# ─────────────────────────────────────────────────────────────────────────────
-@router.message(WithdrawStates.entering_account, ~F.text.startswith("/"))
-async def withdraw_account_input(
-    message: Message,
-    state: FSMContext,
-    session: AsyncSession,
-    user: User,
-    settings: BotSettings,
-) -> None:
-    data = await state.get_data()
-    method = data.get("method")
-    if method not in settings.enabled_withdraw_methods:
-        await _session_expired(message, state, session, user, settings)
-        return
-
-    if not message.text:
-        await message.answer(
-            "✍️ Please send your account details as text.",
-            reply_markup=withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD),
-            parse_mode="HTML",
-        )
-        return
-
-    account, error = _normalise_account(method, message.text)
-    if error is not None or account is None:
-        await message.answer(
-            error or "❌ Invalid account details. Please try again.",
-            reply_markup=withdraw_input_keyboard(CB_WITHDRAW_BACK_METHOD),
-            parse_mode="HTML",
-        )
-        return
-
-    await state.update_data(account_info=account)
-    await state.set_state(WithdrawStates.entering_amount)
-    fresh = await _fresh_user(session, user.telegram_id) or user
-    await message.answer(
-        build_withdraw_amount_prompt(method, account, fresh.balance_bdt, settings),
-        reply_markup=withdraw_input_keyboard(CB_WITHDRAW_BACK_ACCOUNT),
-        parse_mode="HTML",
-    )
-
-
-# ─────────────────────────────────────────────────────────────────────────────
 # FSM: amount → atomic deduction + pending request + admin notification
 # ─────────────────────────────────────────────────────────────────────────────
 @router.message(WithdrawStates.entering_amount, ~F.text.startswith("/"))
@@ -366,12 +266,10 @@ async def withdraw_amount_input(
 ) -> None:
     data = await state.get_data()
     method = data.get("method")
-    account = data.get("account_info")
-    if method not in settings.enabled_withdraw_methods or not account:
+    if method not in settings.enabled_withdraw_methods:
         await _session_expired(message, state, session, user, settings)
         return
-
-    input_keyboard = withdraw_input_keyboard(CB_WITHDRAW_BACK_ACCOUNT)
+    input_keyboard = withdraw_input_keyboard(CB_NAV_BALANCE)
     if settings.withdraws_paused:
         await message.answer(
             "⏸️ <b>Withdrawals are temporarily paused.</b>\n"
@@ -401,19 +299,30 @@ async def withdraw_amount_input(
         return
     if amount < settings.min_withdraw_bdt:
         await message.answer(
-            f"❌ <b>Below minimum.</b> The minimum withdrawal amount is "
-            f"<code>{format_bdt(settings.min_withdraw_bdt)} BDT</code>. "
-            "Please enter a higher amount.",
+            f"❌ Minimum withdrawal is ৳{settings.min_withdraw_bdt:.2f}. "
+            "Please enter a valid amount.",
             reply_markup=input_keyboard,
             parse_mode="HTML",
         )
         return
     if amount > fresh.balance_bdt:
         await message.answer(
-            f"❌ <b>Insufficient balance.</b> Your available balance is "
-            f"<code>{format_bdt(fresh.balance_bdt)} BDT</code>. "
-            "Please enter a lower amount.",
+            f"❌ Insufficient balance. Available: "
+            f"৳{fresh.balance_bdt:.2f}.",
             reply_markup=input_keyboard,
+            parse_mode="HTML",
+        )
+        return
+
+    # Zero-trust: never trust FSM account data; always read the bound wallet
+    # immediately before creating the withdrawal row.
+    wallet = await wallet_repo.get_wallet(session, user.telegram_id, method)
+    if wallet is None:
+        await state.clear()
+        await message.answer(
+            f"⚠️ Please set your <b>{esc(method)}</b> wallet first before "
+            "withdrawing.",
+            reply_markup=withdraw_missing_wallet_keyboard(method),
             parse_mode="HTML",
         )
         return
@@ -422,7 +331,7 @@ async def withdraw_amount_input(
         session,
         user_id=user.telegram_id,
         method=method,
-        account_info=account,
+        account_info=wallet.wallet_address,
         amount_bdt=amount,
         min_withdraw_bdt=settings.min_withdraw_bdt,
     )
@@ -452,6 +361,14 @@ async def withdraw_amount_input(
                 "⚠️ <b>This withdrawal method is no longer available.</b> "
                 "Please choose another method."
             )
+        elif error == ERR_WALLET_NOT_SET:
+            await state.clear()
+            await message.answer(
+                f"⚠️ Please set your <b>{esc(method)}</b> wallet first.",
+                reply_markup=withdraw_missing_wallet_keyboard(method),
+                parse_mode="HTML",
+            )
+            return
         else:
             text = "⚠️ Could not create the withdrawal request. Please try again."
         await message.answer(text, reply_markup=input_keyboard, parse_mode="HTML")
