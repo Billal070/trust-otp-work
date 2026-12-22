@@ -42,18 +42,16 @@ from app.admin_bot.constants import (
     CB_FJ_TOGGLE_PREFIX,
     CB_FJ_VIEW_PREFIX,
     CB_FORCE_JOIN,
-    CB_PANEL_ADD,
-    CB_PANEL_DELETE_CONFIRM_PREFIX,
-    CB_PANEL_DELETE_PREFIX,
-    CB_PANEL_EDIT_KEY_PREFIX,
-    CB_PANEL_EDIT_URL_PREFIX,
-    CB_PANEL_NEW_PROVIDER_PREFIX,
+    CB_PANELS,
+    CB_PANELS_BD,
+    CB_PANEL_CONTROL_PREFIX,
+    CB_PANEL_KEY_PREFIX,
+    CB_PANEL_REMOVE_CONFIRM_PREFIX,
+    CB_PANEL_REMOVE_PREFIX,
     CB_PANEL_SYNC_ALL,
     CB_PANEL_SYNC_PREFIX,
     CB_PANEL_TEST_PREFIX,
     CB_PANEL_TOGGLE_PREFIX,
-    CB_PANEL_VIEW_PREFIX,
-    CB_PANELS,
     CB_BONUS_EDIT_PREFIX,
     CB_BONUS_SETTINGS,
     CB_BONUS_TOGGLE_PREFIX,
@@ -1261,48 +1259,78 @@ def force_join_cancel_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def panels_overview_keyboard(panels: Sequence) -> InlineKeyboardMarkup:
+def manage_panels_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button("Bangladesh Panels", CB_PANELS_BD, "success"),
+                _button("Sync All", CB_PANEL_SYNC_ALL, "primary"),
+            ],
+            [back_button(CB_SETTINGS)],
+        ]
+    )
+
+
+def bangladesh_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
     from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
 
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            _button("Add Panel", CB_PANEL_ADD, "success"),
-            _button("Sync All", CB_PANEL_SYNC_ALL, "primary"),
-        ]
-    ]
-    panel_buttons = [
-        styled_inline_btn(
-            truncate(f"{panel.name} ({panel.provider_type})", 40),
-            "primary" if panel.is_active else "danger",
-            callback_data=f"{CB_PANEL_VIEW_PREFIX}{panel.id}",
-            icon_custom_emoji_id=(
-                ADMIN_USERS_EMOJI_IDS["active"]
-                if panel.is_active
-                else ADMIN_USERS_EMOJI_IDS["banned"]
-            ),
+    buttons = []
+    for provider_type, display_name, _default_url, panel in entries:
+        configured = panel is not None and bool(
+            (panel.api_key_encrypted or "").strip()
         )
-        for panel in panels
-    ]
-    rows.extend(
-        panel_buttons[index : index + 2]
-        for index in range(0, len(panel_buttons), 2)
-    )
-    rows.append([back_button(CB_SETTINGS)])
+        active = configured and panel.is_active
+        buttons.append(
+            styled_inline_btn(
+                f"{display_name} Control",
+                "primary" if active else "danger",
+                callback_data=f"{CB_PANEL_CONTROL_PREFIX}{provider_type}",
+                icon_custom_emoji_id=(
+                    ADMIN_USERS_EMOJI_IDS["active"]
+                    if active
+                    else ADMIN_USERS_EMOJI_IDS["banned"]
+                ),
+            )
+        )
+    rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
+    rows.append([back_button(CB_PANELS)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def panel_control_keyboard(panel) -> InlineKeyboardMarkup:
+def provider_control_keyboard(panel, provider_type: str) -> InlineKeyboardMarkup:
+    has_key = panel is not None and bool((panel.api_key_encrypted or "").strip())
+    if not has_key:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    _button(
+                        "Set API Key",
+                        f"{CB_PANEL_KEY_PREFIX}{provider_type}",
+                        "success",
+                    )
+                ],
+                [back_button(CB_PANELS_BD)],
+            ]
+        )
     toggle = (
-        _button(
-            "Turn OFF", f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}", "danger"
-        )
+        _button("Turn OFF", f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}", "danger")
         if panel.is_active
-        else _button(
-            "Turn ON", f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}", "success"
-        )
+        else _button("Turn ON", f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}", "success")
     )
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [
+                _button(
+                    "Edit API Key",
+                    f"{CB_PANEL_KEY_PREFIX}{provider_type}",
+                    "success",
+                ),
+                _button(
+                    "Remove Key",
+                    f"{CB_PANEL_REMOVE_PREFIX}{provider_type}",
+                    "danger",
+                ),
+            ],
             [
                 toggle,
                 _button(
@@ -1316,62 +1344,43 @@ def panel_control_keyboard(panel) -> InlineKeyboardMarkup:
                     "Sync Numbers",
                     f"{CB_PANEL_SYNC_PREFIX}{panel.id}",
                     "primary",
-                ),
-                _button(
-                    "Edit URL",
-                    f"{CB_PANEL_EDIT_URL_PREFIX}{panel.id}",
-                    "primary",
-                ),
+                )
             ],
-            [
-                _button(
-                    "Edit API Key",
-                    f"{CB_PANEL_EDIT_KEY_PREFIX}{panel.id}",
-                    "primary",
-                ),
-                _button(
-                    "Delete Panel",
-                    f"{CB_PANEL_DELETE_PREFIX}{panel.id}",
-                    "danger",
-                ),
-            ],
-            [back_button(CB_PANELS)],
+            [back_button(CB_PANELS_BD)],
         ]
     )
 
 
-def panel_delete_confirm_keyboard(panel_id: int) -> InlineKeyboardMarkup:
+def panel_remove_confirm_keyboard(provider_type: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 _button(
-                    "Confirm Delete",
-                    f"{CB_PANEL_DELETE_CONFIRM_PREFIX}{panel_id}",
+                    "Confirm Remove",
+                    f"{CB_PANEL_REMOVE_CONFIRM_PREFIX}{provider_type}",
                     "danger",
                 ),
-                _button("Cancel", f"{CB_PANEL_VIEW_PREFIX}{panel_id}", "primary"),
+                _button(
+                    "Cancel",
+                    f"{CB_PANEL_CONTROL_PREFIX}{provider_type}",
+                    "primary",
+                ),
             ]
         ]
     )
 
 
-def panel_provider_keyboard(provider_types: Sequence[str]) -> InlineKeyboardMarkup:
-    buttons = [
-        _button(
-            provider_type,
-            f"{CB_PANEL_NEW_PROVIDER_PREFIX}{provider_type}",
-            "primary",
-        )
-        for provider_type in provider_types
-    ]
-    rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
-    rows.append([_button("Cancel", CB_PANELS, "danger")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def panel_cancel_keyboard() -> InlineKeyboardMarkup:
+def panel_key_cancel_keyboard(provider_type: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[_button("Cancel", CB_PANELS, "danger")]]
+        inline_keyboard=[
+            [
+                _button(
+                    "Cancel",
+                    f"{CB_PANEL_CONTROL_PREFIX}{provider_type}",
+                    "danger",
+                )
+            ]
+        ]
     )
 
 

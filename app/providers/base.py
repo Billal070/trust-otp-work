@@ -42,6 +42,9 @@ class ConnectionTestResult:
 class BasePanelProvider(ABC):
     """One adapter per panel provider type (Lamix, HadiSms, ...)."""
 
+    display_name: str = ""
+    default_base_url: str = ""
+
     def __init__(
         self,
         *,

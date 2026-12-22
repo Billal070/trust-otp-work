@@ -48,6 +48,9 @@ def _parse_iso(value: str) -> datetime:
 
 @register_provider("unixsms")
 class UnixSmsProvider(BasePanelProvider):
+    display_name = "UnixSMS"
+    default_base_url = DEFAULT_BASE_URL
+
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self._api_base = normalize_api_base(self.base_url)

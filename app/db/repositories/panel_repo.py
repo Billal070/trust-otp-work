@@ -31,6 +31,40 @@ async def get(session: AsyncSession, panel_id: int) -> Panel | None:
     return await session.get(Panel, panel_id)
 
 
+async def get_by_provider_type(
+    session: AsyncSession, provider_type: str
+) -> Panel | None:
+    return (
+        await session.scalars(
+            select(Panel)
+            .where(Panel.provider_type == provider_type)
+            .order_by(Panel.id.asc())
+            .limit(1)
+        )
+    ).first()
+
+
+async def set_api_key(
+    session: AsyncSession, panel: Panel, api_key_encrypted: str
+) -> Panel:
+    async with atomic(session):
+        if not (panel.api_key_encrypted or "").strip():
+            panel.is_active = True
+        panel.api_key_encrypted = api_key_encrypted
+        panel.updated_at = utcnow()
+        await session.flush()
+        return panel
+
+
+async def clear_api_key(session: AsyncSession, panel: Panel) -> Panel:
+    async with atomic(session):
+        panel.api_key_encrypted = ""
+        panel.is_active = False
+        panel.updated_at = utcnow()
+        await session.flush()
+        return panel
+
+
 async def counts(session: AsyncSession) -> tuple[int, int, int]:
     row = (
         await session.execute(

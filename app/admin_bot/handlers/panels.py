@@ -1,10 +1,9 @@
-"""Admin Manage Panels UI (CRUD, test connection, sync)."""
+"""Admin Manage Panels UI (fixed-provider control flow)."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import re
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -12,32 +11,31 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.constants import (
-    CB_PANEL_ADD,
-    CB_PANEL_DELETE_CONFIRM_PREFIX,
-    CB_PANEL_DELETE_PREFIX,
-    CB_PANEL_EDIT_KEY_PREFIX,
-    CB_PANEL_EDIT_URL_PREFIX,
-    CB_PANEL_NEW_PROVIDER_PREFIX,
+    CB_PANEL_CONTROL_PREFIX,
+    CB_PANEL_KEY_PREFIX,
+    CB_PANEL_REMOVE_CONFIRM_PREFIX,
+    CB_PANEL_REMOVE_PREFIX,
     CB_PANEL_SYNC_ALL,
     CB_PANEL_SYNC_PREFIX,
     CB_PANEL_TEST_PREFIX,
     CB_PANEL_TOGGLE_PREFIX,
-    CB_PANEL_VIEW_PREFIX,
     CB_PANELS,
+    CB_PANELS_BD,
 )
 from app.admin_bot.keyboards.inline import (
-    panel_cancel_keyboard,
-    panel_control_keyboard,
-    panel_delete_confirm_keyboard,
-    panel_provider_keyboard,
-    panels_overview_keyboard,
+    bangladesh_panels_keyboard,
+    manage_panels_keyboard,
+    panel_key_cancel_keyboard,
+    panel_remove_confirm_keyboard,
+    provider_control_keyboard,
 )
 from app.admin_bot.states import AdminPanelStates
 from app.bd_time import format_bd_datetime
+from app.config import get_settings
 from app.db.repositories import panel_repo
 from app.providers.registry import (
     get_provider_for_panel,
-    list_supported_provider_types,
+    list_registered_providers,
 )
 from app.security.crypto import decrypt_secret, encrypt_secret
 from app.services.panel_sync import sync_panel_numbers
@@ -47,10 +45,19 @@ from app.utils import esc, truncate
 logger = logging.getLogger(__name__)
 router = Router(name="admin_panels")
 _SYNC_LOCK = asyncio.Lock()
-_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 
 
-def _mask_key(panel) -> str:
+async def _entries(session: AsyncSession) -> list[tuple[str, str, str, object | None]]:
+    rows = []
+    for provider_type, display_name, default_url in list_registered_providers():
+        panel = await panel_repo.get_by_provider_type(session, provider_type)
+        rows.append((provider_type, display_name, default_url, panel))
+    return rows
+
+
+def _masked_key(panel) -> str:
+    if panel is None or not (panel.api_key_encrypted or "").strip():
+        return "Not Set"
     try:
         plain = decrypt_secret(panel.api_key_encrypted)
     except ValueError:
@@ -58,77 +65,111 @@ def _mask_key(panel) -> str:
     return f"****{plain[-4:]}" if len(plain) >= 4 else "****"
 
 
-def _safe_error(error: object, panel) -> str:
-    text = str(error or "unknown error")
-    try:
-        secret = decrypt_secret(panel.api_key_encrypted)
-        if secret:
-            text = text.replace(secret, "***")
-    except ValueError:
-        pass
-    return truncate(text, 120)
+def _effective_url(provider_type: str, default_url: str, panel) -> str:
+    if panel is not None and (panel.base_url or "").strip():
+        return panel.base_url
+    if provider_type == "lamix":
+        return get_settings().lamix_api_base_url
+    return default_url
 
 
-def _overview_text(panels: list, total: int, active: int, inactive: int) -> str:
-    lines = [
-        "🔌 <b>Manage Panels</b>",
-        "━━━━━━━━━━━━━━━━━━━━",
-        f"📦 <b>Total Panels:</b> {total} · ✅ <b>Active:</b> {active} · "
-        f"🔒 <b>Inactive:</b> {inactive}",
-        "",
-    ]
-    if panels:
-        for panel in panels:
-            lines.append(
-                f"{'🟢' if panel.is_active else '🔒'} "
-                f"<b>{esc(panel.name)}</b> · "
-                f"<code>{esc(panel.provider_type)}</code>"
-            )
+def _manage_text(entries) -> str:
+    total = len(entries)
+    configured = sum(
+        1 for _, _, _, panel in entries if panel and (panel.api_key_encrypted or "").strip()
+    )
+    active = sum(
+        1
+        for _, _, _, panel in entries
+        if panel and (panel.api_key_encrypted or "").strip() and panel.is_active
+    )
+    return (
+        "🔌 <b>Manage Panels</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"📦 <b>Providers:</b> {total}\n"
+        f"🔑 <b>Keys set:</b> {configured} · 🟢 <b>Active:</b> {active}"
+    )
+
+
+def _bd_text(entries) -> str:
+    return (
+        "🇧🇩 <b>Bangladesh Panels</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Manage your local API providers below:\n\n"
+        f"📦 <b>{len(entries)}</b> registered provider(s)"
+    )
+
+
+def _control_text(
+    provider_type: str,
+    display_name: str,
+    default_url: str,
+    panel,
+    notice: str | None = None,
+) -> str:
+    has_key = panel is not None and bool((panel.api_key_encrypted or "").strip())
+    if has_key:
+        status = "🟢 <b>Active</b>" if panel.is_active else "🔒 <b>OFF</b>"
     else:
-        lines.append("<i>No panels configured.</i>")
-    return "\n".join(lines)
-
-
-def _card_text(panel, notice: str | None = None) -> str:
-    status = "🟢 <b>Active</b>" if panel.is_active else "🔒 <b>OFF</b>"
-    cursor = truncate(panel.poll_cursor or "None", 32)
+        status = "🔒 <b>Not Set</b>"
+    updated = (
+        esc(format_bd_datetime(panel.updated_at))
+        if panel is not None
+        else "Not configured yet"
+    )
+    cursor = truncate(panel.poll_cursor or "None", 32) if panel else "None"
     lines = [
-        f"🔌 <b>Panel:</b> {esc(panel.name)}",
+        f"🔌 <b>{esc(display_name)} Control Panel</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        f"🧩 <b>Provider:</b> <code>{esc(panel.provider_type)}</code>",
         f"📌 <b>Status:</b> {status}",
-        f"🌐 <b>Base URL:</b> <code>{esc(panel.base_url)}</code>",
-        f"🔑 <b>API Key:</b> <code>{_mask_key(panel)}</code>",
+        f"🔑 <b>API Key:</b> <code>{_masked_key(panel)}</code>",
+        f"🌐 <b>Base URL:</b> "
+        f"<code>{esc(_effective_url(provider_type, default_url, panel))}</code>",
         f"🎚️ <b>Poll Cursor:</b> <code>{esc(cursor)}</code>",
-        f"🕒 <b>Updated:</b> {esc(format_bd_datetime(panel.updated_at))}",
+        f"🕒 <b>Updated:</b> {updated}",
     ]
     if notice:
         lines.extend(["", notice])
     return "\n".join(lines)
 
 
-async def _show_overview(
-    call: CallbackQuery, session: AsyncSession, notice: str | None = None
-) -> None:
-    panels = await panel_repo.list_panels(session)
-    total, active, inactive = await panel_repo.counts(session)
-    text = _overview_text(panels, total, active, inactive)
+async def _show_manage(call: CallbackQuery, session: AsyncSession, notice=None):
+    entries = await _entries(session)
+    text = _manage_text(entries)
     if notice:
         text = f"{notice}\n\n{text}"
-    await safe_edit(call, text, panels_overview_keyboard(panels))
+    await safe_edit(call, text, manage_panels_keyboard())
 
 
-async def _show_card(
+async def _show_bd(call: CallbackQuery, session: AsyncSession, notice=None):
+    entries = await _entries(session)
+    text = _bd_text(entries)
+    if notice:
+        text = f"{notice}\n\n{text}"
+    await safe_edit(call, text, bangladesh_panels_keyboard(entries))
+
+
+async def _show_control(
     call: CallbackQuery,
     session: AsyncSession,
-    panel_id: int,
+    provider_type: str,
     notice: str | None = None,
-) -> None:
-    panel = await panel_repo.get(session, panel_id)
-    if panel is None:
-        await answer_callback(call, "⚠️ Panel not found.", show_alert=True)
+):
+    entries = await _entries(session)
+    match = next(
+        (entry for entry in entries if entry[0] == provider_type), None
+    )
+    if match is None:
+        await answer_callback(call, "⚠️ Unknown provider.", show_alert=True)
         return
-    await safe_edit(call, _card_text(panel, notice), panel_control_keyboard(panel))
+    _, display_name, default_url, panel = match
+    await safe_edit(
+        call,
+        _control_text(
+            provider_type, display_name, default_url, panel, notice
+        ),
+        provider_control_keyboard(panel, provider_type),
+    )
 
 
 @router.callback_query(F.data == CB_PANELS)
@@ -136,103 +177,89 @@ async def cb_panels(
     call: CallbackQuery, state: FSMContext, session: AsyncSession
 ) -> None:
     await state.clear()
-    await _show_overview(call, session)
+    await _show_manage(call, session)
     await answer_callback(call)
 
 
-@router.callback_query(F.data == CB_PANEL_ADD)
-async def cb_add_panel(call: CallbackQuery, state: FSMContext) -> None:
+@router.callback_query(F.data == CB_PANELS_BD)
+async def cb_bangladesh_panels(
+    call: CallbackQuery, state: FSMContext, session: AsyncSession
+) -> None:
     await state.clear()
-    await safe_edit(
-        call,
-        "➕ <b>Add Panel</b>\n\nSelect a provider type:",
-        panel_provider_keyboard(list_supported_provider_types()),
-    )
+    await _show_bd(call, session)
     await answer_callback(call)
 
 
-@router.callback_query(F.data.startswith(CB_PANEL_NEW_PROVIDER_PREFIX))
-async def cb_new_provider(call: CallbackQuery, state: FSMContext) -> None:
-    provider_type = (call.data or "")[len(CB_PANEL_NEW_PROVIDER_PREFIX) :]
+@router.callback_query(F.data.startswith(CB_PANEL_CONTROL_PREFIX))
+async def cb_provider_control(
+    call: CallbackQuery, state: FSMContext, session: AsyncSession
+) -> None:
+    provider_type = (call.data or "")[len(CB_PANEL_CONTROL_PREFIX) :]
     await state.clear()
-    await state.set_state(AdminPanelStates.adding_name)
+    await _show_control(call, session, provider_type)
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_PANEL_KEY_PREFIX))
+async def cb_set_key(
+    call: CallbackQuery, state: FSMContext, session: AsyncSession
+) -> None:
+    provider_type = (call.data or "")[len(CB_PANEL_KEY_PREFIX) :]
+    entries = await _entries(session)
+    match = next((entry for entry in entries if entry[0] == provider_type), None)
+    if match is None:
+        await answer_callback(call, "⚠️ Unknown provider.", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(AdminPanelStates.setting_key)
     await state.update_data(panel_provider_type=provider_type)
     await safe_edit(
         call,
-        f"➕ <b>Add Panel · {esc(provider_type)}</b>\n\n"
-        "Send the <b>Panel Name</b> (2–60 characters).",
-        panel_cancel_keyboard(),
+        f"🔑 Send the API key for <b>{esc(match[1])}</b>.\n"
+        "It will be deleted from chat immediately and stored encrypted.",
+        panel_key_cancel_keyboard(provider_type),
     )
     await answer_callback(call)
 
 
-@router.message(AdminPanelStates.adding_name, ~F.text.startswith("/"))
-async def add_name_input(
-    message: Message, state: FSMContext, session: AsyncSession
-) -> None:
-    name = (message.text or "").strip()
-    if not 2 <= len(name) <= 60:
-        await message.answer(
-            "❌ Send a panel name between 2 and 60 characters.",
-            reply_markup=panel_cancel_keyboard(),
-        )
-        return
-    if await panel_repo.name_exists(session, name):
-        await message.answer(
-            "❌ A panel with that name already exists.",
-            reply_markup=panel_cancel_keyboard(),
-        )
-        return
-    await state.update_data(panel_name=name)
-    await state.set_state(AdminPanelStates.adding_url)
-    await message.answer(
-        "🌐 Send the <b>Base URL</b> (http:// or https://).",
-        reply_markup=panel_cancel_keyboard(),
-    )
-
-
-@router.message(AdminPanelStates.adding_url, ~F.text.startswith("/"))
-async def add_url_input(message: Message, state: FSMContext) -> None:
-    url = (message.text or "").strip()
-    if not _URL_RE.match(url):
-        await message.answer(
-            "❌ Invalid URL. It must start with http:// or https://.",
-            reply_markup=panel_cancel_keyboard(),
-        )
-        return
-    await state.update_data(panel_base_url=url)
-    await state.set_state(AdminPanelStates.adding_api_key)
-    await message.answer(
-        "🔑 Send the <b>API Key</b>. It will be deleted from chat "
-        "immediately and stored encrypted.",
-        reply_markup=panel_cancel_keyboard(),
-    )
-
-
-@router.message(AdminPanelStates.adding_api_key, ~F.text.startswith("/"))
-async def add_api_key_input(
+@router.message(AdminPanelStates.setting_key, ~F.text.startswith("/"))
+async def key_input(
     message: Message, state: FSMContext, session: AsyncSession
 ) -> None:
     api_key = (message.text or "").strip()
     try:
         await message.delete()
-    except Exception:  # noqa: BLE001 - never block on chat deletion
+    except Exception:  # noqa: BLE001
         pass
+    data = await state.get_data()
+    provider_type = str(data.get("panel_provider_type") or "")
+    entries = await _entries(session)
+    match = next((entry for entry in entries if entry[0] == provider_type), None)
+    if match is None:
+        await state.clear()
+        await message.answer("⚠️ Session expired. Open Panels again.")
+        return
     if not api_key:
         await message.answer(
             "❌ API key cannot be empty.",
-            reply_markup=panel_cancel_keyboard(),
+            reply_markup=panel_key_cancel_keyboard(provider_type),
         )
         return
-    data = await state.get_data()
-    panel = await panel_repo.create(
-        session,
-        name=str(data.get("panel_name")),
-        provider_type=str(data.get("panel_provider_type")),
-        base_url=str(data.get("panel_base_url")),
-        api_key_encrypted=encrypt_secret(api_key),
-    )
+
+    _, display_name, default_url, panel = match
+    encrypted = encrypt_secret(api_key)
+    if panel is None:
+        panel = await panel_repo.create(
+            session,
+            name=display_name,
+            provider_type=provider_type,
+            base_url=_effective_url(provider_type, default_url, None),
+            api_key_encrypted=encrypted,
+        )
+    else:
+        panel = await panel_repo.set_api_key(session, panel, encrypted)
     await state.clear()
+
     provider = None
     try:
         provider = get_provider_for_panel(panel)
@@ -240,31 +267,52 @@ async def add_api_key_input(
         notice = (
             f"✅ Connected ({result.latency_ms}ms)"
             if result.ok
-            else f"⚠️ Failed: {esc(_safe_error(result.message, panel))}"
+            else f"⚠️ Key saved — test failed: {esc(truncate(result.message, 120))}"
         )
     except Exception as exc:  # noqa: BLE001
-        notice = f"⚠️ Failed: {esc(_safe_error(exc, panel))}"
+        notice = f"⚠️ Key saved — test failed: {esc(truncate(str(exc), 120))}"
     finally:
         if provider is not None:
             try:
                 await provider.close()
             except Exception:  # noqa: BLE001
                 logger.debug("Provider close failed", exc_info=True)
+
     await message.answer(
-        _card_text(panel, notice), reply_markup=panel_control_keyboard(panel)
+        _control_text(
+            provider_type, display_name, default_url, panel, notice
+        ),
+        reply_markup=provider_control_keyboard(panel, provider_type),
     )
 
 
-@router.callback_query(F.data.startswith(CB_PANEL_VIEW_PREFIX))
-async def cb_view_panel(
+@router.callback_query(F.data.startswith(CB_PANEL_REMOVE_PREFIX))
+async def cb_remove_key(
     call: CallbackQuery, state: FSMContext, session: AsyncSession
 ) -> None:
-    raw = (call.data or "")[len(CB_PANEL_VIEW_PREFIX) :]
-    if not raw.isdigit():
-        await answer_callback(call, "⚠️ Invalid panel ID.", show_alert=True)
-        return
+    provider_type = (call.data or "")[len(CB_PANEL_REMOVE_PREFIX) :]
     await state.clear()
-    await _show_card(call, session, int(raw))
+    await safe_edit(
+        call,
+        f"🗑️ Remove the API key for <b>{esc(provider_type)}</b>?\n\n"
+        "The panel row, cursor and number/OTP references are kept.",
+        panel_remove_confirm_keyboard(provider_type),
+    )
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_PANEL_REMOVE_CONFIRM_PREFIX))
+async def cb_remove_key_confirm(
+    call: CallbackQuery, state: FSMContext, session: AsyncSession
+) -> None:
+    provider_type = (call.data or "")[len(CB_PANEL_REMOVE_CONFIRM_PREFIX) :]
+    await state.clear()
+    panel = await panel_repo.get_by_provider_type(session, provider_type)
+    if panel is None:
+        await answer_callback(call, "⚠️ Panel not configured.", show_alert=True)
+        return
+    await panel_repo.clear_api_key(session, panel)
+    await _show_control(call, session, provider_type, "🔒 API key removed.")
     await answer_callback(call)
 
 
@@ -277,11 +325,17 @@ async def cb_toggle_panel(
         await answer_callback(call, "⚠️ Invalid panel ID.", show_alert=True)
         return
     await state.clear()
-    panel = await panel_repo.toggle_active(session, int(raw))
+    panel = await panel_repo.get(session, int(raw))
     if panel is None:
         await answer_callback(call, "⚠️ Panel not found.", show_alert=True)
         return
-    await _show_card(call, session, panel.id)
+    if not (panel.api_key_encrypted or "").strip() and not panel.is_active:
+        await answer_callback(
+            call, "Please set an API key first.", show_alert=True
+        )
+        return
+    panel = await panel_repo.toggle_active(session, panel.id)
+    await _show_control(call, session, panel.provider_type)
     await answer_callback(
         call, "✅ Panel activated." if panel.is_active else "🔒 Panel disabled."
     )
@@ -297,8 +351,10 @@ async def cb_test_panel(
         return
     await state.clear()
     panel = await panel_repo.get(session, int(raw))
-    if panel is None:
-        await answer_callback(call, "⚠️ Panel not found.", show_alert=True)
+    if panel is None or not (panel.api_key_encrypted or "").strip():
+        await answer_callback(
+            call, "Please set an API key first.", show_alert=True
+        )
         return
     provider = None
     try:
@@ -307,10 +363,10 @@ async def cb_test_panel(
         toast = (
             f"Connected ({result.latency_ms}ms)"
             if result.ok
-            else f"Failed: {_safe_error(result.message, panel)}"
+            else f"Failed: {truncate(result.message, 100)}"
         )
     except Exception as exc:  # noqa: BLE001
-        toast = f"Failed: {_safe_error(exc, panel)}"
+        toast = f"Failed: {truncate(str(exc), 100)}"
     finally:
         if provider is not None:
             try:
@@ -330,23 +386,23 @@ async def cb_sync_panel(
         return
     await state.clear()
     panel = await panel_repo.get(session, int(raw))
-    if panel is None:
-        await answer_callback(call, "⚠️ Panel not found.", show_alert=True)
+    if panel is None or not (panel.api_key_encrypted or "").strip():
+        await answer_callback(
+            call, "Please set an API key first.", show_alert=True
+        )
         return
     if _SYNC_LOCK.locked():
         await answer_callback(call, "⏳ Sync already running.")
         return
     async with _SYNC_LOCK:
         synced, error = await sync_panel_numbers(panel, session)
-    await _show_card(
+    await _show_control(
         call,
         session,
-        panel.id,
-        (
-            f"❌ Sync failed: {esc(_safe_error(error, panel))}"
-            if error
-            else f"✅ Synced {synced} number(s)."
-        ),
+        panel.provider_type,
+        f"❌ Sync failed: {esc(truncate(error, 100))}"
+        if error
+        else f"✅ Synced {synced} number(s).",
     )
     await answer_callback(call, "✅ Sync complete." if not error else "❌ Sync failed.")
 
@@ -360,151 +416,30 @@ async def cb_sync_all(
         await answer_callback(call, "⏳ Sync already running.")
         return
     async with _SYNC_LOCK:
-        panels = await panel_repo.list_active(session)
+        panels = [
+            panel
+            for panel in await panel_repo.list_active(session)
+            if (panel.api_key_encrypted or "").strip()
+        ]
+        if not panels:
+            await answer_callback(
+                call,
+                "No active panels have API keys set.",
+                show_alert=True,
+            )
+            return
         results = []
         for panel in panels:
             synced, error = await sync_panel_numbers(panel, session)
             results.append(
                 f"{panel.name}: "
                 + (
-                    f"❌ {truncate(_safe_error(error, panel), 32)}"
+                    f"❌ {truncate(error, 30)}"
                     if error
                     else f"+{synced} synced"
                 )
             )
-    await _show_overview(
-        call,
-        session,
-        "🔄 <b>Sync All</b>\n" + "\n".join(results),
+    await _show_manage(
+        call, session, "🔄 <b>Sync All</b>\n" + "\n".join(results)
     )
     await answer_callback(call, "✅ Sync All finished.")
-
-
-@router.callback_query(F.data.startswith(CB_PANEL_EDIT_URL_PREFIX))
-async def cb_edit_url(
-    call: CallbackQuery, state: FSMContext, session: AsyncSession
-) -> None:
-    raw = (call.data or "")[len(CB_PANEL_EDIT_URL_PREFIX) :]
-    if not raw.isdigit():
-        await answer_callback(call, "⚠️ Invalid panel ID.", show_alert=True)
-        return
-    await state.clear()
-    await state.set_state(AdminPanelStates.editing_url)
-    await state.update_data(panel_id=int(raw))
-    await safe_edit(
-        call,
-        "🌐 Send the new Base URL (http:// or https://).",
-        panel_cancel_keyboard(),
-    )
-    await answer_callback(call)
-
-
-@router.message(AdminPanelStates.editing_url, ~F.text.startswith("/"))
-async def edit_url_input(
-    message: Message, state: FSMContext, session: AsyncSession
-) -> None:
-    url = (message.text or "").strip()
-    if not _URL_RE.match(url):
-        await message.answer(
-            "❌ Invalid URL. It must start with http:// or https://.",
-            reply_markup=panel_cancel_keyboard(),
-        )
-        return
-    data = await state.get_data()
-    panel = await panel_repo.update_fields(
-        session, int(data.get("panel_id")), base_url=url
-    )
-    await state.clear()
-    if panel is not None:
-        await message.answer(
-            _card_text(panel, "✅ Base URL updated."),
-            reply_markup=panel_control_keyboard(panel),
-        )
-
-
-@router.callback_query(F.data.startswith(CB_PANEL_EDIT_KEY_PREFIX))
-async def cb_edit_key(
-    call: CallbackQuery, state: FSMContext, session: AsyncSession
-) -> None:
-    raw = (call.data or "")[len(CB_PANEL_EDIT_KEY_PREFIX) :]
-    if not raw.isdigit():
-        await answer_callback(call, "⚠️ Invalid panel ID.", show_alert=True)
-        return
-    await state.clear()
-    await state.set_state(AdminPanelStates.editing_key)
-    await state.update_data(panel_id=int(raw))
-    await safe_edit(
-        call,
-        "🔑 Send the new API Key. It will be deleted from chat immediately.",
-        panel_cancel_keyboard(),
-    )
-    await answer_callback(call)
-
-
-@router.message(AdminPanelStates.editing_key, ~F.text.startswith("/"))
-async def edit_key_input(
-    message: Message, state: FSMContext, session: AsyncSession
-) -> None:
-    api_key = (message.text or "").strip()
-    try:
-        await message.delete()
-    except Exception:  # noqa: BLE001
-        pass
-    if not api_key:
-        await message.answer(
-            "❌ API key cannot be empty.",
-            reply_markup=panel_cancel_keyboard(),
-        )
-        return
-    data = await state.get_data()
-    panel = await panel_repo.update_fields(
-        session,
-        int(data.get("panel_id")),
-        api_key_encrypted=encrypt_secret(api_key),
-    )
-    await state.clear()
-    if panel is not None:
-        await message.answer(
-            _card_text(panel, "✅ API key updated."),
-            reply_markup=panel_control_keyboard(panel),
-        )
-
-
-@router.callback_query(F.data.startswith(CB_PANEL_DELETE_PREFIX))
-async def cb_delete_panel(
-    call: CallbackQuery, state: FSMContext, session: AsyncSession
-) -> None:
-    raw = (call.data or "")[len(CB_PANEL_DELETE_PREFIX) :]
-    if not raw.isdigit():
-        await answer_callback(call, "⚠️ Invalid panel ID.", show_alert=True)
-        return
-    await state.clear()
-    panel = await panel_repo.get(session, int(raw))
-    if panel is None:
-        await answer_callback(call, "⚠️ Panel not found.", show_alert=True)
-        return
-    await safe_edit(
-        call,
-        f"🗑️ <b>Delete {esc(panel.name)}?</b>\n\n"
-        "Numbers and OTP logs will be detached (panel_id = NULL).",
-        panel_delete_confirm_keyboard(panel.id),
-    )
-    await answer_callback(call)
-
-
-@router.callback_query(F.data.startswith(CB_PANEL_DELETE_CONFIRM_PREFIX))
-async def cb_delete_panel_confirm(
-    call: CallbackQuery, state: FSMContext, session: AsyncSession
-) -> None:
-    raw = (call.data or "")[len(CB_PANEL_DELETE_CONFIRM_PREFIX) :]
-    if not raw.isdigit():
-        await answer_callback(call, "⚠️ Invalid panel ID.", show_alert=True)
-        return
-    await state.clear()
-    deleted = await panel_repo.delete(session, int(raw))
-    await _show_overview(
-        call,
-        session,
-        "✅ Panel deleted." if deleted else "⚠️ Panel not found.",
-    )
-    await answer_callback(call)

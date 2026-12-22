@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
 from aiogram.types import Chat, Message, User as TgUser
 
 from app.admin_bot.handlers import panels as panels_handler
@@ -14,13 +12,13 @@ from app.admin_bot.keyboards.inline import (
     settings_keyboard,
 )
 from app.admin_bot.states import AdminPanelStates
-from app.db.models import Panel
+from app.db.models import Number, Panel
+from app.db.repositories import panel_repo
 from app.providers.base import (
     BasePanelProvider,
     ConnectionTestResult,
     PollResult,
 )
-from app.providers.registry import register_provider
 from app.security.crypto import decrypt_secret, encrypt_secret
 from tests.admin_helpers import seed_rows, sqlite_factory
 from tests.helpers import FakeState, make_callback, make_editable_message
@@ -107,102 +105,166 @@ def test_settings_keyboard_is_two_column_grid_with_manage_panels(
 
 
 @pytest.mark.asyncio
-async def test_manage_panels_overview_and_control_card_masks_key() -> None:
+async def test_manage_panels_flow_and_control_card_masks_key() -> None:
     async with sqlite_factory() as factory:
-        await seed_rows(factory, _panel(1, "Lamix", True), _panel(2, "Backup", False))
+        await seed_rows(factory, _panel(1, "Lamix", True))
         async with factory() as session:
             msg, edits = make_editable_message(chat_id=111)
             cb, _ = make_callback("adm:panels", user_id=111, message=msg)
             await panels_handler.cb_panels(cb, state=FakeState(), session=session)
             text = edits[-1]["text"]
-            assert "Total Panels:</b> 2" in text
+            assert "Providers:</b> 2" in text
+            assert "Keys set:</b> 1" in text
             assert "Active:</b> 1" in text
-            assert "Inactive:</b> 1" in text
             rows = edits[-1]["reply_markup"].inline_keyboard
+            assert rows[0][0].text == "Bangladesh Panels"
+            assert rows[0][1].text == "Sync All"
+            assert rows[-1][0].icon_custom_emoji_id == "6206505206197261313"
             assert all(len(row) <= 2 for row in rows)
-            assert all(
-                button.style in {"primary", "success", "danger"}
-                for row in rows
-                for button in row
+
+            bd_msg, bd_edits = make_editable_message(chat_id=111)
+            bd_cb, _ = make_callback(
+                "adm:panels:bd", user_id=111, message=bd_msg
             )
+            await panels_handler.cb_bangladesh_panels(
+                bd_cb, state=FakeState(), session=session
+            )
+            labels = [
+                b.text for row in bd_edits[-1]["reply_markup"].inline_keyboard for b in row
+            ]
+            assert "Lamix Control" in labels
+            assert "UnixSMS Control" in labels
+            provider_buttons = {
+                b.text: b
+                for row in bd_edits[-1]["reply_markup"].inline_keyboard[:-1]
+                for b in row
+            }
+            assert provider_buttons["Lamix Control"].style == "primary"
+            assert provider_buttons["Lamix Control"].icon_custom_emoji_id == "6032818167561065310"
+            assert provider_buttons["UnixSMS Control"].style == "danger"
+            assert provider_buttons["UnixSMS Control"].icon_custom_emoji_id == "5296369303661067030"
 
             card_msg, card_edits = make_editable_message(chat_id=111)
             card_cb, _ = make_callback(
-                "adm:panel:view:1", user_id=111, message=card_msg
+                "adm:panel:ctl:lamix", user_id=111, message=card_msg
             )
-            await panels_handler.cb_view_panel(
+            await panels_handler.cb_provider_control(
                 card_cb, state=FakeState(), session=session
             )
             card = card_edits[-1]["text"]
+            assert "Lamix Control Panel" in card
             assert "****1234" in card
             assert "super-secret-key-1234" not in card
             assert "https://panel.test" in card
             assert "cursor-123456789" in card
             assert "BD" in card
-            card_rows = card_edits[-1]["reply_markup"].inline_keyboard
-            assert all(len(row) <= 2 for row in card_rows)
+            card_labels = [
+                b.text for row in card_edits[-1]["reply_markup"].inline_keyboard for b in row
+            ]
+            for expected in ["Edit API Key", "Remove Key", "Turn OFF", "Test Connection", "Sync Numbers", "Back"]:
+                assert expected in card_labels
+            assert "Edit URL" not in card_labels
+            assert "Delete Panel" not in card_labels
             assert all(
-                button.style in {"primary", "success", "danger"}
-                for row in card_rows
-                for button in row
+                b.style in {"primary", "success", "danger"}
+                for row in card_edits[-1]["reply_markup"].inline_keyboard
+                for b in row
             )
+
+            unset_msg, unset_edits = make_editable_message(chat_id=111)
+            unset_cb, _ = make_callback(
+                "adm:panel:ctl:unixsms", user_id=111, message=unset_msg
+            )
+            await panels_handler.cb_provider_control(
+                unset_cb, state=FakeState(), session=session
+            )
+            unset_text = unset_edits[-1]["text"]
+            assert "Not Set" in unset_text
+            unset_labels = [
+                b.text for row in unset_edits[-1]["reply_markup"].inline_keyboard for b in row
+            ]
+            assert "Set API Key" in unset_labels
+            assert "Back" in unset_labels
 
 
 @pytest.mark.asyncio
-async def test_add_panel_fsm_deletes_key_encrypts_and_tests(monkeypatch) -> None:
-    register_provider("dummy_panel")(_DummyPanelProvider)
+async def test_set_and_remove_key_with_empty_key_guards(monkeypatch) -> None:
     _DummyPanelProvider.instances.clear()
+
+    def fake_provider(panel):
+        return _DummyPanelProvider(
+            panel_id=panel.id,
+            name=panel.name,
+            base_url=panel.base_url,
+            api_key="dummy",
+        )
+
+    monkeypatch.setattr(panels_handler, "get_provider_for_panel", fake_provider)
     async with sqlite_factory() as factory:
         async with factory() as session:
             state = FakeState()
-            add_msg, add_edits = make_editable_message(chat_id=111)
-            add_cb, _ = make_callback(
-                "adm:panel:add", user_id=111, message=add_msg
+            key_menu_msg, _ = make_editable_message(chat_id=111)
+            key_menu_cb, _ = make_callback(
+                "adm:panel:key:unixsms", user_id=111, message=key_menu_msg
             )
-            await panels_handler.cb_add_panel(add_cb, state=state)
-            provider_callbacks = [
-                b.callback_data
-                for row in add_edits[-1]["reply_markup"].inline_keyboard
-                for b in row
-                if b.callback_data
-            ]
-            assert "adm:panel:new:lamix" in provider_callbacks
-            assert "adm:panel:new:dummy_panel" in provider_callbacks
+            await panels_handler.cb_set_key(key_menu_cb, state=state, session=session)
+            assert state.state == AdminPanelStates.setting_key
 
-            select_msg, _ = make_editable_message(chat_id=111)
-            select_cb, _ = make_callback(
-                "adm:panel:new:dummy_panel", user_id=111, message=select_msg
-            )
-            await panels_handler.cb_new_provider(select_cb, state=state)
-            assert state.state == AdminPanelStates.adding_name
-
-            name_msg, _ = (lambda: (SimpleNamespace(text="Dummy Panel", answer=lambda *a, **k: _none()), None))()
-            await panels_handler.add_name_input(name_msg, state=state, session=session)
-            assert state.state == AdminPanelStates.adding_url
-
-            bad_url = SimpleNamespace(text="not-a-url", answer=lambda *a, **k: _none())
-            await panels_handler.add_url_input(bad_url, state=state)
-            assert state.state == AdminPanelStates.adding_url
-
-            good_url = SimpleNamespace(text="https://dummy.test", answer=lambda *a, **k: _none())
-            await panels_handler.add_url_input(good_url, state=state)
-            assert state.state == AdminPanelStates.adding_api_key
-
-            key_message, deleted = _deletable_message("my-new-secret-key")
-            await panels_handler.add_api_key_input(
-                key_message, state=state, session=session
-            )
+            key_message, deleted = _deletable_message("my-new-secret-key-1234")
+            await panels_handler.key_input(key_message, state=state, session=session)
             assert deleted == [True]
-            panel = (
-                await session.scalars(
-                    select(Panel).where(Panel.name == "Dummy Panel")
-                )
-            ).one()
-            assert panel.api_key_encrypted != "my-new-secret-key"
-            assert decrypt_secret(panel.api_key_encrypted) == "my-new-secret-key"
+            panel = await panel_repo.get_by_provider_type(session, "unixsms")
+            assert panel is not None
+            assert panel.api_key_encrypted != "my-new-secret-key-1234"
+            assert decrypt_secret(panel.api_key_encrypted) == "my-new-secret-key-1234"
+            assert panel.is_active is True
             assert _DummyPanelProvider.instances[-1].tested is True
             assert _DummyPanelProvider.instances[-1].closed is True
 
+            # Keep cursor and existing number FK when removing the key.
+            panel.poll_cursor = "keep-me"
+            session.add(
+                Number(
+                    id=50,
+                    msisdn="8801700000050",
+                    range_name="Keep",
+                    range_id="keep",
+                    status="available",
+                    panel_id=panel.id,
+                )
+            )
+            await session.commit()
 
-async def _none():
-    return None
+            remove_msg, _ = make_editable_message(chat_id=111)
+            remove_cb, _ = make_callback(
+                "adm:panel:rm:unixsms", user_id=111, message=remove_msg
+            )
+            await panels_handler.cb_remove_key(remove_cb, state=FakeState(), session=session)
+            confirm_msg, confirm_edits = make_editable_message(chat_id=111)
+            confirm_cb, _ = make_callback(
+                "adm:panel:rmok:unixsms", user_id=111, message=confirm_msg
+            )
+            await panels_handler.cb_remove_key_confirm(
+                confirm_cb, state=FakeState(), session=session
+            )
+            panel = await panel_repo.get_by_provider_type(session, "unixsms")
+            assert panel.api_key_encrypted == ""
+            assert panel.is_active is False
+            assert panel.poll_cursor == "keep-me"
+            assert (await session.get(Number, 50)).panel_id == panel.id
+            assert "Not Set" in confirm_edits[-1]["text"]
+
+            with pytest.raises(ValueError):
+                from app.providers.registry import get_provider_for_panel as real_get
+
+                real_get(panel)
+
+            toggle_msg, _ = make_editable_message(chat_id=111)
+            toggle_cb, toggle_answered = make_callback(
+                f"adm:panel:t:{panel.id}", user_id=111, message=toggle_msg
+            )
+            await panels_handler.cb_toggle_panel(
+                toggle_cb, state=FakeState(), session=session
+            )
+            assert toggle_answered[-1]["show_alert"] is True
+            assert "Please set an API key first." in toggle_answered[-1]["text"]

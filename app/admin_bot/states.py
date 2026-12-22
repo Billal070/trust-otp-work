@@ -40,11 +40,7 @@ class AdminWithdrawStates(StatesGroup):
 
 
 class AdminPanelStates(StatesGroup):
-    adding_name = State()
-    adding_url = State()
-    adding_api_key = State()
-    editing_url = State()
-    editing_key = State()
+    setting_key = State()
 
 
 class AdminForceJoinStates(StatesGroup):

@@ -128,8 +128,13 @@ CB_FJ_BACK = "adm:fj:back"
 
 # Multi-panel management
 CB_PANELS = "adm:panels"
+CB_PANELS_BD = "adm:panels:bd"
 CB_PANEL_ADD = "adm:panel:add"
 CB_PANEL_SYNC_ALL = "adm:panel:syncall"
+CB_PANEL_CONTROL_PREFIX = "adm:panel:ctl:"  # + provider_type
+CB_PANEL_KEY_PREFIX = "adm:panel:key:"  # + provider_type
+CB_PANEL_REMOVE_PREFIX = "adm:panel:rm:"  # + provider_type
+CB_PANEL_REMOVE_CONFIRM_PREFIX = "adm:panel:rmok:"  # + provider_type
 CB_PANEL_NEW_PROVIDER_PREFIX = "adm:panel:new:"  # + provider_type
 CB_PANEL_VIEW_PREFIX = "adm:panel:view:"  # + panel id
 CB_PANEL_TOGGLE_PREFIX = "adm:panel:t:"  # + panel id

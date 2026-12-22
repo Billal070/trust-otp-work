@@ -57,6 +57,13 @@ async def poll_all_active_panels(
     providers: dict[int, BasePanelProvider] = {}
     try:
         for panel in panels:
+            if not (panel.api_key_encrypted or "").strip():
+                logger.info(
+                    "Skipping panel without API key panel_id=%s panel=%s",
+                    panel.id,
+                    panel.name,
+                )
+                continue
             try:
                 providers[panel.id] = get_provider_for_panel(panel)
             except Exception:  # noqa: BLE001 - bad panel config is isolated

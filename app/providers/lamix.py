@@ -20,6 +20,8 @@ from app.utils import iso_utc, now_utc, parse_api_time
 
 @register_provider("lamix")
 class LamixProvider(BasePanelProvider):
+    display_name = "Lamix"
+
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self._client = LamixClient(
