@@ -7,7 +7,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, case, delete, func, or_, select, update
+from sqlalchemy import (
+    and_,
+    case,
+    delete,
+    func,
+    literal_column,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -452,7 +461,12 @@ async def upload_numbers(
                         for msisdn in batch
                     ]
                 )
-                .on_conflict_do_nothing(index_elements=[Number.msisdn])
+                .on_conflict_do_nothing(
+                    index_elements=[
+                        literal_column("COALESCE(panel_id, 0)"),
+                        Number.msisdn,
+                    ]
+                )
                 .returning(Number.msisdn)
             )
             result = await session.execute(stmt)
@@ -492,13 +506,14 @@ async def upsert_synced_numbers(
     Existing locked rows keep ``status='locked'`` and their holder. Metadata
     (range name/id) is refreshed so range moves are reflected locally.
     """
-    deduped: dict[str, dict[str, Any]] = {}
+    deduped: dict[tuple[int | None, str], dict[str, Any]] = {}
     for record in records:
         msisdn = normalize_msisdn(record.get("msisdn"))
         if not msisdn:
             continue
         range_id = record.get("range_id")
-        deduped[msisdn] = {
+        record_panel_id = record.get("panel_id")
+        deduped[(record_panel_id, msisdn)] = {
             "msisdn": msisdn,
             "range_name": str(record.get("range_name") or "Unknown Range").strip()
             or "Unknown Range",
@@ -522,7 +537,7 @@ async def upsert_synced_numbers(
         batch = values[start : start + batch_size]
         stmt = pg_insert(Number).values(batch)
         stmt = stmt.on_conflict_do_update(
-            index_elements=[Number.msisdn],
+            index_elements=[literal_column("COALESCE(panel_id, 0)"), Number.msisdn],
             set_={
                 "range_name": stmt.excluded.range_name,
                 "range_id": stmt.excluded.range_id,
@@ -569,7 +584,9 @@ async def upsert_synced_numbers(
         .where(
             stale_scope,
             Number.status != NumberStatus.LOCKED,
-            Number.msisdn.not_in(list(deduped)),
+            Number.msisdn.not_in(
+                [value["msisdn"] for value in deduped.values()]
+            ),
         )
         .values(status=NumberStatus.INACTIVE)
         .execution_options(synchronize_session=False)

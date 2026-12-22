@@ -318,7 +318,7 @@ async def test_multi_panel_worker_routes_otps_from_all_panels(
     async with sqlite_factory() as factory:
         await seed_rows(factory, _panel(1, "A"), _panel(2, "B"))
 
-        async def fake_poll(session, on_otp):
+        async def fake_poll(session, on_otp, **kwargs):
             for panel_id, phone in ((1, "8801711111111"), (2, "8801722222222")):
                 panel = SimpleNamespace(id=panel_id, name=f"Panel {panel_id}")
                 otp = SimpleNamespace(

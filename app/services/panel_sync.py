@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Number
-from app.db.repositories import number_repo, settings_repo
+from app.db.repositories import number_repo, panel_repo, settings_repo
 from app.db.transaction import atomic
 from app.providers.registry import get_provider_for_panel
 from app.services.settings_service import (
@@ -79,6 +79,10 @@ async def sync_panel_numbers(
             updated,
             skipped,
         )
+        panel_repo.record_panel_success(
+            panel, had_activity=bool(records)
+        )
+        await session.commit()
         return PanelSyncResult(
             fetched=len(records),
             added=inserted,
@@ -87,7 +91,21 @@ async def sync_panel_numbers(
         logger.exception(
             "Panel sync failed panel_id=%s panel=%s", panel.id, panel.name
         )
-        return PanelSyncResult(error=str(exc))
+        if hasattr(panel, "consecutive_failures"):
+            panel_repo.record_panel_failure(
+                panel,
+                exc,
+                secrets=(getattr(provider, "_api_key", "") or "",),
+            )
+            try:
+                await session.commit()
+            except Exception:  # noqa: BLE001 - health write is best effort
+                await session.rollback()
+        return PanelSyncResult(
+            error=panel.last_error
+            if hasattr(panel, "last_error") and panel.last_error
+            else str(exc)
+        )
     finally:
         if provider is not None:
             try:

@@ -159,6 +159,16 @@ class Panel(Base):
     )
     poll_cursor: Mapped[str | None] = mapped_column(String(255), nullable=True)
     extra_config: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    consecutive_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_alerted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -184,7 +194,7 @@ class Number(Base):
         nullable=True,
         index=True,
     )
-    msisdn: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    msisdn: Mapped[str] = mapped_column(String(32), nullable=False)
     range_name: Mapped[str] = mapped_column(String(128), nullable=False)
     range_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     service_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -207,6 +217,13 @@ class Number(Base):
         CheckConstraint(
             "status IN ('available', 'locked', 'inactive')",
             name="status_valid",
+        ),
+        Index("ix_numbers_msisdn", "msisdn"),
+        Index(
+            "uq_numbers_panel_msisdn",
+            text("COALESCE(panel_id, 0)"),
+            "msisdn",
+            unique=True,
         ),
         Index("ix_numbers_status", "status"),
         Index("ix_numbers_range_name", "range_name"),

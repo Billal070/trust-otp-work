@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import timezone
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -180,6 +181,23 @@ def _control_text(
         f"🎚️ <b>Poll Cursor:</b> <code>{esc(cursor)}</code>",
         f"🕒 <b>Updated:</b> {updated}",
     ]
+    if panel is None:
+        lines.append("❤️‍🩹 <b>Health:</b> OK · <i>Not configured yet</i>")
+    elif int(getattr(panel, "consecutive_failures", 0) or 0) > 0:
+        lines.append(
+            "❤️‍🩹 <b>Health:</b> Warning "
+            f"({panel.consecutive_failures} fails) — "
+            f"{esc(panel.last_error or 'unknown error')}"
+        )
+    else:
+        last_ok = getattr(panel, "last_success_at", None)
+        suffix = (
+            " · "
+            + last_ok.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            if last_ok is not None
+            else ""
+        )
+        lines.append(f"❤️‍🩹 <b>Health:</b> OK{suffix}")
     if provider_type == "unixsms":
         current_filter = _allocation_filter(panel)
         lines.insert(

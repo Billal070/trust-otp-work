@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Number, OTPLog, Panel, utcnow
 from app.db.transaction import atomic
+from app.security.sanitize import sanitize_panel_error
+
+PANEL_ALERT_FAILURE_THRESHOLD = 3
+PANEL_ALERT_COOLDOWN = timedelta(minutes=30)
+PANEL_HEALTH_WRITE_INTERVAL = timedelta(minutes=5)
+
+
+@dataclass(frozen=True, slots=True)
+class PanelHealthUpdate:
+    alert_needed: bool = False
+    recovered: bool = False
+    wrote_success: bool = False
 
 
 async def count_panels(session: AsyncSession) -> int:
@@ -150,6 +165,64 @@ async def set_cursor(
         if panel is not None:
             panel.poll_cursor = cursor
             panel.updated_at = utcnow()
+
+
+def record_panel_failure(
+    panel: Panel,
+    error: Exception | str,
+    *,
+    secrets: tuple[str, ...] = (),
+    now: datetime | None = None,
+) -> bool:
+    """Update health on failure. Returns True when an alert should be sent."""
+    moment = now or utcnow()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    panel.consecutive_failures = int(panel.consecutive_failures or 0) + 1
+    panel.last_error = sanitize_panel_error(error, secrets)
+    last_alert = panel.last_alerted_at
+    if last_alert is not None and last_alert.tzinfo is None:
+        last_alert = last_alert.replace(tzinfo=timezone.utc)
+    if panel.consecutive_failures >= PANEL_ALERT_FAILURE_THRESHOLD and (
+        last_alert is None or moment - last_alert >= PANEL_ALERT_COOLDOWN
+    ):
+        panel.last_alerted_at = moment
+        return True
+    return False
+
+
+def record_panel_success(
+    panel: Panel,
+    *,
+    had_activity: bool = False,
+    now: datetime | None = None,
+) -> PanelHealthUpdate:
+    """Update health on success with throttled heartbeat writes."""
+    moment = now or utcnow()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    recovering = bool(
+        panel.consecutive_failures or panel.last_error is not None
+    )
+    had_alert = panel.last_alerted_at is not None
+    if recovering:
+        panel.consecutive_failures = 0
+        panel.last_error = None
+        panel.last_alerted_at = None
+        panel.last_success_at = moment
+        return PanelHealthUpdate(recovered=had_alert, wrote_success=True)
+
+    last_success = panel.last_success_at
+    if last_success is not None and last_success.tzinfo is None:
+        last_success = last_success.replace(tzinfo=timezone.utc)
+    if (
+        had_activity
+        or last_success is None
+        or moment - last_success >= PANEL_HEALTH_WRITE_INTERVAL
+    ):
+        panel.last_success_at = moment
+        return PanelHealthUpdate(wrote_success=True)
+    return PanelHealthUpdate()
 
 
 async def delete(session: AsyncSession, panel_id: int) -> bool:

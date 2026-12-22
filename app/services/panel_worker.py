@@ -29,6 +29,8 @@ class MultiPanelWorker:
         otp_poller: OTPPoller,
         otp_interval_seconds: float,
         sync_interval_seconds: int,
+        alert_bot=None,
+        admin_ids: tuple[int, ...] = (),
     ) -> None:
         self._session_factory = session_factory
         self._bot = bot
@@ -36,6 +38,8 @@ class MultiPanelWorker:
         self._otp_poller = otp_poller
         self._otp_interval = max(1.0, float(otp_interval_seconds))
         self._sync_interval = max(60, int(sync_interval_seconds))
+        self._alert_bot = alert_bot or bot
+        self._admin_ids = admin_ids
 
     async def poll_once(self) -> bool:
         """Poll every active panel once. Returns False when no panels exist."""
@@ -64,7 +68,12 @@ class MultiPanelWorker:
                         panel.name,
                     )
 
-            await poll_all_active_panels(session, on_otp)
+            await poll_all_active_panels(
+                session,
+                on_otp,
+                alert_bot=self._alert_bot,
+                admin_ids=self._admin_ids,
+            )
         return True
 
     async def sync_once(self) -> list[tuple[int, int, str | None]]:

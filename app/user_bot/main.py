@@ -124,6 +124,7 @@ async def run_bot(app_settings: Settings | None = None) -> None:
                 otp_poller=poller,
                 otp_interval_seconds=app_settings.otp_poll_interval_seconds,
                 sync_interval_seconds=app_settings.number_sync_interval_seconds,
+                admin_ids=tuple(app_settings.admin_ids),
             )
             background_tasks = [
                 asyncio.create_task(
