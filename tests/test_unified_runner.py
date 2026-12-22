@@ -128,6 +128,9 @@ async def _configure_runner(monkeypatch, app_settings, *, admin_token=None):
     async def fake_seed(session, settings):
         state["seeded"].append(settings)
 
+    async def fake_ensure_panel(session, settings):
+        state["panel_seeded"] = True
+
     async def fake_dispose() -> None:
         state["disposed"] = True
 
@@ -139,6 +142,7 @@ async def _configure_runner(monkeypatch, app_settings, *, admin_token=None):
     monkeypatch.setattr(main_module, "NumberSyncService", fake_number_sync)
     monkeypatch.setattr(main_module, "AsyncSessionLocal", FakeSessionContext)
     monkeypatch.setattr(main_module, "seed_default_settings", fake_seed)
+    monkeypatch.setattr(main_module, "ensure_default_panel", fake_ensure_panel)
     monkeypatch.setattr(main_module, "dispose_engine", fake_dispose)
     return state
 

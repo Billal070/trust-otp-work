@@ -32,6 +32,7 @@ from app.logging_config import configure_logging
 from app.services.lamix_client import LamixClient
 from app.services.number_sync import NumberSyncService
 from app.services.otp_formatting import set_user_bot_username
+from app.services.panel_bootstrap import ensure_default_panel
 from app.services.otp_poller import OTPPoller
 from app.services.settings_service import seed_default_settings
 from app.user_bot.health import start_health_server
@@ -152,6 +153,7 @@ async def run_application(app_settings: Settings | None = None) -> None:
         # skipped; existing (admin-edited) values are never overwritten.
         async with AsyncSessionLocal() as session:
             await seed_default_settings(session, app_settings)
+            await ensure_default_panel(session, app_settings)
 
         await _set_bot_commands(user_bot, USER_COMMANDS, "user bot")
         me = await user_bot.get_me()

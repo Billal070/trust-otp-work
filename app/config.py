@@ -104,6 +104,7 @@ class Settings(BaseSettings):
     otp_poll_overlap_seconds: int = Field(default=15, ge=0, le=600)
     number_sync_interval_seconds: int = Field(default=900, ge=60, le=86400)
     premium_emojis_enabled: bool = True
+    panel_encryption_key: str | None = None
     log_level: str = "INFO"
     port: int | None = None
 

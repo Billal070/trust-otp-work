@@ -144,10 +144,46 @@ class BotSetting(Base):
     )
 
 
+class Panel(Base):
+    __tablename__ = "panels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    provider_type: Mapped[str] = mapped_column(
+        String(50), nullable=False, index=True
+    )
+    base_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    api_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true"), index=True
+    )
+    poll_cursor: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    extra_config: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+        onupdate=utcnow,
+    )
+
+
 class Number(Base):
     __tablename__ = "numbers"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    panel_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("panels.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     msisdn: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     range_name: Mapped[str] = mapped_column(String(128), nullable=False)
     range_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -183,6 +219,12 @@ class OTPLog(Base):
     __tablename__ = "otp_logs"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    panel_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("panels.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     msisdn: Mapped[str] = mapped_column(String(32), nullable=False)
     cli: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
