@@ -441,6 +441,7 @@ async def upsert_synced_numbers(
             or "Unknown Range",
             "range_id": str(range_id).strip() if range_id else None,
             "service_name": record.get("service_name"),
+            "panel_id": record.get("panel_id"),
             "status": (
                 NumberStatus.AVAILABLE
                 if record.get("active", True)
@@ -475,6 +476,13 @@ async def upsert_synced_numbers(
                         Number.service_name,
                     ),
                     else_=stmt.excluded.service_name,
+                ),
+                "panel_id": case(
+                    (
+                        stmt.excluded.panel_id.is_not(None),
+                        stmt.excluded.panel_id,
+                    ),
+                    else_=Number.panel_id,
                 ),
             },
         )

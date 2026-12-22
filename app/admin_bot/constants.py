@@ -126,6 +126,20 @@ CB_FJ_DELETE_PREFIX = "adm:fj:d:"  # + channel id
 CB_FJ_DELETE_CONFIRM_PREFIX = "adm:fj:dk:"  # + channel id
 CB_FJ_BACK = "adm:fj:back"
 
+# Multi-panel management
+CB_PANELS = "adm:panels"
+CB_PANEL_ADD = "adm:panel:add"
+CB_PANEL_SYNC_ALL = "adm:panel:syncall"
+CB_PANEL_NEW_PROVIDER_PREFIX = "adm:panel:new:"  # + provider_type
+CB_PANEL_VIEW_PREFIX = "adm:panel:view:"  # + panel id
+CB_PANEL_TOGGLE_PREFIX = "adm:panel:t:"  # + panel id
+CB_PANEL_TEST_PREFIX = "adm:panel:test:"  # + panel id
+CB_PANEL_SYNC_PREFIX = "adm:panel:sync:"  # + panel id
+CB_PANEL_EDIT_URL_PREFIX = "adm:panel:eu:"  # + panel id
+CB_PANEL_EDIT_KEY_PREFIX = "adm:panel:ek:"  # + panel id
+CB_PANEL_DELETE_PREFIX = "adm:panel:d:"  # + panel id
+CB_PANEL_DELETE_CONFIRM_PREFIX = "adm:panel:dk:"  # + panel id
+
 # Audit (end-to-end OTP test tool)
 CB_AUDIT_EDIT_NUMBER = "adm:audit:num"
 CB_AUDIT_EDIT_OTP = "adm:audit:otp"

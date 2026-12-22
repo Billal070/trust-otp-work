@@ -1,0 +1,56 @@
+"""Per-panel number synchronisation."""
+
+from __future__ import annotations
+
+import logging
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.repositories import number_repo, settings_repo
+from app.db.transaction import atomic
+from app.providers.registry import get_provider_for_panel
+from app.services.settings_service import parse_range_service_map
+
+logger = logging.getLogger(__name__)
+
+
+async def sync_panel_numbers(
+    panel,
+    session: AsyncSession,
+) -> tuple[int, str | None]:
+    """Sync one panel's numbers, tagging every row with panel_id."""
+    provider = None
+    try:
+        provider = get_provider_for_panel(panel)
+        numbers = await provider.fetch_numbers()
+        raw = await settings_repo.get_all(session)
+        service_map = parse_range_service_map(
+            raw.get("range_service_map")
+        )
+        records = [
+            {
+                "msisdn": item.phone_number,
+                "range_name": item.range_name,
+                "range_id": (item.metadata or {}).get("range_id"),
+                "service_name": service_map.get(item.range_name),
+                "panel_id": panel.id,
+                "active": True,
+            }
+            for item in numbers
+        ]
+        async with atomic(session):
+            synced = await number_repo.upsert_synced_numbers(
+                session, records
+            )
+        return synced, None
+    except Exception as exc:  # noqa: BLE001 - isolate panel failures
+        logger.exception(
+            "Panel sync failed panel_id=%s panel=%s", panel.id, panel.name
+        )
+        return 0, str(exc)
+    finally:
+        if provider is not None:
+            try:
+                await provider.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("Provider close failed", exc_info=True)

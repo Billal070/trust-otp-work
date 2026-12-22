@@ -39,6 +39,14 @@ class AdminWithdrawStates(StatesGroup):
     entering_method_name = State()
 
 
+class AdminPanelStates(StatesGroup):
+    adding_name = State()
+    adding_url = State()
+    adding_api_key = State()
+    editing_url = State()
+    editing_key = State()
+
+
 class AdminForceJoinStates(StatesGroup):
     adding_title = State()
     adding_chat_id = State()

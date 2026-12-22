@@ -17,6 +17,7 @@ from app.admin_bot.handlers import (
     force_join,
     menu,
     numbers_sync,
+    panels,
     settings,
     support,
     users,
@@ -33,6 +34,7 @@ def build_root_router() -> Router:
     root.include_router(support.router)
     root.include_router(users.router)
     root.include_router(settings.router)
+    root.include_router(panels.router)
     root.include_router(force_join.router)
     root.include_router(broadcast.router)
     root.include_router(audit.router)
