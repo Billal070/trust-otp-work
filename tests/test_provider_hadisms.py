@@ -7,9 +7,20 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
 from app.admin_bot.handlers import panels as panels_handler
 from app.admin_bot.keyboards.inline import bangladesh_panels_keyboard
-from app.db.models import Panel
+from app.db.models import Number, Panel, User
+from app.db.repositories import otp_repo, panel_repo
+from app.services import multi_panel
+from app.services.otp_formatting import (
+    build_group_forward_card,
+    build_user_inbox_card,
+)
+from tests.admin_helpers import seed_rows, sqlite_factory
+from tests.helpers import FakeBot
 from app.providers.hadisms import (
     HadiSmsProvider,
     normalize_hadisms_base,
@@ -311,6 +322,198 @@ async def test_poll_otps_empty_first_poll_and_incremental_dedup() -> None:
     assert second.otps[0].otp_code == "999888"
     assert second.otps[0].sender == "WhatsApp"
     assert len(second.next_cursor or "") <= 255
+    await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_e2e_hadisms_poll_delivery_credit_and_group_forwarding(
+    bot_settings, monkeypatch
+) -> None:
+    row_time = (
+        datetime.now(timezone.utc) + timedelta(minutes=5)
+    ).strftime("%Y-%m-%d %H:%M:%S")
+    state = {"cdr_calls": 0, "signins": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/login":
+            return httpx.Response(200, text=_login_page())
+        if path == "/signin":
+            state["signins"] += 1
+            return httpx.Response(
+                302, headers={"location": "/agent/MySMSNumbers"}
+            )
+        if path == "/agent/MySMSNumbers":
+            return httpx.Response(200, text="dashboard")
+        if path == "/agent/SMSCDRReports":
+            return httpx.Response(200, text='sesskey="e2e";')
+        if path == "/agent/res/data_smscdr.php":
+            state["cdr_calls"] += 1
+            if state["cdr_calls"] == 1:
+                payload = {
+                    "iTotalRecords": "0",
+                    "iTotalDisplayRecords": "0",
+                    "aaData": [
+                        ["0,0,0,0,0,0,0,0,0,0,0,0,0", 0, 0, 0, 0, 0, 0, 0, 0]
+                    ],
+                }
+            else:
+                payload = {
+                    "iTotalRecords": "1",
+                    "iTotalDisplayRecords": "1",
+                    "aaData": [
+                        [
+                            row_time,
+                            "Afghanistan 1807 MIX",
+                            "93786750488",
+                            "WhatsApp",
+                            "",
+                            "Your WhatsApp code: 482-910",
+                            "USD",
+                            "0.014",
+                            "0.010",
+                        ]
+                    ],
+                }
+            return httpx.Response(200, json=payload)
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        multi_panel, "get_provider_for_panel", lambda panel: _provider(handler)
+    )
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            User(
+                telegram_id=555,
+                username="worker",
+                full_name="Worker One",
+                balance_bdt=Decimal("0.00"),
+            ),
+            Panel(
+                id=1,
+                name="HadiSMS",
+                provider_type="hadisms",
+                base_url="http://smshadi.net",
+                api_key_encrypted=encrypt_secret(CREDS),
+                is_active=True,
+            ),
+            Number(
+                id=1,
+                panel_id=1,
+                msisdn="93786750488",
+                range_name="Afghanistan 1807 MIX",
+                range_id="af-1",
+                status="locked",
+                locked_by_user_id=555,
+            ),
+        )
+        async with factory() as session:
+            delivered = []
+            bot = FakeBot()
+
+            async def on_otp(panel, otp):
+                rate = Decimal("1.00")
+                result = await otp_repo.process_otp(
+                    session,
+                    msisdn=otp.phone_number,
+                    cli=otp.sender,
+                    content=otp.sms_text,
+                    otp_code=otp.otp_code,
+                    range_name="Afghanistan 1807 MIX",
+                    api_time=otp.received_at,
+                    api_status="cleared",
+                    reward_bdt=rate,
+                    credit_on_pending=True,
+                )
+                delivered.append(result)
+                if result.is_new:
+                    inbox = build_user_inbox_card(
+                        msisdn=otp.phone_number,
+                        cli=otp.sender,
+                        range_label="Afghanistan 1807 MIX",
+                        otp_code=otp.otp_code,
+                        content=otp.sms_text,
+                        reward_bdt=rate,
+                    )
+                    await bot.send_message(
+                        chat_id=result.user_id,
+                        text=inbox.text,
+                        reply_markup=inbox.reply_markup,
+                        parse_mode="HTML",
+                    )
+                    group = build_group_forward_card(
+                        msisdn=otp.phone_number,
+                        cli=otp.sender,
+                        range_label="Afghanistan 1807 MIX",
+                        otp_code=otp.otp_code,
+                        content=otp.sms_text,
+                        rate_bdt=rate,
+                        worker_name="Worker One",
+                        today_income_bdt=rate,
+                        total_balance_bdt=rate,
+                    )
+                    await bot.send_message(
+                        chat_id=bot_settings.otp_group_id,
+                        text=group.text,
+                        reply_markup=group.reply_markup,
+                        parse_mode="HTML",
+                    )
+
+            first = await multi_panel.poll_all_active_panels(session, on_otp)
+            assert delivered == []
+            panel = await panel_repo.get_by_provider_type(session, "hadisms")
+            assert panel.poll_cursor
+            assert first[1]
+
+            await multi_panel.poll_all_active_panels(session, on_otp)
+            assert len(delivered) == 1
+            assert delivered[0].is_new is True
+            assert [item["chat_id"] for item in bot.sent] == [
+                555,
+                bot_settings.otp_group_id,
+            ]
+            assert state["signins"] == 1
+            user = await session.get(User, 555)
+            assert user.balance_bdt == Decimal("1.0000")
+
+            await multi_panel.poll_all_active_panels(session, on_otp)
+            assert len(delivered) == 1  # no duplicate delivery or credit
+            assert len(bot.sent) == 2
+            user = await session.get(User, 555)
+            assert user.balance_bdt == Decimal("1.0000")
+
+
+@pytest.mark.asyncio
+async def test_unparseable_cdr_row_logs_sanitized_warning(caplog) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/login":
+            return httpx.Response(200, text=_login_page())
+        if path == "/signin":
+            return httpx.Response(
+                302, headers={"location": "/agent/MySMSNumbers"}
+            )
+        if path == "/agent/MySMSNumbers":
+            return httpx.Response(200, text="dashboard")
+        if path == "/agent/SMSCDRReports":
+            return httpx.Response(200, text='sesskey="warn";')
+        return httpx.Response(
+            200,
+            json={
+                "iTotalRecords": "1",
+                "iTotalDisplayRecords": "1",
+                "aaData": [["only", "five"]],
+            },
+        )
+
+    provider = _provider(handler)
+    with caplog.at_level("WARNING", logger="app.providers.hadisms"):
+        await provider.poll_otps(None)
+    assert "row_len=2" in caplog.text
+    assert "reason=short_row" in caplog.text
+    assert "secret-pass" not in caplog.text
+    assert "PHPSESSID" not in caplog.text
     await provider.close()
 
 

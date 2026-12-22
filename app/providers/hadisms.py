@@ -376,8 +376,12 @@ class HadiSmsProvider(BasePanelProvider):
 
         last_date, seen_hashes = self._parse_cursor(cursor)
         parsed_rows = []
+        drop_reasons: dict[tuple[int, str], int] = {}
         for row in payload.get("aaData") or []:
+            row_len = len(row) if isinstance(row, list) else 0
             if not isinstance(row, list) or len(row) < 6:
+                key = (row_len, "short_row")
+                drop_reasons[key] = drop_reasons.get(key, 0) + 1
                 continue
             date_str = _strip_html(row[0])
             if date_str.startswith("0,0,") or "Total SMS" in date_str:
@@ -385,7 +389,13 @@ class HadiSmsProvider(BasePanelProvider):
             phone = normalize_msisdn(_strip_html(row[2]))
             cli = _strip_html(row[3])
             sms_text = _strip_html(row[5])
-            if not phone or not sms_text or sms_text == "0":
+            if not phone:
+                key = (row_len, "invalid_phone")
+                drop_reasons[key] = drop_reasons.get(key, 0) + 1
+                continue
+            if not sms_text or sms_text == "0":
+                key = (row_len, "empty_sms")
+                drop_reasons[key] = drop_reasons.get(key, 0) + 1
                 continue
             external_id = hashlib.sha256(
                 f"{date_str}|{phone}|{cli}|{sms_text}".encode()
@@ -401,6 +411,14 @@ class HadiSmsProvider(BasePanelProvider):
                     continue
             parsed_rows.append(
                 (parsed_at, date_str, external_id, phone, cli, sms_text)
+            )
+
+        for (row_len, reason), count in list(drop_reasons.items())[:3]:
+            logger.warning(
+                "HadiSMS CDR row dropped row_len=%s reason=%s count=%s",
+                row_len,
+                reason,
+                count,
             )
 
         if cursor is None:
