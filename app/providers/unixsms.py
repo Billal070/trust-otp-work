@@ -61,6 +61,13 @@ def normalize_api_base(base_url: str) -> str:
     return f"{root}/v1"
 
 
+def _mask_phone(value: object) -> str:
+    digits = normalize_msisdn(str(value or ""))
+    if len(digits) > 7:
+        return f"{digits[:4]}****{digits[-3:]}"
+    return "****" if digits else ""
+
+
 def _parse_iso(value: str) -> datetime:
     raw = (value or "").strip()
     if raw.endswith("Z"):
@@ -235,6 +242,11 @@ class UnixSmsProvider(BasePanelProvider):
         page = 1
         total_pages: int | None = None
         effective_page_size = PAGE_SIZE
+        raw_count = 0
+        dropped_count = 0
+        first_drop_reason: str | None = None
+        first_sample_keys: list[str] | None = None
+        first_item: dict[str, Any] | None = None
         while page <= MAX_PAGES:
             status, payload = await self._request_json(
                 "/numbers", params={**base_params, "page": page}
@@ -261,39 +273,68 @@ class UnixSmsProvider(BasePanelProvider):
             if page == 1 or not numbers:
                 logger.info(
                     "UnixSMS numbers panel_id=%s allocation=%s status=%s "
-                    "total_items=%s page_1_items=%s data_keys=%s statuses=%s",
+                    "total_items=%s page=%s items=%s data_keys=%s statuses=%s",
                     self.panel_id,
                     allocation,
                     status,
                     pagination.get("total_items"),
+                    page,
                     len(items),
                     data_keys,
                     sorted(page_statuses),
                 )
 
             for item in items:
+                raw_count += 1
                 if not isinstance(item, dict):
+                    dropped_count += 1
+                    first_drop_reason = first_drop_reason or "not_a_dict"
                     continue
-                raw_number = item.get("number")
-                phone = normalize_msisdn(
-                    str(raw_number).strip()
-                    if raw_number is not None
-                    else ""
+                if first_sample_keys is None:
+                    first_sample_keys = sorted(item.keys())
+                    first_item = item
+                raw_number = next(
+                    (
+                        item.get(key)
+                        for key in (
+                            "number",
+                            "phone_number",
+                            "phone",
+                            "msisdn",
+                            "did",
+                        )
+                        if item.get(key) not in (None, "")
+                    ),
+                    None,
                 )
+                if raw_number is None:
+                    dropped_count += 1
+                    first_drop_reason = first_drop_reason or "missing_phone_key"
+                    continue
+                phone = normalize_msisdn(str(raw_number).strip())
                 if not phone:
+                    dropped_count += 1
+                    first_drop_reason = first_drop_reason or "invalid_phone"
                     continue
                 range_name = str(
                     item.get("range_name")
                     or item.get("range")
-                    or f"Range-{item.get('range_id') or 'Unknown'}"
+                    or item.get("country_name")
+                    or item.get("country")
+                    or (
+                        f"Range-{item.get('range_id')}"
+                        if item.get("range_id") is not None
+                        else "UnixSMS"
+                    )
                 ).strip()
                 numbers.append(
                     ProviderNumber(
                         phone_number=phone,
-                        range_name=range_name or "Unknown Range",
+                        range_name=range_name or "UnixSMS",
                         metadata={
                             "range_id": item.get("range_id"),
                             "status": item.get("status"),
+                            "assignment_id": item.get("assignment_id"),
                         },
                     )
                 )
@@ -317,6 +358,42 @@ class UnixSmsProvider(BasePanelProvider):
             if total_pages is None and len(items) < effective_page_size:
                 break
             page += 1
+        logger.info(
+            "UnixSMS fetch summary panel_id=%s raw_items=%s parsed=%s dropped=%s",
+            self.panel_id,
+            raw_count,
+            len(numbers),
+            dropped_count,
+        )
+        if raw_count > 0 and not numbers:
+            sample_phone = (
+                _mask_phone(
+                    next(
+                        (
+                            first_item.get(key)
+                            for key in (
+                                "number",
+                                "phone_number",
+                                "phone",
+                                "msisdn",
+                                "did",
+                            )
+                            if first_item.get(key) not in (None, "")
+                        ),
+                        "",
+                    )
+                )
+                if first_item
+                else ""
+            )
+            logger.warning(
+                "UnixSMS parsed zero numbers panel_id=%s "
+                "sample_item_keys=%s sample_drop_reason=%s sample_phone=%s",
+                self.panel_id,
+                first_sample_keys,
+                first_drop_reason,
+                sample_phone,
+            )
         return numbers
 
     async def poll_otps(self, cursor: str | None) -> PollResult:

@@ -8,8 +8,12 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from sqlalchemy import select
 
+from app.db.models import Number, Panel
 from app.providers import unixsms as unixsms_module
+from app.services import panel_sync as panel_sync_module
+from tests.admin_helpers import seed_rows, sqlite_factory
 from app.providers.registry import get_provider_for_panel, list_supported_provider_types
 from app.providers.unixsms import (
     UnixSmsProvider,
@@ -191,7 +195,7 @@ async def test_fetch_numbers_coerces_integer_number_and_missing_total_pages() ->
         "201234567891",
         "201234567892",
     ]
-    assert numbers[1].range_name == "Range-Unknown"
+    assert numbers[1].range_name == "UnixSMS"
     assert pages == [1, 2]
     await provider.close()
 
@@ -278,6 +282,94 @@ async def test_poll_otps_incremental_cursor_dedup_and_close() -> None:
 
     await provider.close()
     assert provider._client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_live_287_assigned_items_are_parsed_and_persisted(monkeypatch) -> None:
+    """Regression: 100+100+87 assigned items must never become 0."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = parse_qs(request.url.query.decode())
+        page = int(query["page"][0])
+        start = (page - 1) * 100
+        count = 100 if page < 3 else 87
+        items = []
+        for index in range(start, start + count):
+            item = {
+                "id": index,
+                "status": "assigned",
+                "assignment_id": 7101,
+                "range_id": 14,
+            }
+            # Exercise all supported phone keys and int/str coercion.
+            raw = f"2012{index:08d}"
+            if index % 3 == 0:
+                item["number"] = int(raw)
+            elif index % 3 == 1:
+                item["phone_number"] = raw
+            else:
+                item["msisdn"] = raw
+            if index % 2 == 0:
+                item["range_name"] = "Egypt-Orange"
+            items.append(item)
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "items": items,
+                    "pagination": {
+                        "page": page,
+                        "page_size": 100,
+                        "total_items": 287,
+                        "total_pages": 3,
+                    },
+                },
+            },
+        )
+
+    provider = _provider(handler)
+    parsed = await provider.fetch_numbers()
+    await provider.close()
+    assert len(parsed) == 287
+    assert all(item.phone_number for item in parsed)
+    assert parsed[0].metadata["status"] == "assigned"
+
+    class FakeProvider:
+        async def fetch_numbers(self):
+            return parsed
+
+        async def close(self):
+            self.closed = True
+
+    fake = FakeProvider()
+    monkeypatch.setattr(
+        panel_sync_module, "get_provider_for_panel", lambda panel: fake
+    )
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            Panel(
+                id=1,
+                name="Unix",
+                provider_type="unixsms",
+                base_url="https://agent-api.unixsms.com",
+                api_key_encrypted=encrypt_secret("dummy-key"),
+                is_active=True,
+            ),
+        )
+        async with factory() as session:
+            panel = await session.get(Panel, 1)
+            result = await panel_sync_module.sync_panel_numbers(panel, session)
+            assert result.error is None
+            assert result.fetched == 287
+            assert result.added == 287
+            stored = (
+                await session.scalars(select(Number))
+            ).all()
+            assert len(stored) == 287
+            assert all(row.panel_id == 1 for row in stored)
+    assert fake.closed is True
 
 
 def _paced(handler, *, key=API_KEY):

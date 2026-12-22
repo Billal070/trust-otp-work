@@ -61,9 +61,20 @@ async def sync_panel_numbers(
                     or 0
                 )
             await number_repo.upsert_synced_numbers(session, records)
+        inserted = max(0, len(unique_msisdns) - existing)
+        updated = max(0, len(unique_msisdns) - inserted)
+        skipped = max(0, len(records) - len(unique_msisdns))
+        logger.info(
+            "Panel sync panel_id=%s fetched=%s inserted=%s updated=%s skipped=%s",
+            panel.id,
+            len(records),
+            inserted,
+            updated,
+            skipped,
+        )
         return PanelSyncResult(
             fetched=len(records),
-            added=max(0, len(unique_msisdns) - existing),
+            added=inserted,
         )
     except Exception as exc:  # noqa: BLE001 - isolate panel failures
         logger.exception(
