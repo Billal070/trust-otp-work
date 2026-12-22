@@ -121,7 +121,7 @@ async def test_manage_panels_flow_and_control_card_masks_key() -> None:
             cb, _ = make_callback("adm:panels", user_id=111, message=msg)
             await panels_handler.cb_panels(cb, state=FakeState(), session=session)
             text = edits[-1]["text"]
-            assert "Providers:</b> 3" in text
+            assert "Providers:</b> 4" in text
             assert "Keys set:</b> 1" in text
             assert "Active:</b> 1" in text
             rows = edits[-1]["reply_markup"].inline_keyboard

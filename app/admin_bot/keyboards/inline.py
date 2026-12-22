@@ -1307,7 +1307,9 @@ def provider_control_keyboard(
             inline_keyboard=[
                 [
                     _button(
-                        "Set API Key",
+                        "Set Credentials"
+                        if provider_type == "hadisms"
+                        else "Set API Key",
                         f"{CB_PANEL_KEY_PREFIX}{provider_type}",
                         "success",
                     )
@@ -1324,7 +1326,9 @@ def provider_control_keyboard(
         inline_keyboard=[
             [
                 _button(
-                    "Edit API Key",
+                    "Edit Credentials"
+                    if provider_type == "hadisms"
+                    else "Edit API Key",
                     f"{CB_PANEL_KEY_PREFIX}{provider_type}",
                     "success",
                 ),

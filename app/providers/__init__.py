@@ -18,6 +18,7 @@ from app.providers.registry import (
 from app.providers import lamix as _lamix  # noqa: F401,E402
 from app.providers import unixsms as _unixsms  # noqa: F401,E402
 from app.providers import pscall as _pscall  # noqa: F401,E402
+from app.providers import hadisms as _hadisms  # noqa: F401,E402
 
 __all__ = [
     "BasePanelProvider",

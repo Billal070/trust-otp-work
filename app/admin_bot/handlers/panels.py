@@ -37,6 +37,7 @@ from app.config import get_settings
 from app.db.models import utcnow
 from app.db.repositories import panel_repo
 from app.db.transaction import atomic
+from app.providers.hadisms import parse_hadisms_credentials
 from app.providers.registry import (
     get_provider_for_panel,
     list_registered_providers,
@@ -59,13 +60,22 @@ async def _entries(session: AsyncSession) -> list[tuple[str, str, str, object | 
     return rows
 
 
-def _masked_key(panel) -> str:
+def _masked_key(panel, provider_type: str = "") -> str:
     if panel is None or not (panel.api_key_encrypted or "").strip():
         return "Not Set"
     try:
         plain = decrypt_secret(panel.api_key_encrypted)
     except ValueError:
         return "****"
+    if provider_type == "hadisms":
+        try:
+            username, _ = parse_hadisms_credentials(plain)
+        except ValueError:
+            return "****"
+        masked_user = (
+            f"{username[:3]}***" if len(username) > 3 else f"{username[:1]}***"
+        )
+        return f"User: {masked_user} | Pass: ****"
     return f"****{plain[-4:]}" if len(plain) >= 4 else "****"
 
 
@@ -137,7 +147,8 @@ def _control_text(
         f"🔌 <b>{esc(display_name)} Control Panel</b>",
         "━━━━━━━━━━━━━━━━━━━━",
         f"📌 <b>Status:</b> {status}",
-        f"🔑 <b>API Key:</b> <code>{_masked_key(panel)}</code>",
+        f"🔑 <b>{'Credentials' if provider_type == 'hadisms' else 'API Key'}:</b> "
+        f"<code>{_masked_key(panel, provider_type)}</code>",
         f"🌐 <b>Base URL:</b> "
         f"<code>{esc(_effective_url(provider_type, default_url, panel))}</code>",
         f"🎚️ <b>Poll Cursor:</b> <code>{esc(cursor)}</code>",
@@ -237,10 +248,17 @@ async def cb_set_key(
     await state.clear()
     await state.set_state(AdminPanelStates.setting_key)
     await state.update_data(panel_provider_type=provider_type)
+    instruction = (
+        "Send credentials as <code>username:password</code> "
+        "(or username on line 1, password on line 2)."
+        if provider_type == "hadisms"
+        else "Send the API key."
+    )
     await safe_edit(
         call,
-        f"🔑 Send the API key for <b>{esc(match[1])}</b>.\n"
-        "It will be deleted from chat immediately and stored encrypted.",
+        f"🔑 {instruction}\n"
+        f"Provider: <b>{esc(match[1])}</b>\n"
+        "Your message will be deleted immediately and stored encrypted.",
         panel_key_cancel_keyboard(provider_type),
     )
     await answer_callback(call)
@@ -269,6 +287,15 @@ async def key_input(
             reply_markup=panel_key_cancel_keyboard(provider_type),
         )
         return
+    if provider_type == "hadisms":
+        try:
+            parse_hadisms_credentials(api_key)
+        except ValueError as exc:
+            await message.answer(
+                f"❌ {esc(str(exc))}",
+                reply_markup=panel_key_cancel_keyboard(provider_type),
+            )
+            return
 
     _, display_name, default_url, panel = match
     encrypted = encrypt_secret(api_key)
