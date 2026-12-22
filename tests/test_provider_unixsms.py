@@ -158,6 +158,45 @@ async def test_fetch_numbers_paginates_and_respects_allocation_filter() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fetch_numbers_coerces_integer_number_and_missing_total_pages() -> None:
+    pages: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = parse_qs(request.url.query.decode())
+        page = int(query["page"][0])
+        pages.append(page)
+        items = {
+            1: [
+                {"id": 1, "number": 201234567890, "range_name": "Egypt"},
+                {"id": 2, "number": "201234567891", "range": ""},
+            ],
+            2: [{"id": 3, "number": 201234567892, "range_name": "Egypt"}],
+        }[page]
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "items": items,
+                    # total_pages intentionally missing/0
+                    "pagination": {"page": page, "page_size": 2},
+                },
+            },
+        )
+
+    provider = _provider(handler)
+    numbers = await provider.fetch_numbers()
+    assert [item.phone_number for item in numbers] == [
+        "201234567890",
+        "201234567891",
+        "201234567892",
+    ]
+    assert numbers[1].range_name == "Range-Unknown"
+    assert pages == [1, 2]
+    await provider.close()
+
+
+@pytest.mark.asyncio
 async def test_poll_otps_incremental_cursor_dedup_and_close() -> None:
     calls: list[dict] = []
     second_poll = {"value": False}

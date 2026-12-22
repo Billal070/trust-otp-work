@@ -45,6 +45,7 @@ from app.admin_bot.constants import (
     CB_PANELS,
     CB_PANELS_BD,
     CB_PANEL_CONTROL_PREFIX,
+    CB_PANEL_FILTER_PREFIX,
     CB_PANEL_KEY_PREFIX,
     CB_PANEL_REMOVE_CONFIRM_PREFIX,
     CB_PANEL_REMOVE_PREFIX,
@@ -1297,7 +1298,9 @@ def bangladesh_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def provider_control_keyboard(panel, provider_type: str) -> InlineKeyboardMarkup:
+def provider_control_keyboard(
+    panel, provider_type: str, allocation_filter: str = "available"
+) -> InlineKeyboardMarkup:
     has_key = panel is not None and bool((panel.api_key_encrypted or "").strip())
     if not has_key:
         return InlineKeyboardMarkup(
@@ -1344,7 +1347,18 @@ def provider_control_keyboard(panel, provider_type: str) -> InlineKeyboardMarkup
                     "Sync Numbers",
                     f"{CB_PANEL_SYNC_PREFIX}{panel.id}",
                     "primary",
-                )
+                ),
+                *(
+                    [
+                        _button(
+                            f"Filter: {'Available' if allocation_filter == 'available' else 'All'}",
+                            f"{CB_PANEL_FILTER_PREFIX}{provider_type}",
+                            "primary",
+                        )
+                    ]
+                    if provider_type == "unixsms"
+                    else []
+                ),
             ],
             [back_button(CB_PANELS_BD)],
         ]

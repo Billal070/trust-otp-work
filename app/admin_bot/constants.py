@@ -135,6 +135,7 @@ CB_PANEL_CONTROL_PREFIX = "adm:panel:ctl:"  # + provider_type
 CB_PANEL_KEY_PREFIX = "adm:panel:key:"  # + provider_type
 CB_PANEL_REMOVE_PREFIX = "adm:panel:rm:"  # + provider_type
 CB_PANEL_REMOVE_CONFIRM_PREFIX = "adm:panel:rmok:"  # + provider_type
+CB_PANEL_FILTER_PREFIX = "adm:panel:filter:"  # + provider_type
 CB_PANEL_NEW_PROVIDER_PREFIX = "adm:panel:new:"  # + provider_type
 CB_PANEL_VIEW_PREFIX = "adm:panel:view:"  # + panel id
 CB_PANEL_TOGGLE_PREFIX = "adm:panel:t:"  # + panel id

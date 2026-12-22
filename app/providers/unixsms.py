@@ -233,36 +233,88 @@ class UnixSmsProvider(BasePanelProvider):
 
         numbers: list[ProviderNumber] = []
         page = 1
-        total_pages = 1
-        while page <= min(total_pages, MAX_PAGES):
-            status, payload = await self._get(
+        total_pages: int | None = None
+        effective_page_size = PAGE_SIZE
+        while page <= MAX_PAGES:
+            status, payload = await self._request_json(
                 "/numbers", params={**base_params, "page": page}
             )
             if status != 200 or payload.get("success") is not True:
                 raise RuntimeError(self._error_message(status, payload))
-            data = payload.get("data") or {}
-            items = data.get("items") or []
+
+            data = payload.get("data")
+            if isinstance(data, list):
+                items = data
+                pagination: dict[str, Any] = {}
+                data_keys = ["<list>"]
+            else:
+                data = data if isinstance(data, dict) else {}
+                items = data.get("items") or []
+                pagination = data.get("pagination") or {}
+                data_keys = sorted(data.keys())
+
+            page_statuses = {
+                str(item.get("status"))
+                for item in items
+                if isinstance(item, dict) and item.get("status") is not None
+            }
+            if page == 1 or not numbers:
+                logger.info(
+                    "UnixSMS numbers panel_id=%s allocation=%s status=%s "
+                    "total_items=%s page_1_items=%s data_keys=%s statuses=%s",
+                    self.panel_id,
+                    allocation,
+                    status,
+                    pagination.get("total_items"),
+                    len(items),
+                    data_keys,
+                    sorted(page_statuses),
+                )
+
             for item in items:
-                phone = normalize_msisdn(item.get("number"))
+                if not isinstance(item, dict):
+                    continue
+                raw_number = item.get("number")
+                phone = normalize_msisdn(
+                    str(raw_number).strip()
+                    if raw_number is not None
+                    else ""
+                )
                 if not phone:
                     continue
                 range_name = str(
                     item.get("range_name")
+                    or item.get("range")
                     or f"Range-{item.get('range_id') or 'Unknown'}"
-                )
+                ).strip()
                 numbers.append(
                     ProviderNumber(
                         phone_number=phone,
-                        range_name=range_name,
+                        range_name=range_name or "Unknown Range",
                         metadata={
                             "range_id": item.get("range_id"),
                             "status": item.get("status"),
                         },
                     )
                 )
-            pagination = data.get("pagination") or {}
-            total_pages = int(pagination.get("total_pages") or 1)
+
             if not items:
+                break
+            try:
+                reported_pages = int(pagination.get("total_pages"))
+            except (TypeError, ValueError):
+                reported_pages = 0
+            total_pages = reported_pages if reported_pages >= 1 else None
+            try:
+                reported_size = int(pagination.get("page_size"))
+            except (TypeError, ValueError):
+                reported_size = 0
+            if reported_size > 0:
+                effective_page_size = reported_size
+
+            if total_pages is not None and page >= total_pages:
+                break
+            if total_pages is None and len(items) < effective_page_size:
                 break
             page += 1
         return numbers

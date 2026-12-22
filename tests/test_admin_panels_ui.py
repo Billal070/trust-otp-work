@@ -70,15 +70,23 @@ def _deletable_message(text: str):
     return message, deleted
 
 
-def _panel(panel_id: int, name: str, active: bool = True) -> Panel:
+def _panel(
+    panel_id: int,
+    name: str,
+    active: bool = True,
+    *,
+    provider_type: str = "lamix",
+    extra_config: str | None = None,
+) -> Panel:
     return Panel(
         id=panel_id,
         name=name,
-        provider_type="lamix",
+        provider_type=provider_type,
         base_url="https://panel.test",
         api_key_encrypted=encrypt_secret("super-secret-key-1234"),
         is_active=active,
         poll_cursor="cursor-123456789",
+        extra_config=extra_config,
         updated_at=NOW,
     )
 
@@ -259,6 +267,7 @@ async def test_set_and_remove_key_with_empty_key_guards(monkeypatch) -> None:
 
                 real_get(panel)
 
+            # Toggle is blocked without a key.
             toggle_msg, _ = make_editable_message(chat_id=111)
             toggle_cb, toggle_answered = make_callback(
                 f"adm:panel:t:{panel.id}", user_id=111, message=toggle_msg
@@ -268,3 +277,115 @@ async def test_set_and_remove_key_with_empty_key_guards(monkeypatch) -> None:
             )
             assert toggle_answered[-1]["show_alert"] is True
             assert "Please set an API key first." in toggle_answered[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_unixsms_filter_toggle_persists_and_lamix_has_no_filter() -> None:
+    import json
+
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _panel(1, "Lamix", True),
+            _panel(
+                2,
+                "Unix",
+                True,
+                provider_type="unixsms",
+                extra_config="{}",
+            ),
+        )
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            cb, _ = make_callback(
+                "adm:panel:ctl:unixsms", user_id=111, message=msg
+            )
+            await panels_handler.cb_provider_control(
+                cb, state=FakeState(), session=session
+            )
+            text = edits[-1]["text"]
+            assert "Sync Filter:</b> Available" in text
+            labels = [
+                b.text for row in edits[-1]["reply_markup"].inline_keyboard for b in row
+            ]
+            assert "Sync Numbers" in labels
+            assert "Filter: Available" in labels
+
+            toggle_msg, toggle_edits = make_editable_message(chat_id=111)
+            toggle_cb, _ = make_callback(
+                "adm:panel:filter:unixsms", user_id=111, message=toggle_msg
+            )
+            await panels_handler.cb_toggle_filter(
+                toggle_cb, state=FakeState(), session=session
+            )
+            panel = await panel_repo.get_by_provider_type(session, "unixsms")
+            assert json.loads(panel.extra_config)["allocation_filter"] == "all"
+            assert "Sync Filter:</b> All" in toggle_edits[-1]["text"]
+            toggle_labels = [
+                b.text
+                for row in toggle_edits[-1]["reply_markup"].inline_keyboard
+                for b in row
+            ]
+            assert "Filter: All" in toggle_labels
+
+            lamix_msg, lamix_edits = make_editable_message(chat_id=111)
+            lamix_cb, _ = make_callback(
+                "adm:panel:ctl:lamix", user_id=111, message=lamix_msg
+            )
+            await panels_handler.cb_provider_control(
+                lamix_cb, state=FakeState(), session=session
+            )
+            lamix_labels = [
+                b.text
+                for row in lamix_edits[-1]["reply_markup"].inline_keyboard
+                for b in row
+            ]
+            assert all("Filter:" not in label for label in lamix_labels)
+
+
+@pytest.mark.asyncio
+async def test_sync_reports_fetched_and_new_counts_with_available_hint(
+    monkeypatch,
+) -> None:
+    from app.services.panel_sync import PanelSyncResult
+
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _panel(
+                1,
+                "Unix",
+                True,
+                provider_type="unixsms",
+                extra_config='{"allocation_filter": "available"}',
+            ),
+        )
+        async with factory() as session:
+            panel = await panel_repo.get_by_provider_type(session, "unixsms")
+
+            async def fake_sync(panel, session):
+                return PanelSyncResult(fetched=50, added=12)
+
+            monkeypatch.setattr(panels_handler, "sync_panel_numbers", fake_sync)
+            msg, edits = make_editable_message(chat_id=111)
+            cb, _ = make_callback(
+                f"adm:panel:sync:{panel.id}", user_id=111, message=msg
+            )
+            await panels_handler.cb_sync_panel(
+                cb, state=FakeState(), session=session
+            )
+            assert "50 fetched (12 new)" in edits[-1]["text"]
+
+            async def empty_sync(panel, session):
+                return PanelSyncResult(fetched=0, added=0)
+
+            monkeypatch.setattr(panels_handler, "sync_panel_numbers", empty_sync)
+            msg2, edits2 = make_editable_message(chat_id=111)
+            cb2, _ = make_callback(
+                f"adm:panel:sync:{panel.id}", user_id=111, message=msg2
+            )
+            await panels_handler.cb_sync_panel(
+                cb2, state=FakeState(), session=session
+            )
+            assert "0 fetched (0 new)" in edits2[-1]["text"]
+            assert "Try switching Filter to All" in edits2[-1]["text"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 
 from aiogram import F, Router
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.constants import (
     CB_PANEL_CONTROL_PREFIX,
+    CB_PANEL_FILTER_PREFIX,
     CB_PANEL_KEY_PREFIX,
     CB_PANEL_REMOVE_CONFIRM_PREFIX,
     CB_PANEL_REMOVE_PREFIX,
@@ -32,7 +34,9 @@ from app.admin_bot.keyboards.inline import (
 from app.admin_bot.states import AdminPanelStates
 from app.bd_time import format_bd_datetime
 from app.config import get_settings
+from app.db.models import utcnow
 from app.db.repositories import panel_repo
+from app.db.transaction import atomic
 from app.providers.registry import (
     get_provider_for_panel,
     list_registered_providers,
@@ -63,6 +67,17 @@ def _masked_key(panel) -> str:
     except ValueError:
         return "****"
     return f"****{plain[-4:]}" if len(plain) >= 4 else "****"
+
+
+def _allocation_filter(panel) -> str:
+    if panel is None or not panel.extra_config:
+        return "available"
+    try:
+        config = json.loads(panel.extra_config)
+    except (TypeError, json.JSONDecodeError):
+        return "available"
+    value = config.get("allocation_filter", "available") if isinstance(config, dict) else "available"
+    return "all" if value == "all" else "available"
 
 
 def _effective_url(provider_type: str, default_url: str, panel) -> str:
@@ -128,6 +143,13 @@ def _control_text(
         f"🎚️ <b>Poll Cursor:</b> <code>{esc(cursor)}</code>",
         f"🕒 <b>Updated:</b> {updated}",
     ]
+    if provider_type == "unixsms":
+        current_filter = _allocation_filter(panel)
+        lines.insert(
+            -1,
+            f"🔄 <b>Sync Filter:</b> "
+            f"{'Available' if current_filter == 'available' else 'All'}",
+        )
     if notice:
         lines.extend(["", notice])
     return "\n".join(lines)
@@ -168,7 +190,9 @@ async def _show_control(
         _control_text(
             provider_type, display_name, default_url, panel, notice
         ),
-        provider_control_keyboard(panel, provider_type),
+        provider_control_keyboard(
+            panel, provider_type, _allocation_filter(panel)
+        ),
     )
 
 
@@ -282,7 +306,9 @@ async def key_input(
         _control_text(
             provider_type, display_name, default_url, panel, notice
         ),
-        reply_markup=provider_control_keyboard(panel, provider_type),
+        reply_markup=provider_control_keyboard(
+            panel, provider_type, _allocation_filter(panel)
+        ),
     )
 
 
@@ -313,6 +339,38 @@ async def cb_remove_key_confirm(
         return
     await panel_repo.clear_api_key(session, panel)
     await _show_control(call, session, provider_type, "🔒 API key removed.")
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_PANEL_FILTER_PREFIX))
+async def cb_toggle_filter(
+    call: CallbackQuery, state: FSMContext, session: AsyncSession
+) -> None:
+    provider_type = (call.data or "")[len(CB_PANEL_FILTER_PREFIX) :]
+    await state.clear()
+    panel = await panel_repo.get_by_provider_type(session, provider_type)
+    if panel is None:
+        await answer_callback(call, "⚠️ Panel not configured.", show_alert=True)
+        return
+    try:
+        config = json.loads(panel.extra_config) if panel.extra_config else {}
+    except (TypeError, json.JSONDecodeError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    current = "all" if config.get("allocation_filter") == "all" else "available"
+    fresh = dict(config)
+    fresh["allocation_filter"] = "all" if current == "available" else "available"
+    async with atomic(session):
+        # Assign a fresh dict/JSON string so SQLAlchemy always tracks it.
+        panel.extra_config = json.dumps(fresh)
+        panel.updated_at = utcnow()
+    await _show_control(
+        call,
+        session,
+        provider_type,
+        f"✅ Sync filter set to {fresh['allocation_filter'].title()}.",
+    )
     await answer_callback(call)
 
 
@@ -396,15 +454,24 @@ async def cb_sync_panel(
         return
     await answer_callback(call, "⏳ Syncing numbers… please wait.")
     async with _SYNC_LOCK:
-        synced, error = await sync_panel_numbers(panel, session)
-    await _show_control(
-        call,
-        session,
-        panel.provider_type,
-        f"❌ Sync failed: {esc(truncate(error, 100))}"
-        if error
-        else f"✅ Synced {synced} number(s).",
-    )
+        result = await sync_panel_numbers(panel, session)
+    if result.error:
+        notice = f"❌ Sync failed: {esc(truncate(result.error, 100))}"
+    else:
+        notice = (
+            f"✅ Synced: {result.fetched} fetched "
+            f"({result.added} new)."
+        )
+        if (
+            result.fetched == 0
+            and panel.provider_type == "unixsms"
+            and _allocation_filter(panel) == "available"
+        ):
+            notice += (
+                "\n💡 Tip: Try switching Filter to All if numbers are "
+                "assigned in UnixSMS."
+            )
+    await _show_control(call, session, panel.provider_type, notice)
 
 
 @router.callback_query(F.data == CB_PANEL_SYNC_ALL)
@@ -431,13 +498,13 @@ async def cb_sync_all(
             return
         results = []
         for panel in panels:
-            synced, error = await sync_panel_numbers(panel, session)
+            result = await sync_panel_numbers(panel, session)
             results.append(
                 f"{panel.name}: "
                 + (
-                    f"❌ {truncate(error, 30)}"
-                    if error
-                    else f"+{synced} synced"
+                    f"❌ {truncate(result.error, 30)}"
+                    if result.error
+                    else f"{result.fetched} fetched ({result.added} new)"
                 )
             )
     await _show_manage(

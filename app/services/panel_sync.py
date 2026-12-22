@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models import Number
 from app.db.repositories import number_repo, settings_repo
 from app.db.transaction import atomic
 from app.providers.registry import get_provider_for_panel
@@ -14,10 +17,17 @@ from app.services.settings_service import parse_range_service_map
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class PanelSyncResult:
+    fetched: int = 0
+    added: int = 0
+    error: str | None = None
+
+
 async def sync_panel_numbers(
     panel,
     session: AsyncSession,
-) -> tuple[int, str | None]:
+) -> PanelSyncResult:
     """Sync one panel's numbers, tagging every row with panel_id."""
     provider = None
     try:
@@ -38,16 +48,28 @@ async def sync_panel_numbers(
             }
             for item in numbers
         ]
+        unique_msisdns = list({record["msisdn"] for record in records})
         async with atomic(session):
-            synced = await number_repo.upsert_synced_numbers(
-                session, records
-            )
-        return synced, None
+            existing = 0
+            if unique_msisdns:
+                existing = int(
+                    await session.scalar(
+                        select(func.count(Number.id)).where(
+                            Number.msisdn.in_(unique_msisdns)
+                        )
+                    )
+                    or 0
+                )
+            await number_repo.upsert_synced_numbers(session, records)
+        return PanelSyncResult(
+            fetched=len(records),
+            added=max(0, len(unique_msisdns) - existing),
+        )
     except Exception as exc:  # noqa: BLE001 - isolate panel failures
         logger.exception(
             "Panel sync failed panel_id=%s panel=%s", panel.id, panel.name
         )
-        return 0, str(exc)
+        return PanelSyncResult(error=str(exc))
     finally:
         if provider is not None:
             try:
