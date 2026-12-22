@@ -143,6 +143,13 @@ async def _configure_runner(monkeypatch, app_settings, *, admin_token=None):
     monkeypatch.setattr(main_module, "AsyncSessionLocal", FakeSessionContext)
     monkeypatch.setattr(main_module, "seed_default_settings", fake_seed)
     monkeypatch.setattr(main_module, "ensure_default_panel", fake_ensure_panel)
+
+    async def fake_count_panels(session):
+        return state.get("panel_count", 0)
+
+    monkeypatch.setattr(
+        main_module.panel_repo, "count_panels", fake_count_panels
+    )
     monkeypatch.setattr(main_module, "dispose_engine", fake_dispose)
     return state
 
@@ -248,6 +255,38 @@ async def test_run_application_without_admin_token_runs_user_bot_and_workers(
     messages = [record.getMessage() for record in caplog.records]
     assert any("Admin panel bot is not polling" in message for message in messages)
     assert any("Unified bot process stopped cleanly" in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_run_application_prefers_multi_panel_workers_when_panels_exist(
+    app_settings, monkeypatch
+) -> None:
+    app_settings = app_settings.model_copy(
+        update={"admin_bot_token": None, "port": None}
+    )
+    state = await _configure_runner(monkeypatch, app_settings)
+    state["panel_count"] = 1
+    state["user_dp"].block = False
+    started: list[str] = []
+
+    class FakePanelWorker:
+        def __init__(self, **kwargs) -> None:
+            self.kwargs = kwargs
+
+        async def run_otp_loop(self) -> None:
+            started.append("multi_otp")
+            await asyncio.Event().wait()
+
+        async def run_sync_loop(self) -> None:
+            started.append("multi_sync")
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(main_module, "MultiPanelWorker", FakePanelWorker)
+    await main_module.run_application(app_settings)
+
+    assert started == ["multi_otp", "multi_sync"]
+    # The legacy single-Lamix workers did not run.
+    assert state["started"] == []
 
 
 @pytest.mark.asyncio

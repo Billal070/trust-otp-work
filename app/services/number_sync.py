@@ -295,7 +295,7 @@ class NumberSyncService:
                     async with self._session_factory() as session:
                         async with atomic(session):
                             synced = await number_repo.upsert_synced_numbers(
-                                session, records
+                                session, records, panel_id=None
                             )
                 except Exception as exc:  # noqa: BLE001 - keep local data untouched
                     self._last_result = f"Failed to persist synced numbers: {exc}"

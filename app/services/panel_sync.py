@@ -60,7 +60,9 @@ async def sync_panel_numbers(
                     )
                     or 0
                 )
-            await number_repo.upsert_synced_numbers(session, records)
+            await number_repo.upsert_synced_numbers(
+                session, records, panel_id=panel.id
+            )
         inserted = max(0, len(unique_msisdns) - existing)
         updated = max(0, len(unique_msisdns) - inserted)
         skipped = max(0, len(records) - len(unique_msisdns))

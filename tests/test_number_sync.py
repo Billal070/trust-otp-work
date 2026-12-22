@@ -157,7 +157,7 @@ async def test_sync_once_persists_records_in_one_transaction(monkeypatch) -> Non
     factory = FakeSessionFactory()
     captured: list[list[dict]] = []
 
-    async def fake_upsert(session, records):
+    async def fake_upsert(session, records, panel_id=None):
         captured.append(list(records))
         return len(records)
 

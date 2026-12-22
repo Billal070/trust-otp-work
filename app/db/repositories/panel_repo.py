@@ -9,6 +9,10 @@ from app.db.models import Number, OTPLog, Panel, utcnow
 from app.db.transaction import atomic
 
 
+async def count_panels(session: AsyncSession) -> int:
+    return int(await session.scalar(select(func.count(Panel.id))) or 0)
+
+
 async def list_panels(session: AsyncSession) -> list[Panel]:
     return list(
         (await session.scalars(select(Panel).order_by(Panel.id.asc()))).all()
@@ -149,13 +153,34 @@ async def set_cursor(
 
 
 async def delete(session: AsyncSession, panel_id: int) -> bool:
-    """Detach numbers/OTP logs (FK SET NULL) then delete the panel."""
+    """Safely delete a panel without re-exposing its stock as legacy rows.
+
+    Locked allocations block deletion. Every other number is marked inactive
+    before being detached, so ``panel_id IS NULL`` rows can never reappear as
+    available stock.
+    """
     async with atomic(session):
         panel = await session.get(Panel, panel_id)
         if panel is None:
             return False
+        locked = int(
+            await session.scalar(
+                select(func.count(Number.id)).where(
+                    Number.panel_id == panel_id,
+                    Number.status == "locked",
+                )
+            )
+            or 0
+        )
+        if locked:
+            raise ValueError(
+                f"Panel has {locked} locked user allocation(s); "
+                "release them before deleting."
+            )
         await session.execute(
-            update(Number).where(Number.panel_id == panel_id).values(panel_id=None)
+            update(Number)
+            .where(Number.panel_id == panel_id)
+            .values(status="inactive", panel_id=None)
         )
         await session.execute(
             update(OTPLog).where(OTPLog.panel_id == panel_id).values(panel_id=None)

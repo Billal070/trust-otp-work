@@ -26,6 +26,7 @@ from aiogram.types import BotCommand
 from app.admin_bot.main import ADMIN_COMMANDS, build_admin_dispatcher
 from app.config import Settings, get_settings
 from app.db.migrate import run_migrations
+from app.db.repositories import panel_repo
 from app.db.session import AsyncSessionLocal, dispose_engine
 from app.emojis import register_premium_emoji_middleware
 from app.logging_config import configure_logging
@@ -34,6 +35,7 @@ from app.services.number_sync import NumberSyncService
 from app.services.otp_formatting import set_user_bot_username
 from app.services.panel_bootstrap import ensure_default_panel
 from app.services.otp_poller import OTPPoller
+from app.services.panel_worker import MultiPanelWorker
 from app.services.settings_service import seed_default_settings
 from app.user_bot.health import start_health_server
 from app.user_bot.main import build_dispatcher as build_user_dispatcher
@@ -151,9 +153,17 @@ async def run_application(app_settings: Settings | None = None) -> None:
 
         # Guarantee default settings exist even if the migration seed was
         # skipped; existing (admin-edited) values are never overwritten.
+        panel_count = 0
         async with AsyncSessionLocal() as session:
             await seed_default_settings(session, app_settings)
             await ensure_default_panel(session, app_settings)
+            try:
+                panel_count = await panel_repo.count_panels(session)
+            except Exception:  # noqa: BLE001 - fall back to legacy workers
+                logger.warning(
+                    "Could not count panels; using legacy workers",
+                    exc_info=True,
+                )
 
         await _set_bot_commands(user_bot, USER_COMMANDS, "user bot")
         me = await user_bot.get_me()
@@ -181,10 +191,30 @@ async def run_application(app_settings: Settings | None = None) -> None:
         if app_settings.port:
             health_server = await start_health_server(app_settings.port)
 
-        background_tasks = [
-            asyncio.create_task(number_sync.run(), name="lamix-number-sync"),
-            asyncio.create_task(poller.run(), name="lamix-otp-poller"),
-        ]
+        if panel_count > 0:
+            panel_worker = MultiPanelWorker(
+                session_factory=AsyncSessionLocal,
+                bot=user_bot,
+                app_settings=app_settings,
+                otp_poller=poller,
+                otp_interval_seconds=app_settings.otp_poll_interval_seconds,
+                sync_interval_seconds=app_settings.number_sync_interval_seconds,
+            )
+            background_tasks = [
+                asyncio.create_task(
+                    panel_worker.run_otp_loop(), name="multi-panel-otp-poller"
+                ),
+                asyncio.create_task(
+                    panel_worker.run_sync_loop(), name="multi-panel-number-sync"
+                ),
+            ]
+            logger.info("Started multi-panel workers for %d panel(s)", panel_count)
+        else:
+            background_tasks = [
+                asyncio.create_task(number_sync.run(), name="lamix-number-sync"),
+                asyncio.create_task(poller.run(), name="lamix-otp-poller"),
+            ]
+            logger.info("No panels found; using legacy Lamix workers")
 
         user_polling = asyncio.create_task(
             user_dp.start_polling(

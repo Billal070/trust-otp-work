@@ -6,11 +6,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Number, NumberStatus, OTPLog, OTPStatus, User, utcnow
+from app.db.models import (
+    Number,
+    NumberStatus,
+    OTPLog,
+    OTPStatus,
+    Panel,
+    User,
+    utcnow,
+)
 from app.db.transaction import atomic
 from app.bd_time import to_bd_time
 from app.utils import normalize_msisdn
@@ -270,6 +278,17 @@ async def update_forward_flags(
 async def get_recent_logs(session: AsyncSession, limit: int = 10) -> list[OTPLog]:
     stmt = (
         select(OTPLog)
+        .outerjoin(Panel, Panel.id == OTPLog.panel_id)
+        .where(
+            or_(
+                OTPLog.panel_id.is_(None),
+                and_(
+                    Panel.is_active.is_(True),
+                    Panel.api_key_encrypted.is_not(None),
+                    Panel.api_key_encrypted != "",
+                ),
+            )
+        )
         .order_by(OTPLog.api_time.desc(), OTPLog.id.desc())
         .limit(limit)
     )

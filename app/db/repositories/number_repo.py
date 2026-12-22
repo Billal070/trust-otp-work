@@ -7,11 +7,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Number, NumberStatus, User, utcnow
+from app.db.models import Number, NumberStatus, Panel, User, utcnow
 from app.db.transaction import atomic
 from app.utils import normalize_msisdn
 
@@ -53,6 +53,18 @@ def _service_filter(service_name: str):
     return Number.service_name == service_name
 
 
+def active_panel_filter():
+    """Live stock: legacy/manual rows OR an active, keyed panel."""
+    return or_(
+        Number.panel_id.is_(None),
+        and_(
+            Panel.is_active.is_(True),
+            Panel.api_key_encrypted.is_not(None),
+            Panel.api_key_encrypted != "",
+        ),
+    )
+
+
 async def get_available_ranges(
     session: AsyncSession, service_name: str
 ) -> list[RangeOption]:
@@ -60,7 +72,12 @@ async def get_available_ranges(
     count_col = func.count(Number.id).label("available_count")
     stmt = (
         select(Number.range_id, Number.range_name, count_col)
-        .where(Number.status == NumberStatus.AVAILABLE, _service_filter(service_name))
+        .outerjoin(Panel, Panel.id == Number.panel_id)
+        .where(
+            Number.status == NumberStatus.AVAILABLE,
+            _service_filter(service_name),
+            active_panel_filter(),
+        )
         .group_by(Number.range_id, Number.range_name)
         .order_by(count_col.desc(), Number.range_name.asc())
     )
@@ -123,9 +140,14 @@ async def _select_available_numbers(
     repeated allocations cycle through the whole pool instead of
     ping-ponging between the same sets.
     """
-    stmt = select(Number).where(
-        Number.status == NumberStatus.AVAILABLE,
-        _service_filter(service_name),
+    stmt = (
+        select(Number)
+        .outerjoin(Panel, Panel.id == Number.panel_id)
+        .where(
+            Number.status == NumberStatus.AVAILABLE,
+            _service_filter(service_name),
+            active_panel_filter(),
+        )
     )
     if range_key.startswith("n:"):
         stmt = stmt.where(
@@ -257,7 +279,9 @@ async def release_user_numbers(session: AsyncSession, user_id: int) -> int:
         return int(result.rowcount or 0)
 
 
-async def get_range_stock(session: AsyncSession) -> list[RangeStock]:
+async def get_range_stock(
+    session: AsyncSession, *, include_inactive_panels: bool = False
+) -> list[RangeStock]:
     """Available/locked/inactive counts grouped by range (admin panel)."""
     stmt = (
         select(
@@ -277,6 +301,10 @@ async def get_range_stock(session: AsyncSession) -> list[RangeStock]:
         .group_by(Number.range_id, Number.range_name)
         .order_by(Number.range_name.asc(), Number.range_id.asc())
     )
+    if not include_inactive_panels:
+        stmt = stmt.outerjoin(Panel, Panel.id == Number.panel_id).where(
+            active_panel_filter()
+        )
     rows = (await session.execute(stmt)).all()
     return [
         RangeStock(
@@ -413,7 +441,11 @@ async def get_available_ranges_overview(
     count_col = func.count(Number.id).label("available_count")
     stmt = (
         select(Number.range_name, count_col)
-        .where(Number.status == NumberStatus.AVAILABLE)
+        .outerjoin(Panel, Panel.id == Number.panel_id)
+        .where(
+            Number.status == NumberStatus.AVAILABLE,
+            active_panel_filter(),
+        )
         .group_by(Number.range_name)
         .order_by(count_col.desc(), Number.range_name.asc())
     )
@@ -422,7 +454,9 @@ async def get_available_ranges_overview(
 
 
 async def upsert_synced_numbers(
-    session: AsyncSession, records: Sequence[Mapping[str, Any]]
+    session: AsyncSession,
+    records: Sequence[Mapping[str, Any]],
+    panel_id: int | None = None,
 ) -> int:
     """Upsert numbers fetched from Lamix without disturbing active locks.
 
@@ -489,12 +523,22 @@ async def upsert_synced_numbers(
         await session.execute(stmt)
         processed += len(batch)
 
-    # Numbers that disappeared from Lamix must not linger as ghost stock.
-    # Manual uploads (range_id IS NULL) and locked rows are never touched.
+    # Reconcile stale numbers ONLY inside the synced panel's own inventory.
+    # Locked (user-held) rows are never touched, and no other panel (or
+    # legacy NULL stock) can be deactivated by this sync.
+    stale_scope = (
+        Number.panel_id == panel_id
+        if panel_id is not None
+        else and_(
+            Number.panel_id.is_(None),
+            # Legacy Lamix fallback: keep manually uploaded stock (no range_id).
+            Number.range_id.is_not(None),
+        )
+    )
     await session.execute(
         update(Number)
         .where(
-            Number.range_id.is_not(None),
+            stale_scope,
             Number.status != NumberStatus.LOCKED,
             Number.msisdn.not_in(list(deduped)),
         )
