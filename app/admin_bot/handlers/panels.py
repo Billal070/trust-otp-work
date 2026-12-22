@@ -394,6 +394,7 @@ async def cb_sync_panel(
     if _SYNC_LOCK.locked():
         await answer_callback(call, "⏳ Sync already running.")
         return
+    await answer_callback(call, "⏳ Syncing numbers… please wait.")
     async with _SYNC_LOCK:
         synced, error = await sync_panel_numbers(panel, session)
     await _show_control(
@@ -404,7 +405,6 @@ async def cb_sync_panel(
         if error
         else f"✅ Synced {synced} number(s).",
     )
-    await answer_callback(call, "✅ Sync complete." if not error else "❌ Sync failed.")
 
 
 @router.callback_query(F.data == CB_PANEL_SYNC_ALL)
@@ -415,6 +415,7 @@ async def cb_sync_all(
     if _SYNC_LOCK.locked():
         await answer_callback(call, "⏳ Sync already running.")
         return
+    await answer_callback(call, "🔄 Syncing all panels… please wait.")
     async with _SYNC_LOCK:
         panels = [
             panel
@@ -422,10 +423,10 @@ async def cb_sync_all(
             if (panel.api_key_encrypted or "").strip()
         ]
         if not panels:
-            await answer_callback(
+            await _show_manage(
                 call,
-                "No active panels have API keys set.",
-                show_alert=True,
+                session,
+                "ℹ️ No active panels have API keys set.",
             )
             return
         results = []
@@ -442,4 +443,3 @@ async def cb_sync_all(
     await _show_manage(
         call, session, "🔄 <b>Sync All</b>\n" + "\n".join(results)
     )
-    await answer_callback(call, "✅ Sync All finished.")

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import time
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -25,7 +28,29 @@ logger = logging.getLogger(__name__)
 DEFAULT_BASE_URL = "https://agent-api.unixsms.com/v1"
 PAGE_SIZE = 100
 MAX_PAGES = 200
-MAX_CDR_PAGES = 10
+MAX_CDR_PAGES = 5
+DEFAULT_MIN_REQUEST_INTERVAL_SEC = 2.2
+MAX_RATE_LIMIT_RETRIES = 3
+_RETRY_BACKOFFS = (2.5, 3.5, 4.5)
+_sleep = asyncio.sleep
+
+# Per running event loop so pytest loops never share a bound asyncio.Lock.
+_LOCKS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_LAST_REQUEST: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _loop_state() -> tuple[dict[str, asyncio.Lock], dict[str, float]]:
+    loop = asyncio.get_running_loop()
+    locks = _LOCKS.setdefault(loop, {})
+    last = _LAST_REQUEST.setdefault(loop, {})
+    return locks, last
+
+
+def reset_throttle_state() -> None:
+    """Test helper: clear pacing state for the current event loop."""
+    loop = asyncio.get_running_loop()
+    _LOCKS.pop(loop, None)
+    _LAST_REQUEST.pop(loop, None)
 
 
 def normalize_api_base(base_url: str) -> str:
@@ -54,6 +79,19 @@ class UnixSmsProvider(BasePanelProvider):
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self._api_base = normalize_api_base(self.base_url)
+        self._agent_hash = hashlib.sha256(
+            self._api_key.encode("utf-8")
+        ).hexdigest()
+        try:
+            interval = float(
+                self.extra_config.get(
+                    "min_request_interval_sec",
+                    DEFAULT_MIN_REQUEST_INTERVAL_SEC,
+                )
+            )
+        except (TypeError, ValueError):
+            interval = DEFAULT_MIN_REQUEST_INTERVAL_SEC
+        self._min_interval = max(0.0, min(interval, 60.0))
         transport = self.extra_config.get("transport")
         self._client = httpx.AsyncClient(
             headers={
@@ -68,21 +106,89 @@ class UnixSmsProvider(BasePanelProvider):
     def api_base(self) -> str:
         return self._api_base
 
+    @staticmethod
+    def _is_rate_limited(status: int, payload: dict[str, Any]) -> bool:
+        if status == 429:
+            return True
+        error = payload.get("error")
+        code = (
+            str(error.get("code") or "").upper()
+            if isinstance(error, dict)
+            else ""
+        )
+        return code == "RATE_LIMIT_EXCEEDED"
+
+    async def _request_json(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        request_timeout: float = 20.0,
+    ) -> tuple[int, dict[str, Any]]:
+        locks, last_request = _loop_state()
+        lock = locks.setdefault(self._agent_hash, asyncio.Lock())
+        async with lock:
+            for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+                elapsed = time.monotonic() - last_request.get(
+                    self._agent_hash, 0.0
+                )
+                if elapsed < self._min_interval:
+                    await _sleep(self._min_interval - elapsed)
+                try:
+                    response = await self._client.get(
+                        f"{self._api_base}{path}",
+                        params=params,
+                        timeout=request_timeout,
+                    )
+                finally:
+                    # Measure the server cooldown from completion.
+                    last_request[self._agent_hash] = time.monotonic()
+                try:
+                    payload = response.json()
+                except ValueError:
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                if not self._is_rate_limited(
+                    response.status_code, payload
+                ):
+                    return response.status_code, payload
+                if attempt >= MAX_RATE_LIMIT_RETRIES:
+                    return response.status_code, payload
+                retry_after = None
+                header = response.headers.get("Retry-After")
+                if header:
+                    try:
+                        retry_after = min(max(float(header), 0.0), 10.0)
+                    except ValueError:
+                        retry_after = None
+                wait = (
+                    retry_after
+                    if retry_after is not None
+                    else _RETRY_BACKOFFS[
+                        min(attempt, len(_RETRY_BACKOFFS) - 1)
+                    ]
+                )
+                logger.warning(
+                    "UnixSMS rate limit on %s; retrying in %.1fs (%d/%d)",
+                    path,
+                    wait,
+                    attempt + 1,
+                    MAX_RATE_LIMIT_RETRIES,
+                )
+                await _sleep(wait)
+        return 429, {}
+
     async def _get(
         self,
         path: str,
         *,
         params: dict[str, Any] | None = None,
-        request_timeout: float = 10.0,
+        request_timeout: float = 20.0,
     ) -> tuple[int, dict[str, Any]]:
-        response = await self._client.get(
-            f"{self._api_base}{path}", params=params, timeout=request_timeout
+        return await self._request_json(
+            path, params=params, request_timeout=request_timeout
         )
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {}
-        return response.status_code, payload if isinstance(payload, dict) else {}
 
     @staticmethod
     def _error_message(status: int, payload: dict[str, Any]) -> str:

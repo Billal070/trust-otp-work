@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 import httpx
 import pytest
 
+from app.providers import unixsms as unixsms_module
 from app.providers.registry import get_provider_for_panel, list_supported_provider_types
-from app.providers.unixsms import UnixSmsProvider, normalize_api_base
+from app.providers.unixsms import (
+    UnixSmsProvider,
+    normalize_api_base,
+    reset_throttle_state,
+)
 from app.security.crypto import encrypt_secret
 
 API_KEY = "unix-secret-key"
@@ -233,3 +239,182 @@ async def test_poll_otps_incremental_cursor_dedup_and_close() -> None:
 
     await provider.close()
     assert provider._client.is_closed is True
+
+
+def _paced(handler, *, key=API_KEY):
+    return UnixSmsProvider(
+        panel_id=1,
+        name="Unix",
+        base_url="https://agent-api.unixsms.com",
+        api_key=key,
+        extra_config={
+            "transport": httpx.MockTransport(handler),
+            "min_request_interval_sec": 2.2,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_multi_page_fetch_is_paced(monkeypatch) -> None:
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    reset_throttle_state()
+    monkeypatch.setattr(unixsms_module, "_sleep", fake_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = parse_qs(request.url.query.decode())
+        page = int(query["page"][0])
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "items": [{"id": page, "number": f"20123456789{page}"}],
+                    "pagination": {"page": page, "total_pages": 3},
+                },
+            },
+        )
+
+    provider = _paced(handler)
+    numbers = await provider.fetch_numbers()
+    assert len(numbers) == 3
+    assert any(seconds > 2.0 for seconds in sleeps)
+    await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_cross_instance_same_agent_is_throttled(monkeypatch) -> None:
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    reset_throttle_state()
+    monkeypatch.setattr(unixsms_module, "_sleep", fake_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/ranges"):
+            return httpx.Response(200, json={"success": True})
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"items": [], "pagination": {"total_pages": 1}},
+            },
+        )
+
+    first = _paced(handler)
+    second = _paced(handler)
+    await first.test_connection()
+    await second.fetch_numbers()
+    assert any(seconds > 2.0 for seconds in sleeps)
+    await first.close()
+    await second.close()
+
+
+@pytest.mark.asyncio
+async def test_different_agents_are_independent(monkeypatch) -> None:
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    reset_throttle_state()
+    monkeypatch.setattr(unixsms_module, "_sleep", fake_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": True})
+
+    first = _paced(handler, key="agent-a")
+    second = _paced(handler, key="agent-b")
+    await first.test_connection()
+    await second.test_connection()
+    assert sleeps == []
+    await first.close()
+    await second.close()
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_retry_then_success(monkeypatch) -> None:
+    sleeps: list[float] = []
+    calls = {"count": 0}
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    reset_throttle_state()
+    monkeypatch.setattr(unixsms_module, "_sleep", fake_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return httpx.Response(
+                429,
+                headers={"Retry-After": "0.5"},
+                json={
+                    "success": False,
+                    "error": {
+                        "code": "RATE_LIMIT_EXCEEDED",
+                        "message": "Wait at least two seconds",
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"items": [], "pagination": {"total_pages": 1}},
+            },
+        )
+
+    provider = _paced(handler)
+    numbers = await provider.fetch_numbers()
+    assert numbers == []
+    assert 0.5 in sleeps
+    await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_retry_exhaustion_is_sanitized(monkeypatch) -> None:
+    async def fake_sleep(seconds):
+        return None
+
+    reset_throttle_state()
+    monkeypatch.setattr(unixsms_module, "_sleep", fake_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            json={
+                "success": False,
+                "error": {
+                    "code": "RATE_LIMIT_EXCEEDED",
+                    "message": "Wait at least two seconds",
+                },
+            },
+        )
+
+    provider = _paced(handler)
+    with pytest.raises(RuntimeError) as excinfo:
+        await provider.fetch_numbers()
+    text = str(excinfo.value)
+    assert "RATE_LIMIT_EXCEEDED" in text
+    assert API_KEY not in text
+    await provider.close()
+
+
+def test_throttle_locks_are_event_loop_safe() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": True})
+
+    async def one_run():
+        provider = _paced(handler)
+        result = await provider.test_connection()
+        assert result.ok is True
+        await provider.close()
+
+    asyncio.run(one_run())
+    asyncio.run(one_run())
