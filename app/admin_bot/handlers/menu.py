@@ -83,9 +83,15 @@ async def menu_numbers(
     state: FSMContext,
     settings: BotSettings,
     number_sync: Any = None,
+    session: AsyncSession | None = None,
 ) -> None:
     await state.clear()
-    await show_numbers_message(message, settings=settings, number_sync=number_sync)
+    await show_numbers_message(
+        message,
+        settings=settings,
+        number_sync=number_sync,
+        session=session,
+    )
 
 
 @router.message(button_text_matches(BTN_WITHDRAWS))

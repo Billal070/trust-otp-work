@@ -21,6 +21,7 @@ from app.services.otp_formatting import (
     flag_from_iso,
     iso_from_flag,
     mask_group_number,
+    resolve_iso_code,
 )
 from app.utils import (
     esc,
@@ -280,6 +281,23 @@ def test_country_prefix_detection_and_label_flag() -> None:
     assert (flag, iso) == ("🇧🇩", "BD")
     flag, iso = country_for_number("447481582630", "")
     assert (flag, iso) == ("🇬🇧", "GB")
+
+
+@pytest.mark.parametrize(
+    ("msisdn", "range_name", "expected"),
+    [
+        ("93786750488", "afghanistan C1 9376632", "AF"),
+        ("93786750488", "Afghanistan 1807 MIX", "AF"),
+        ("923001234567", "PK Jazz 92300", "PK"),
+        ("447481582630", "UK Mobile 4477", "GB"),
+        ("93786750488", "Range-12", "AF"),
+        ("8801711111111", "Range-12", "BD"),
+    ],
+)
+def test_resolve_iso_code_handles_noisy_range_names(
+    msisdn: str, range_name: str, expected: str
+) -> None:
+    assert resolve_iso_code(msisdn, range_name) == expected
 
 
 @pytest.mark.parametrize(

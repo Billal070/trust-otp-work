@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -143,6 +143,7 @@ async def process_otp(
     api_status: str,
     reward_bdt: Decimal,
     credit_on_pending: bool,
+    panel_id: int | None = None,
 ) -> OTPProcessResult:
     """Store one Lamix message and credit it exactly once.
 
@@ -160,12 +161,24 @@ async def process_otp(
     msisdn = normalize_msisdn(msisdn)
 
     async with atomic(session):
-        holder_id: int | None = await session.scalar(
-            select(Number.locked_by_user_id).where(
-                Number.msisdn == msisdn,
-                Number.status == NumberStatus.LOCKED,
+        holder_conditions = [
+            Number.msisdn == msisdn,
+            Number.status == NumberStatus.LOCKED,
+        ]
+        if panel_id is not None:
+            # Prefer the exact panel, while still matching legacy NULL rows.
+            holder_conditions.append(
+                or_(Number.panel_id == panel_id, Number.panel_id.is_(None))
             )
+        holder_query = select(Number.locked_by_user_id).where(
+            *holder_conditions
         )
+        if panel_id is not None:
+            holder_query = holder_query.order_by(
+                case((Number.panel_id == panel_id, 0), else_=1),
+                Number.id.asc(),
+            )
+        holder_id: int | None = await session.scalar(holder_query)
 
         insert_stmt = (
             pg_insert(OTPLog)
@@ -178,6 +191,7 @@ async def process_otp(
                 api_time=api_time,
                 api_status=api_status,
                 user_id=holder_id,
+                panel_id=panel_id,
                 reward_bdt=zero,
                 forwarded_to_group=False,
                 forwarded_to_user=False,

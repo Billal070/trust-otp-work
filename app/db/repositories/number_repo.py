@@ -33,6 +33,8 @@ class RangeStock:
     locked_count: int
     inactive_count: int
     total_count: int
+    panel_id: int | None = None
+    panel_name: str | None = None
 
 
 def make_range_key(range_id: str | None, range_name: str) -> str:
@@ -280,11 +282,16 @@ async def release_user_numbers(session: AsyncSession, user_id: int) -> int:
 
 
 async def get_range_stock(
-    session: AsyncSession, *, include_inactive_panels: bool = False
+    session: AsyncSession,
+    *,
+    include_inactive_panels: bool = False,
+    panel_id: int | None = None,
 ) -> list[RangeStock]:
     """Available/locked/inactive counts grouped by range (admin panel)."""
     stmt = (
         select(
+            Number.panel_id,
+            Panel.name.label("panel_name"),
             Number.range_id,
             Number.range_name,
             func.count(Number.id).label("total_count"),
@@ -298,13 +305,23 @@ async def get_range_stock(
                 case((Number.status == NumberStatus.INACTIVE, 1), else_=0)
             ).label("inactive_count"),
         )
-        .group_by(Number.range_id, Number.range_name)
-        .order_by(Number.range_name.asc(), Number.range_id.asc())
+        .outerjoin(Panel, Panel.id == Number.panel_id)
+        .group_by(
+            Number.panel_id,
+            Panel.name,
+            Number.range_id,
+            Number.range_name,
+        )
+        .order_by(
+            Panel.name.asc().nullsfirst(),
+            Number.range_name.asc(),
+            Number.range_id.asc(),
+        )
     )
     if not include_inactive_panels:
-        stmt = stmt.outerjoin(Panel, Panel.id == Number.panel_id).where(
-            active_panel_filter()
-        )
+        stmt = stmt.where(active_panel_filter())
+    if panel_id is not None:
+        stmt = stmt.where(Number.panel_id == panel_id)
     rows = (await session.execute(stmt)).all()
     return [
         RangeStock(
@@ -315,25 +332,34 @@ async def get_range_stock(
             locked_count=int(row.locked_count or 0),
             inactive_count=int(row.inactive_count or 0),
             total_count=int(row.total_count or 0),
+            panel_id=row.panel_id,
+            panel_name=row.panel_name or "Manual/Legacy",
         )
         for row in rows
     ]
 
 
 async def set_service_for_range(
-    session: AsyncSession, *, range_name: str, service_name: str | None
+    session: AsyncSession,
+    *,
+    range_name: str,
+    service_name: str | None,
+    panel_id: int | None = None,
 ) -> int:
     """Assign one range to a service (used rows are never modified).
 
     The caller is responsible for the surrounding transaction so the
     ``range_service_map`` setting and the number rows commit together.
     """
+    conditions = [
+        Number.range_name == range_name,
+        Number.status != NumberStatus.LOCKED,
+    ]
+    if panel_id is not None:
+        conditions.append(Number.panel_id == panel_id)
     result = await session.execute(
         update(Number)
-        .where(
-            Number.range_name == range_name,
-            Number.status != NumberStatus.LOCKED,
-        )
+        .where(*conditions)
         .values(service_name=service_name)
         .execution_options(synchronize_session=False)
     )
@@ -345,6 +371,7 @@ async def delete_all_numbers_in_range(
     *,
     range_id: str | None,
     range_name: str,
+    panel_id: int | None = None,
 ) -> int:
     """Delete every local row of one range (available, inactive and used).
 
@@ -357,6 +384,8 @@ async def delete_all_numbers_in_range(
         stmt = stmt.where(Number.range_id.is_(None))
     else:
         stmt = stmt.where(Number.range_id == range_id)
+    if panel_id is not None:
+        stmt = stmt.where(Number.panel_id == panel_id)
     result = await session.execute(stmt)
     return int(result.rowcount or 0)
 

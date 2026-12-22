@@ -70,6 +70,7 @@ from app.admin_bot.constants import (
     CB_DASHBOARD,
     CB_NUMBERS,
     CB_RANGES,
+    CB_RANGES_FILTER_PREFIX,
     CB_RANGES_PAGE_PREFIX,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
@@ -200,12 +201,13 @@ def numbers_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _button("🔄 Sync Now", CB_SYNC_NOW, "success"),
-                _button("🔀 Source: cdrs/generated", CB_SOURCE_TOGGLE, "primary"),
+                _button("🔀 Lamix Source: cdrs/generated", CB_SOURCE_TOGGLE, "primary"),
             ],
             [
                 _button("📤 Upload Numbers", CB_UPLOAD, "success"),
                 _button("📋 Ranges & Stock", CB_RANGES, "primary"),
             ],
+            [_button("🔌 Manage Panels", CB_PANELS, "primary")],
             [back_button(CB_ADMIN_HOME)],
         ]
     )
@@ -363,6 +365,28 @@ def range_service_keyboard(
             )
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def ranges_filter_keyboard(
+    panels: Sequence, current_panel_id: int | None = None
+) -> InlineKeyboardMarkup:
+    buttons = [
+        styled_inline_btn(
+            "All Panels",
+            "success" if current_panel_id is None else "primary",
+            callback_data=f"{CB_RANGES_FILTER_PREFIX}all",
+        )
+    ]
+    buttons.extend(
+        styled_inline_btn(
+            truncate(panel.name, 24),
+            "success" if current_panel_id == panel.id else "primary",
+            callback_data=f"{CB_RANGES_FILTER_PREFIX}{panel.id}",
+        )
+        for panel in panels
+    )
+    rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

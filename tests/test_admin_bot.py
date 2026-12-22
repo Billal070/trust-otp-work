@@ -415,7 +415,7 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     labels = _labels(numbers)
     for expected in [
         "Sync Now",
-        "Source: cdrs/generated",
+        "Lamix Source: cdrs/generated",
         "Upload Numbers",
         "Ranges & Stock",
         "Back",

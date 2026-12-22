@@ -181,7 +181,10 @@ class OTPPoller:
             return False
 
     async def _handle_record(
-        self, record: dict[str, Any], current: BotSettings
+        self,
+        record: dict[str, Any],
+        current: BotSettings,
+        panel_id: int | None = None,
     ) -> bool:
         """Process one API record. Returns True when a brand-new log was stored."""
         status = str(record.get("status") or "").strip().lower()
@@ -220,6 +223,7 @@ class OTPPoller:
                 # Live per-range rate (global fallback only when no override).
                 reward_bdt=rate_bdt,
                 credit_on_pending=current.credit_on_pending,
+                panel_id=panel_id,
             )
 
         if result.is_new and result.user_id is not None:

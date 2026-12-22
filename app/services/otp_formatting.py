@@ -422,8 +422,74 @@ _COUNTRY_NAME_TO_ISO: dict[str, str] = {
     "usa": "US",
     "uzbekistan": "UZ",
     "vietnam": "VN",
+    "argentina": "AR",
+    "angola": "AO",
+    "albania": "AL",
+    "austria": "AT",
+    "bahrain": "BH",
+    "belarus": "BY",
+    "belgium": "BE",
+    "bolivia": "BO",
+    "bulgaria": "BG",
+    "cameroon": "CM",
+    "chile": "CL",
+    "colombia": "CO",
+    "congo": "CG",
+    "dr congo": "CD",
+    "cote d'ivoire": "CI",
+    "ivory coast": "CI",
+    "croatia": "HR",
+    "czech republic": "CZ",
+    "czechia": "CZ",
+    "denmark": "DK",
+    "ecuador": "EC",
+    "estonia": "EE",
+    "ethiopia": "ET",
+    "finland": "FI",
+    "greece": "GR",
+    "hong kong": "HK",
+    "hungary": "HU",
+    "ireland": "IE",
+    "israel": "IL",
+    "jordan": "JO",
+    "kazakhstan": "KZ",
+    "kuwait": "KW",
+    "latvia": "LV",
+    "lebanon": "LB",
+    "libya": "LY",
+    "lithuania": "LT",
+    "morocco": "MA",
+    "mozambique": "MZ",
+    "netherlands": "NL",
+    "new zealand": "NZ",
+    "norway": "NO",
+    "oman": "OM",
+    "palestine": "PS",
+    "paraguay": "PY",
+    "peru": "PE",
+    "poland": "PL",
+    "qatar": "QA",
+    "romania": "RO",
+    "senegal": "SN",
+    "serbia": "RS",
+    "singapore": "SG",
+    "slovakia": "SK",
+    "slovenia": "SI",
+    "sudan": "SD",
+    "sweden": "SE",
+    "switzerland": "CH",
+    "syria": "SY",
+    "taiwan": "TW",
+    "tunisia": "TN",
+    "uganda": "UG",
+    "ukraine": "UA",
+    "venezuela": "VE",
+    "yemen": "YE",
+    "zambia": "ZM",
+    "zimbabwe": "ZW",
 }
 _KNOWN_ISO_CODES = frozenset(_COUNTRY_NAME_TO_ISO.values()) | {"GB", "US"}
+_ISO_TOKEN_ALIASES = {"UK": "GB", "USA": "US", "UAE": "AE"}
 
 
 def resolve_iso_code(
@@ -441,7 +507,9 @@ def resolve_iso_code(
     ):
         if name in lowered:
             return code
-    for token in re.findall(r"\b([A-Z]{2})\b", label):
+    for token in re.findall(r"\b([A-Z]{2,3})\b", label):
+        if token in _ISO_TOKEN_ALIASES:
+            return _ISO_TOKEN_ALIASES[token]
         if token in _KNOWN_ISO_CODES:
             return token
     _, iso = detect_country_prefix(msisdn)
@@ -477,12 +545,11 @@ def country_for_number(
 ) -> tuple[str, str]:
     """Return ``(flag, iso_short_code)`` using the label flag first."""
     flag, _ = split_leading_flag(range_label or "")
-    iso = iso_from_flag(flag)
-    calling_code, iso_from_number = detect_country_prefix(msisdn)
-    iso = iso or iso_from_number
-    if not flag and iso:
+    iso = iso_from_flag(flag) or resolve_iso_code(msisdn, range_label)
+    calling_code, _ = detect_country_prefix(msisdn)
+    if not flag and iso and iso != "??":
         flag = flag_from_iso(iso)
-    return flag, iso or calling_code
+    return flag, (iso if iso != "??" else calling_code)
 
 
 def mask_group_number(msisdn: str | None) -> str:

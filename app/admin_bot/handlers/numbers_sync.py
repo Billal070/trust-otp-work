@@ -11,12 +11,13 @@ from typing import Any
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.constants import (
     CB_NUMBERS,
     CB_RANGES,
+    CB_RANGES_FILTER_PREFIX,
     CB_RANGES_PAGE_PREFIX,
     CB_RANGE_CONFIRM_PREFIX,
     CB_RANGE_DELETE_PREFIX,
@@ -38,6 +39,7 @@ from app.admin_bot.keyboards.inline import (
     range_delete_confirm_keyboard,
     range_detail_keyboard,
     range_service_keyboard,
+    ranges_filter_keyboard,
     ranges_keyboard,
     upload_cancel_keyboard,
     upload_services_keyboard,
@@ -54,7 +56,7 @@ from app.admin_bot.views import (
     build_upload_services_text,
 )
 from app.config import Settings
-from app.db.repositories import number_repo, settings_repo
+from app.db.repositories import number_repo, panel_repo, settings_repo
 from app.services import settings_service
 from app.services.range_assignment import (
     assign_range_service,
@@ -87,14 +89,39 @@ def _sync_status(number_sync: Any) -> Any:
     return getattr(number_sync, "status", None) if number_sync is not None else None
 
 
+async def _panel_summary(session: AsyncSession | None) -> str | None:
+    if session is None:
+        return None
+    panels = await panel_repo.list_panels(session)
+    if not panels:
+        return "<i>No panels configured.</i>"
+    stocks = await number_repo.get_range_stock(
+        session, include_inactive_panels=True
+    )
+    counts: dict[int | None, int] = {}
+    for stock in stocks:
+        counts[stock.panel_id] = counts.get(stock.panel_id, 0) + stock.total_count
+    lines = [
+        f"• {esc(panel.name)}: {counts.get(panel.id, 0)} number(s) "
+        f"{'🟢' if panel.is_active else '🔒'}"
+        for panel in panels[:6]
+    ]
+    return "\n".join(lines)
+
+
 async def show_numbers_message(
     message: Message,
     *,
     settings: BotSettings,
     number_sync: Any = None,
+    session: AsyncSession | None = None,
 ) -> None:
     await message.answer(
-        build_numbers_text(settings, _sync_status(number_sync)),
+        build_numbers_text(
+            settings,
+            _sync_status(number_sync),
+            await _panel_summary(session),
+        ),
         reply_markup=numbers_keyboard(settings),
         parse_mode="HTML",
     )
@@ -106,11 +133,16 @@ async def cb_numbers(
     state: FSMContext,
     settings: BotSettings,
     number_sync: Any = None,
+    session: AsyncSession | None = None,
 ) -> None:
     await state.clear()
     await safe_edit(
         call,
-        build_numbers_text(settings, _sync_status(number_sync)),
+        build_numbers_text(
+            settings,
+            _sync_status(number_sync),
+            await _panel_summary(session),
+        ),
         numbers_keyboard(settings),
     )
     await answer_callback(call)
@@ -426,16 +458,35 @@ async def cb_ranges(
     session: AsyncSession,
 ) -> None:
     await state.clear()
-    stocks = await number_repo.get_range_stock(session)
+    await state.update_data(ranges_filter=None)
+    await _render_ranges(call, session, 0, None)
+    await answer_callback(call)
+
+
+async def _render_ranges(
+    call: CallbackQuery,
+    session: AsyncSession,
+    page: int,
+    panel_id: int | None,
+) -> None:
+    stocks = await number_repo.get_range_stock(session, panel_id=panel_id)
     labels = await _load_labels(session)
     service_map = await _load_service_map(session)
     rates = await _load_rates(session)
+    panels = await panel_repo.list_panels(session)
+    filter_markup = ranges_filter_keyboard(panels, panel_id)
+    range_markup = ranges_keyboard(stocks, labels, page=page)
+    combined = InlineKeyboardMarkup(
+        inline_keyboard=[
+            *filter_markup.inline_keyboard,
+            *range_markup.inline_keyboard,
+        ]
+    )
     await safe_edit(
         call,
         build_ranges_text(stocks, labels, service_map, rates),
-        ranges_keyboard(stocks, labels),
+        combined,
     )
-    await answer_callback(call)
 
 
 @router.callback_query(F.data.startswith(CB_RANGES_PAGE_PREFIX))
@@ -444,18 +495,23 @@ async def cb_ranges_page(
     state: FSMContext,
     session: AsyncSession,
 ) -> None:
-    await state.clear()
     raw = (call.data or "")[len(CB_RANGES_PAGE_PREFIX) :]
     page = int(raw) if raw.isdigit() else 0
-    stocks = await number_repo.get_range_stock(session)
-    labels = await _load_labels(session)
-    service_map = await _load_service_map(session)
-    rates = await _load_rates(session)
-    await safe_edit(
-        call,
-        build_ranges_text(stocks, labels, service_map, rates),
-        ranges_keyboard(stocks, labels, page=page),
-    )
+    data = await state.get_data()
+    await _render_ranges(call, session, page, data.get("ranges_filter"))
+    await answer_callback(call)
+
+
+@router.callback_query(F.data.startswith(CB_RANGES_FILTER_PREFIX))
+async def cb_ranges_filter(
+    call: CallbackQuery,
+    state: FSMContext,
+    session: AsyncSession,
+) -> None:
+    raw = (call.data or "")[len(CB_RANGES_FILTER_PREFIX) :]
+    panel_id = int(raw) if raw.isdigit() else None
+    await state.update_data(ranges_filter=panel_id)
+    await _render_ranges(call, session, 0, panel_id)
     await answer_callback(call)
 
 
@@ -689,7 +745,10 @@ async def cb_range_service_set(
         return
 
     updated, _ = await assign_range_service(
-        session, range_name=stock.range_name, service_name=service_name
+        session,
+        range_name=stock.range_name,
+        service_name=service_name,
+        panel_id=stock.panel_id,
     )
     stocks = await number_repo.get_range_stock(session)
     fresh = next((item for item in stocks if item.key == stock.key), stock)
@@ -771,7 +830,10 @@ async def cb_range_delete_confirm(
         return
 
     deleted = await delete_range_completely(
-        session, range_id=stock.range_id, range_name=stock.range_name
+        session,
+        range_id=stock.range_id,
+        range_name=stock.range_name,
+        panel_id=stock.panel_id,
     )
     stocks = await number_repo.get_range_stock(session)
     labels = await _load_labels(session)
@@ -800,13 +862,17 @@ async def cb_range_delete_confirm(
 # Custom range display labels
 # ─────────────────────────────────────────────────────────────────────────────
 async def _save_range_label(
-    session: AsyncSession, range_name: str, value: str | None
+    session: AsyncSession,
+    range_name: str,
+    value: str | None,
+    panel_id: int | None = None,
 ) -> dict[str, str]:
     labels = await _load_labels(session)
+    key = f"panel:{panel_id}:{range_name}" if panel_id is not None else range_name
     if value is None:
-        labels.pop(range_name, None)
+        labels.pop(key, None)
     else:
-        labels[range_name] = value
+        labels[key] = value
     await settings_service.update_setting(
         session,
         "range_display_labels",
@@ -833,7 +899,9 @@ async def cb_range_label(
     current_label = labels.get(stock.range_name, stock.range_name)
     await state.set_state(NumberUploadStates.waiting_range_label)
     await state.update_data(
-        label_range_key=stock.key, label_range_name=stock.range_name
+        label_range_key=stock.key,
+        label_range_name=stock.range_name,
+        label_panel_id=stock.panel_id,
     )
     await safe_edit(
         call,
@@ -865,7 +933,9 @@ async def _finish_range_label(
             parse_mode="HTML",
         )
         return
-    labels = await _save_range_label(session, str(range_name), value)
+    labels = await _save_range_label(
+        session, str(range_name), value, data.get("label_panel_id")
+    )
     stocks = await number_repo.get_range_stock(session)
     service_map = await _load_service_map(session)
     rates = await _load_rates(session)

@@ -54,7 +54,9 @@ class MultiPanelWorker:
                     "status": "cleared",
                 }
                 try:
-                    await self._otp_poller._handle_record(record, current)
+                    await self._otp_poller._handle_record(
+                        record, current, panel_id=panel.id
+                    )
                 except Exception:  # noqa: BLE001 - one bad OTP is isolated
                     logger.exception(
                         "OTP delivery failed panel_id=%s panel=%s",

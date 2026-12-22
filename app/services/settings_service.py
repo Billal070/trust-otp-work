@@ -109,9 +109,18 @@ class BotSettings:
     weekly_bonus_target: int = DEFAULT_WEEKLY_BONUS_TARGET
     weekly_bonus_reward_bdt: Decimal = Decimal(DEFAULT_WEEKLY_BONUS_REWARD_BDT)
 
-    def range_otp_rate(self, range_name: str | None) -> Decimal:
-        """Range override if configured, else the global per-OTP reward."""
+    def range_otp_rate(
+        self, range_name: str | None, panel_id: int | None = None
+    ) -> Decimal:
+        """Panel-scoped range override, else legacy range, else global."""
         key = range_name or ""
+        scoped = (
+            f"panel:{panel_id}:{key}" if panel_id is not None else None
+        )
+        if scoped is not None and scoped in self.range_otp_rates:
+            return get_effective_range_rate(
+                {"otp_rate_bdt": self.range_otp_rates[scoped]}
+            )
         if key in self.range_otp_rates:
             return get_effective_range_rate(
                 {"otp_rate_bdt": self.range_otp_rates[key]}
@@ -129,9 +138,26 @@ class BotSettings:
     def is_admin(self, telegram_id: int | None) -> bool:
         return telegram_id is not None and telegram_id in self.admin_ids
 
-    def range_label(self, range_name: str) -> str:
-        """Custom country label for a raw range name, or the raw name."""
+    def range_label(
+        self, range_name: str, panel_id: int | None = None
+    ) -> str:
+        """Panel-scoped custom label, legacy label, or the raw range name."""
+        if panel_id is not None:
+            scoped = self.range_display_labels.get(
+                f"panel:{panel_id}:{range_name}"
+            )
+            if scoped is not None:
+                return scoped
         return self.range_display_labels.get(range_name, range_name)
+
+    def range_service(
+        self, range_name: str, panel_id: int | None = None
+    ) -> str | None:
+        if panel_id is not None:
+            scoped = self.range_service_map.get(f"panel:{panel_id}:{range_name}")
+            if scoped is not None:
+                return scoped
+        return self.range_service_map.get(range_name)
 
 
 def _parse_bool(raw: str | None, fallback: bool) -> bool:
@@ -278,6 +304,17 @@ def parse_range_display_labels(raw: str | None) -> dict[str, str]:
         if clean_key and clean_value:
             labels[clean_key] = clean_value
     return labels
+
+
+def resolve_range_setting(
+    mapping: dict, panel_id: int | None, range_name: str
+):
+    """Exact panel-scoped key first, then legacy range_name key."""
+    if panel_id is not None:
+        value = mapping.get(f"panel:{panel_id}:{range_name}")
+        if value is not None:
+            return value
+    return mapping.get(range_name)
 
 
 def parse_range_service_map(raw: str | None) -> dict[str, str]:

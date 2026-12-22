@@ -28,7 +28,7 @@ from app.emojis import (
 from app.premium_emoji_data import WITHDRAW_HISTORY_EMOJI_IDS
 from app.services.number_sync import SyncStatus
 from app.services.otp_formatting import detect_sms_language, mask_group_number
-from app.services.settings_service import BotSettings
+from app.services.settings_service import BotSettings, resolve_range_setting
 from app.user_bot.views import (
     build_support_admin_card,
     build_support_reply_prompt,
@@ -181,15 +181,19 @@ def build_dashboard_text(
 # Numbers & Sync
 # ─────────────────────────────────────────────────────────────────────────────
 def build_numbers_text(
-    settings: BotSettings, sync: SyncStatus | None = None
+    settings: BotSettings,
+    sync: SyncStatus | None = None,
+    panel_summary: str | None = None,
 ) -> str:
     lines = [
-        "📱 <b>Numbers & Sync</b>",
+        "📱 <b>Numbers &amp; Sync</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        f"🔀 <b>Active Source:</b> <code>{esc(settings.lamix_number_source)}</code>",
-        "",
-        "🔄 <b>Last Sync</b>",
+        f"🔀 <b>Lamix Source:</b> "
+        f"<code>{esc(settings.lamix_number_source)}</code>",
     ]
+    if panel_summary:
+        lines.extend(["", "🔌 <b>Panels</b>", panel_summary])
+    lines.extend(["", "🔄 <b>Last Sync</b>"])
     if sync is None or sync.last_attempt_at is None:
         lines.append("• <i>No sync attempt recorded in this process yet.</i>")
     else:
@@ -299,22 +303,30 @@ def build_ranges_text(
     custom = labels or {}
     assigned_services = service_map or {}
     for stock in stocks:
-        display = custom.get(stock.range_name, stock.range_name)
+        display = resolve_range_setting(
+            custom, stock.panel_id, stock.range_name
+        ) or stock.range_name
         label_line = (
             f"\n   🏷️ Label: {esc(truncate(display, 48))}"
             if stock.range_name in custom
             else ""
         )
-        assigned = assigned_services.get(stock.range_name)
+        assigned = resolve_range_setting(
+            assigned_services, stock.panel_id, stock.range_name
+        )
         service_line = (
             f"\n   🧩 Service: {service_brand_icon_html(assigned)}"
             f"{esc(truncate(assigned, 40))}"
             if assigned
             else "\n   🧩 Service: <i>Unassigned (Hidden)</i>"
         )
-        rate = (rates or {}).get(stock.range_name, Decimal("0.00"))
+        rate = resolve_range_setting(
+            rates or {}, stock.panel_id, stock.range_name
+        ) or Decimal("0.00")
+        panel_name = getattr(stock, "panel_name", None) or "Manual/Legacy"
         lines.append(
-            f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b>{label_line}"
+            f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b> "
+            f"<i>[{esc(panel_name)}]</i>{label_line}"
             f"{service_line}\n"
             f"   ✅ {stock.available_count} avail · "
             f"🔑 {stock.locked_count} used · "

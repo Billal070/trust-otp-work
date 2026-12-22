@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from app.db.models import Number, NumberStatus, User
+from app.db.models import Number, NumberStatus, OTPLog, Panel, User
 from app.db.repositories import number_repo, otp_repo, settings_repo
 from app.services.number_sync import NumberSyncService
 from app.services.otp_poller import OTPPoller
@@ -570,6 +570,86 @@ def test_normalize_msisdn_strips_everything_but_digits() -> None:
     assert normalize_msisdn("+213 (555) 01-01") == "2135550101"
     assert normalize_msisdn(None) == ""
     assert normalize_msisdn("  ") == ""
+
+
+@pytest.mark.asyncio
+async def test_process_otp_persists_panel_and_scopes_holder() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            User(
+                telegram_id=555,
+                username="t",
+                full_name="Test",
+                balance_bdt=Decimal("0.00"),
+            ),
+            Panel(
+                id=1,
+                name="Lamix",
+                provider_type="lamix",
+                base_url="https://a.test",
+                api_key_encrypted="enc",
+                is_active=True,
+            ),
+            Panel(
+                id=2,
+                name="Hadi",
+                provider_type="hadisms",
+                base_url="https://b.test",
+                api_key_encrypted="enc",
+                is_active=True,
+            ),
+            Number(
+                id=1,
+                panel_id=2,
+                msisdn="93786750488",
+                range_name="Afghanistan",
+                range_id="af",
+                status=NumberStatus.LOCKED,
+                locked_by_user_id=555,
+            ),
+        )
+        async with factory() as session:
+            wrong_panel = await otp_repo.process_otp(
+                session,
+                msisdn="+93786750488",
+                cli="Facebook",
+                content="Your code is 111111",
+                otp_code="111111",
+                range_name="Afghanistan",
+                api_time=datetime.now(timezone.utc),
+                api_status="cleared",
+                reward_bdt=Decimal("2.00"),
+                credit_on_pending=True,
+                panel_id=1,
+            )
+            assert wrong_panel.user_id is None
+            assert wrong_panel.credited_now is False
+
+            right_panel = await otp_repo.process_otp(
+                session,
+                msisdn="+93786750488",
+                cli="Facebook",
+                content="Your code is 222222",
+                otp_code="222222",
+                range_name="Afghanistan",
+                api_time=datetime.now(timezone.utc) + timedelta(minutes=1),
+                api_status="cleared",
+                reward_bdt=Decimal("2.00"),
+                credit_on_pending=True,
+                panel_id=2,
+            )
+            assert right_panel.user_id == 555
+            assert right_panel.credited_now is True
+
+        async with factory() as session:
+            logs = (
+                await session.scalars(select(OTPLog).order_by(OTPLog.id))
+            ).all()
+            assert [log.panel_id for log in logs] == [1, 2]
+            assert logs[0].user_id is None
+            assert logs[1].user_id == 555
+            assert (await session.get(User, 555)).balance_bdt == Decimal("2.0000")
 
 
 class CursorClient:

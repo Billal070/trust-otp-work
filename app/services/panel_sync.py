@@ -12,7 +12,10 @@ from app.db.models import Number
 from app.db.repositories import number_repo, settings_repo
 from app.db.transaction import atomic
 from app.providers.registry import get_provider_for_panel
-from app.services.settings_service import parse_range_service_map
+from app.services.settings_service import (
+    parse_range_service_map,
+    resolve_range_setting,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +45,9 @@ async def sync_panel_numbers(
                 "msisdn": item.phone_number,
                 "range_name": item.range_name,
                 "range_id": (item.metadata or {}).get("range_id"),
-                "service_name": service_map.get(item.range_name),
+                "service_name": resolve_range_setting(
+                    service_map, panel.id, item.range_name
+                ),
                 "panel_id": panel.id,
                 "active": True,
             }

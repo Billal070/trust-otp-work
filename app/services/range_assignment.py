@@ -10,15 +10,21 @@ from app.db.repositories import number_repo, settings_repo
 from app.db.transaction import atomic
 from app.services.settings_service import (
     parse_range_display_labels,
+    parse_range_otp_rates,
     parse_range_service_map,
 )
 
 RANGE_SERVICE_MAP_KEY = "range_service_map"
 RANGE_LABELS_KEY = "range_display_labels"
+RANGE_RATES_KEY = "range_otp_rates"
 
 
 async def assign_range_service(
-    session: AsyncSession, *, range_name: str, service_name: str | None
+    session: AsyncSession,
+    *,
+    range_name: str,
+    service_name: str | None,
+    panel_id: int | None = None,
 ) -> tuple[int, dict[str, str]]:
     """Assign (or unassign) one range in the map and on its unused rows.
 
@@ -28,14 +34,18 @@ async def assign_range_service(
     """
     raw = await settings_repo.get_all(session)
     mapping = parse_range_service_map(raw.get(RANGE_SERVICE_MAP_KEY))
+    key = f"panel:{panel_id}:{range_name}" if panel_id is not None else range_name
     if service_name:
-        mapping[range_name] = service_name
+        mapping[key] = service_name
     else:
-        mapping.pop(range_name, None)
+        mapping.pop(key, None)
 
     async with atomic(session):
         updated = await number_repo.set_service_for_range(
-            session, range_name=range_name, service_name=service_name
+            session,
+            range_name=range_name,
+            service_name=service_name,
+            panel_id=panel_id,
         )
         await settings_repo.upsert(
             session,
@@ -46,7 +56,11 @@ async def assign_range_service(
 
 
 async def delete_range_completely(
-    session: AsyncSession, *, range_id: str | None, range_name: str
+    session: AsyncSession,
+    *,
+    range_id: str | None,
+    range_name: str,
+    panel_id: int | None = None,
 ) -> int:
     """Delete a whole range locally and forget its label/service mapping.
 
@@ -58,12 +72,18 @@ async def delete_range_completely(
     raw = await settings_repo.get_all(session)
     labels = parse_range_display_labels(raw.get(RANGE_LABELS_KEY))
     mapping = parse_range_service_map(raw.get(RANGE_SERVICE_MAP_KEY))
-    labels.pop(range_name, None)
-    mapping.pop(range_name, None)
+    rates = parse_range_otp_rates(raw.get(RANGE_RATES_KEY))
+    key = f"panel:{panel_id}:{range_name}" if panel_id is not None else range_name
+    labels.pop(key, None)
+    mapping.pop(key, None)
+    rates.pop(key, None)
 
     async with atomic(session):
         deleted = await number_repo.delete_all_numbers_in_range(
-            session, range_id=range_id, range_name=range_name
+            session,
+            range_id=range_id,
+            range_name=range_name,
+            panel_id=panel_id,
         )
         await settings_repo.upsert(
             session,
@@ -74,6 +94,14 @@ async def delete_range_completely(
             session,
             RANGE_SERVICE_MAP_KEY,
             json.dumps(mapping, ensure_ascii=False),
+        )
+        await settings_repo.upsert(
+            session,
+            RANGE_RATES_KEY,
+            json.dumps(
+                {name: f"{value:.2f}" for name, value in rates.items()},
+                ensure_ascii=False,
+            ),
         )
     return deleted
 

@@ -42,6 +42,7 @@ CB_UPLOAD_SERVICE_PREFIX = "adm:up:svc:"  # + index | "all"
 CB_UPLOAD_ALL = "adm:up:svc:all"
 CB_RANGES = "adm:ranges"
 CB_RANGES_PAGE_PREFIX = "adm:rng:page:"  # + page index
+CB_RANGES_FILTER_PREFIX = "adm:rng:f:"  # + panel id | all
 CB_RANGE_DETAIL_PREFIX = "adm:rng:view:"  # + range_key
 CB_RANGE_DELETE_PREFIX = "adm:rng:del:"  # + range_key
 CB_RANGE_CONFIRM_PREFIX = "adm:rng:ok:"  # + range_key

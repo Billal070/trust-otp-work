@@ -207,6 +207,108 @@ async def test_deleting_panel_deactivates_stock_and_blocks_locked(
 
 
 @pytest.mark.asyncio
+async def test_range_stock_groups_by_panel_and_filters() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _panel(1, "Lamix"),
+            _panel(2, "Hadi"),
+            Number(
+                id=1,
+                panel_id=1,
+                msisdn="8801700000001",
+                range_name="Shared Range",
+                range_id="r1",
+                status=NumberStatus.AVAILABLE,
+            ),
+            Number(
+                id=2,
+                panel_id=2,
+                msisdn="8801700000002",
+                range_name="Shared Range",
+                range_id="r1",
+                status=NumberStatus.AVAILABLE,
+            ),
+        )
+        async with factory() as session:
+            stocks = await number_repo.get_range_stock(session)
+            assert {(s.panel_id, s.panel_name) for s in stocks} == {
+                (1, "Lamix"),
+                (2, "Hadi"),
+            }
+            only_hadi = await number_repo.get_range_stock(
+                session, panel_id=2
+            )
+            assert len(only_hadi) == 1
+            assert only_hadi[0].panel_name == "Hadi"
+            assert only_hadi[0].available_count == 1
+
+
+@pytest.mark.asyncio
+async def test_panel_scoped_range_settings_and_delete_are_isolated(
+    app_settings,
+) -> None:
+    from app.db.repositories import settings_repo
+    from app.services import settings_service
+    from app.services.range_assignment import (
+        assign_range_service,
+        delete_range_completely,
+    )
+
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _panel(1, "Lamix"),
+            _panel(2, "Hadi"),
+            _number(1, "shared", panel_id=1),
+            _number(2, "shared", panel_id=2),
+        )
+        async with factory() as session:
+            await assign_range_service(
+                session,
+                range_name="Range shared",
+                service_name="Facebook",
+                panel_id=1,
+            )
+            await assign_range_service(
+                session,
+                range_name="Range shared",
+                service_name="Instagram",
+                panel_id=2,
+            )
+            mapping = await settings_repo.get_all(session)
+            assert '"panel:1:Range shared"' in mapping["range_service_map"]
+            assert '"panel:2:Range shared"' in mapping["range_service_map"]
+            assert (await session.get(Number, 1)).service_name == "Facebook"
+            assert (await session.get(Number, 2)).service_name == "Instagram"
+
+            await settings_service.update_setting(
+                session,
+                "range_display_labels",
+                '{"panel:1:Range shared": "A", "panel:2:Range shared": "B"}',
+            )
+            await settings_service.update_setting(
+                session,
+                "range_otp_rates",
+                '{"panel:1:Range shared": "1.50", "panel:2:Range shared": "2.25"}',
+            )
+            current = await settings_service.load_settings(session, app_settings)
+            assert current.range_label("Range shared", 1) == "A"
+            assert current.range_label("Range shared", 2) == "B"
+            assert current.range_otp_rate("Range shared", 1) == Decimal("1.50")
+            assert current.range_otp_rate("Range shared", 2) == Decimal("2.25")
+
+            await delete_range_completely(
+                session,
+                range_id="shared",
+                range_name="Range shared",
+                panel_id=1,
+            )
+            assert await session.get(Number, 1) is None
+            assert await session.get(Number, 2) is not None
+
+
+@pytest.mark.asyncio
 async def test_multi_panel_worker_routes_otps_from_all_panels(
     app_settings, monkeypatch
 ) -> None:
@@ -231,8 +333,10 @@ async def test_multi_panel_worker_routes_otps_from_all_panels(
             return {1: "c1", 2: "c2"}
 
         class FakeOtpPoller:
-            async def _handle_record(self, record, current):
-                delivered.append((record["number"], record["content"]))
+            async def _handle_record(self, record, current, panel_id=None):
+                delivered.append(
+                    (record["number"], record["content"], panel_id)
+                )
 
         monkeypatch.setattr(worker_module, "poll_all_active_panels", fake_poll)
         worker = MultiPanelWorker(
@@ -245,6 +349,6 @@ async def test_multi_panel_worker_routes_otps_from_all_panels(
         )
         assert await worker.poll_once() is True
     assert delivered == [
-        ("8801711111111", "Your code is 123456"),
-        ("8801722222222", "Your code is 123456"),
+        ("8801711111111", "Your code is 123456", 1),
+        ("8801722222222", "Your code is 123456", 2),
     ]
