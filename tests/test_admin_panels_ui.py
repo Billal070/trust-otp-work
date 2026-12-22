@@ -91,6 +91,81 @@ def _panel(
     )
 
 
+@pytest.mark.asyncio
+async def test_auto_captcha_section_and_dummy_plugin() -> None:
+    from app.providers.registry import PROVIDER_REGISTRY, register_provider
+
+    class _AutoDummy(_DummyPanelProvider):
+        display_name = "Dummy"
+        panel_category = "auto_captcha"
+
+    register_provider("dummy_auto")(_AutoDummy)
+    try:
+        async with sqlite_factory() as factory:
+            await seed_rows(
+                factory,
+                _panel(1, "Lamix", True),
+                _panel(2, "Unix", True),
+                _panel(3, "Hadi", True, provider_type="hadisms"),
+            )
+            async with factory() as session:
+                auto_msg, auto_edits = make_editable_message(chat_id=111)
+                auto_cb, _ = make_callback(
+                    "adm:panels:auto", user_id=111, message=auto_msg
+                )
+                await panels_handler.cb_auto_captcha_panels(
+                    auto_cb, state=FakeState(), session=session
+                )
+                auto_labels = [
+                    b.text
+                    for row in auto_edits[-1]["reply_markup"].inline_keyboard
+                    for b in row
+                ]
+                assert "HadiSMS Control" in auto_labels
+                assert "Dummy Control" in auto_labels
+                assert "Lamix Control" not in auto_labels
+
+                bd_msg, bd_edits = make_editable_message(chat_id=111)
+                bd_cb, _ = make_callback(
+                    "adm:panels:bd", user_id=111, message=bd_msg
+                )
+                await panels_handler.cb_bangladesh_panels(
+                    bd_cb, state=FakeState(), session=session
+                )
+                bd_labels = [
+                    b.text
+                    for row in bd_edits[-1]["reply_markup"].inline_keyboard
+                    for b in row
+                ]
+                assert "Lamix Control" in bd_labels
+                assert "UnixSMS Control" in bd_labels
+                assert "PS Call Control" in bd_labels
+                assert "HadiSMS Control" not in bd_labels
+                assert "Dummy Control" not in bd_labels
+
+                hadi_msg, hadi_edits = make_editable_message(chat_id=111)
+                hadi_cb, _ = make_callback(
+                    "adm:panel:ctl:hadisms", user_id=111, message=hadi_msg
+                )
+                await panels_handler.cb_provider_control(
+                    hadi_cb, state=FakeState(), session=session
+                )
+                hadi_back = hadi_edits[-1]["reply_markup"].inline_keyboard[-1][0]
+                assert hadi_back.callback_data == "adm:panels:auto"
+
+                lamix_msg, lamix_edits = make_editable_message(chat_id=111)
+                lamix_cb, _ = make_callback(
+                    "adm:panel:ctl:lamix", user_id=111, message=lamix_msg
+                )
+                await panels_handler.cb_provider_control(
+                    lamix_cb, state=FakeState(), session=session
+                )
+                lamix_back = lamix_edits[-1]["reply_markup"].inline_keyboard[-1][0]
+                assert lamix_back.callback_data == "adm:panels:bd"
+    finally:
+        PROVIDER_REGISTRY.pop("dummy_auto", None)
+
+
 def test_settings_keyboard_is_two_column_grid_with_manage_panels(
     bot_settings,
 ) -> None:
@@ -107,6 +182,13 @@ def test_settings_keyboard_is_two_column_grid_with_manage_panels(
         for button in row
     ]
     assert "adm:panels" in callbacks
+    manage = next(
+        button
+        for row in markup.inline_keyboard
+        for button in row
+        if button.callback_data == "adm:panels"
+    )
+    assert manage.icon_custom_emoji_id == "5231200819986047254"
     back = markup.inline_keyboard[-1][0]
     assert back.text == "Back"
     assert back.icon_custom_emoji_id == "6206505206197261313"
@@ -126,8 +208,12 @@ async def test_manage_panels_flow_and_control_card_masks_key() -> None:
             assert "Active:</b> 1" in text
             rows = edits[-1]["reply_markup"].inline_keyboard
             assert rows[0][0].text == "Bangladesh Panels"
-            assert rows[0][1].text == "Sync All"
+            assert rows[0][1].text == "Auto Captcha Panels"
+            assert rows[1][0].text == "Sync All"
             assert rows[-1][0].icon_custom_emoji_id == "6206505206197261313"
+            assert rows[0][0].icon_custom_emoji_id == "5447410659077661506"
+            assert rows[0][1].icon_custom_emoji_id == "5895242866057286055"
+            assert rows[1][0].icon_custom_emoji_id == "5895577117592128901"
             assert all(len(row) <= 2 for row in rows)
 
             bd_msg, bd_edits = make_editable_message(chat_id=111)
@@ -148,9 +234,9 @@ async def test_manage_panels_flow_and_control_card_masks_key() -> None:
                 for b in row
             }
             assert provider_buttons["Lamix Control"].style == "primary"
-            assert provider_buttons["Lamix Control"].icon_custom_emoji_id == "6032818167561065310"
+            assert provider_buttons["Lamix Control"].icon_custom_emoji_id == "5447410659077661506"
             assert provider_buttons["UnixSMS Control"].style == "danger"
-            assert provider_buttons["UnixSMS Control"].icon_custom_emoji_id == "5296369303661067030"
+            assert provider_buttons["UnixSMS Control"].icon_custom_emoji_id == "5447410659077661506"
 
             card_msg, card_edits = make_editable_message(chat_id=111)
             card_cb, _ = make_callback(

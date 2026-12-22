@@ -22,9 +22,11 @@ from app.admin_bot.constants import (
     CB_PANEL_TEST_PREFIX,
     CB_PANEL_TOGGLE_PREFIX,
     CB_PANELS,
+    CB_PANELS_AUTO,
     CB_PANELS_BD,
 )
 from app.admin_bot.keyboards.inline import (
+    auto_captcha_panels_keyboard,
     bangladesh_panels_keyboard,
     manage_panels_keyboard,
     panel_key_cancel_keyboard,
@@ -37,6 +39,8 @@ from app.config import get_settings
 from app.db.models import utcnow
 from app.db.repositories import panel_repo
 from app.db.transaction import atomic
+from app.emojis import premium_emoji_html
+from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
 from app.providers.hadisms import parse_hadisms_credentials
 from app.providers.registry import (
     get_provider_for_panel,
@@ -52,9 +56,13 @@ router = Router(name="admin_panels")
 _SYNC_LOCK = asyncio.Lock()
 
 
-async def _entries(session: AsyncSession) -> list[tuple[str, str, str, object | None]]:
+async def _entries(
+    session: AsyncSession, category: str | None = None
+) -> list[tuple[str, str, str, object | None]]:
     rows = []
-    for provider_type, display_name, default_url in list_registered_providers():
+    for provider_type, display_name, default_url in list_registered_providers(
+        category
+    ):
         panel = await panel_repo.get_by_provider_type(session, provider_type)
         rows.append((provider_type, display_name, default_url, panel))
     return rows
@@ -108,20 +116,38 @@ def _manage_text(entries) -> str:
         for _, _, _, panel in entries
         if panel and (panel.api_key_encrypted or "").strip() and panel.is_active
     )
+    chart = premium_emoji_html(PANEL_UI_EMOJI_IDS["chart"], "📊")
     return (
-        "🔌 <b>Manage Panels</b>\n"
+        f"{chart} <b>Manage Panels</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"📦 <b>Providers:</b> {total}\n"
         f"🔑 <b>Keys set:</b> {configured} · 🟢 <b>Active:</b> {active}"
     )
 
 
-def _bd_text(entries) -> str:
+def _category_text(entries, title: str, subtitle: str) -> str:
+    world = premium_emoji_html(PANEL_UI_EMOJI_IDS["world"], "🌐")
     return (
-        "🇧🇩 <b>Bangladesh Panels</b>\n"
+        f"{world} <b>{esc(title)}</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "Manage your local API providers below:\n\n"
+        f"{esc(subtitle)}\n\n"
         f"📦 <b>{len(entries)}</b> registered provider(s)"
+    )
+
+
+def _bd_text(entries) -> str:
+    return _category_text(
+        entries,
+        "Bangladesh Panels",
+        "Manage your local API providers below:",
+    )
+
+
+def _auto_text(entries) -> str:
+    return _category_text(
+        entries,
+        "Auto Captcha Panels",
+        "Manage your auto-captcha login panels below:",
     )
 
 
@@ -175,11 +201,19 @@ async def _show_manage(call: CallbackQuery, session: AsyncSession, notice=None):
 
 
 async def _show_bd(call: CallbackQuery, session: AsyncSession, notice=None):
-    entries = await _entries(session)
+    entries = await _entries(session, "bangladesh")
     text = _bd_text(entries)
     if notice:
         text = f"{notice}\n\n{text}"
     await safe_edit(call, text, bangladesh_panels_keyboard(entries))
+
+
+async def _show_auto(call: CallbackQuery, session: AsyncSession, notice=None):
+    entries = await _entries(session, "auto_captcha")
+    text = _auto_text(entries)
+    if notice:
+        text = f"{notice}\n\n{text}"
+    await safe_edit(call, text, auto_captcha_panels_keyboard(entries))
 
 
 async def _show_control(
@@ -222,6 +256,15 @@ async def cb_bangladesh_panels(
 ) -> None:
     await state.clear()
     await _show_bd(call, session)
+    await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_PANELS_AUTO)
+async def cb_auto_captcha_panels(
+    call: CallbackQuery, state: FSMContext, session: AsyncSession
+) -> None:
+    await state.clear()
+    await _show_auto(call, session)
     await answer_callback(call)
 
 

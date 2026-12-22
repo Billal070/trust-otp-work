@@ -43,6 +43,7 @@ from app.admin_bot.constants import (
     CB_FJ_VIEW_PREFIX,
     CB_FORCE_JOIN,
     CB_PANELS,
+    CB_PANELS_AUTO,
     CB_PANELS_BD,
     CB_PANEL_CONTROL_PREFIX,
     CB_PANEL_FILTER_PREFIX,
@@ -966,7 +967,14 @@ def settings_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
                 _button("🛠️ Bot & General", CB_SETTINGS_GENERAL, "primary"),
                 _button("🗂️ Raw / Debug", CB_RAW_SETTINGS, "primary"),
             ],
-            [_button("🔌 Manage Panels", CB_PANELS, "primary")],
+            [
+                styled_inline_btn(
+                    "Manage Panels",
+                    "primary",
+                    callback_data=CB_PANELS,
+                    icon_custom_emoji_id="5231200819986047254",
+                )
+            ],
             [back_button(CB_ADMIN_HOME)],
         ]
     )
@@ -1261,19 +1269,39 @@ def force_join_cancel_keyboard() -> InlineKeyboardMarkup:
 
 
 def manage_panels_keyboard() -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
+
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button("Bangladesh Panels", CB_PANELS_BD, "success"),
-                _button("Sync All", CB_PANEL_SYNC_ALL, "primary"),
+                styled_inline_btn(
+                    "Bangladesh Panels",
+                    "success",
+                    callback_data=CB_PANELS_BD,
+                    icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["world"],
+                ),
+                styled_inline_btn(
+                    "Auto Captcha Panels",
+                    "primary",
+                    callback_data=CB_PANELS_AUTO,
+                    icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["auto_captcha"],
+                ),
+            ],
+            [
+                styled_inline_btn(
+                    "Sync All",
+                    "primary",
+                    callback_data=CB_PANEL_SYNC_ALL,
+                    icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["sync"],
+                )
             ],
             [back_button(CB_SETTINGS)],
         ]
     )
 
 
-def bangladesh_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
-    from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
+def _provider_category_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
 
     buttons = []
     for provider_type, display_name, _default_url, panel in entries:
@@ -1286,11 +1314,7 @@ def bangladesh_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
                 f"{display_name} Control",
                 "primary" if active else "danger",
                 callback_data=f"{CB_PANEL_CONTROL_PREFIX}{provider_type}",
-                icon_custom_emoji_id=(
-                    ADMIN_USERS_EMOJI_IDS["active"]
-                    if active
-                    else ADMIN_USERS_EMOJI_IDS["banned"]
-                ),
+                icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["world"],
             )
         )
     rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
@@ -1298,73 +1322,113 @@ def bangladesh_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def bangladesh_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
+    return _provider_category_keyboard(entries)
+
+
+def auto_captcha_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
+    return _provider_category_keyboard(entries)
+
+
 def provider_control_keyboard(
     panel, provider_type: str, allocation_filter: str = "available"
 ) -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
+
     has_key = panel is not None and bool((panel.api_key_encrypted or "").strip())
     if not has_key:
         return InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    _button(
+                    styled_inline_btn(
                         "Set Credentials"
                         if provider_type == "hadisms"
                         else "Set API Key",
-                        f"{CB_PANEL_KEY_PREFIX}{provider_type}",
                         "success",
+                        callback_data=f"{CB_PANEL_KEY_PREFIX}{provider_type}",
+                        icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["key"],
                     )
                 ],
-                [back_button(CB_PANELS_BD)],
+                [
+                    back_button(
+                        CB_PANELS_AUTO
+                        if provider_type == "hadisms"
+                        else CB_PANELS_BD
+                    )
+                ],
             ]
         )
     toggle = (
-        _button("Turn OFF", f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}", "danger")
+        styled_inline_btn(
+            "Turn OFF",
+            "danger",
+            callback_data=f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}",
+            icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["off"],
+        )
         if panel.is_active
-        else _button("Turn ON", f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}", "success")
+        else styled_inline_btn(
+            "Turn ON",
+            "success",
+            callback_data=f"{CB_PANEL_TOGGLE_PREFIX}{panel.id}",
+            icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["active"],
+        )
     )
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button(
+                styled_inline_btn(
                     "Edit Credentials"
                     if provider_type == "hadisms"
                     else "Edit API Key",
-                    f"{CB_PANEL_KEY_PREFIX}{provider_type}",
                     "success",
+                    callback_data=f"{CB_PANEL_KEY_PREFIX}{provider_type}",
+                    icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["key"],
                 ),
-                _button(
+                styled_inline_btn(
                     "Remove Key",
-                    f"{CB_PANEL_REMOVE_PREFIX}{provider_type}",
                     "danger",
+                    callback_data=f"{CB_PANEL_REMOVE_PREFIX}{provider_type}",
+                    icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["remove"],
                 ),
             ],
             [
                 toggle,
-                _button(
+                styled_inline_btn(
                     "Test Connection",
-                    f"{CB_PANEL_TEST_PREFIX}{panel.id}",
                     "primary",
+                    callback_data=f"{CB_PANEL_TEST_PREFIX}{panel.id}",
+                    icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["test"],
                 ),
             ],
             [
-                _button(
+                styled_inline_btn(
                     "Sync Numbers",
-                    f"{CB_PANEL_SYNC_PREFIX}{panel.id}",
                     "primary",
+                    callback_data=f"{CB_PANEL_SYNC_PREFIX}{panel.id}",
+                    icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["sync"],
                 ),
                 *(
                     [
-                        _button(
+                        styled_inline_btn(
                             f"Filter: {'Available' if allocation_filter == 'available' else 'All'}",
-                            f"{CB_PANEL_FILTER_PREFIX}{provider_type}",
                             "primary",
+                            callback_data=f"{CB_PANEL_FILTER_PREFIX}{provider_type}",
+                            icon_custom_emoji_id=PANEL_UI_EMOJI_IDS[
+                                "auto_captcha"
+                            ],
                         )
                     ]
                     if provider_type == "unixsms"
                     else []
                 ),
             ],
-            [back_button(CB_PANELS_BD)],
+            [
+                back_button(
+                    CB_PANELS_AUTO
+                    if provider_type == "hadisms"
+                    else CB_PANELS_BD
+                )
+            ],
         ]
     )
 

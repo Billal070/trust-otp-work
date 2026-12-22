@@ -129,6 +129,7 @@ CB_FJ_BACK = "adm:fj:back"
 # Multi-panel management
 CB_PANELS = "adm:panels"
 CB_PANELS_BD = "adm:panels:bd"
+CB_PANELS_AUTO = "adm:panels:auto"
 CB_PANEL_ADD = "adm:panel:add"
 CB_PANEL_SYNC_ALL = "adm:panel:syncall"
 CB_PANEL_CONTROL_PREFIX = "adm:panel:ctl:"  # + provider_type

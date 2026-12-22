@@ -44,6 +44,7 @@ class BasePanelProvider(ABC):
 
     display_name: str = ""
     default_base_url: str = ""
+    panel_category: str = "bangladesh"
 
     def __init__(
         self,

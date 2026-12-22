@@ -28,6 +28,20 @@ REFER_BTN_EMOJI_ID = "5193063022226086560"
 BONUS_BTN_EMOJI_ID = "6242063403649606355"
 BACK_BTN_EMOJI_ID = "6206505206197261313"
 
+# Verified IDs reused by the Manage Panels UI (all already registered above).
+PANEL_UI_EMOJI_IDS: dict[str, str] = {
+    "chart": "5231200819986047254",  # 📊 dashboard/chart
+    "world": "5447410659077661506",  # 🌐 globe
+    "sync": "5895577117592128901",  # ⚙️ sync/refresh
+    "auto_captcha": "5895242866057286055",  # 🎚️ controls
+    "test": "5895665142946859880",  # ✅ connection test
+    "remove": "6253758805755038090",  # ❌ remove
+    "key": "5397782960512444700",  # 📌 credentials/key
+    "active": "6032818167561065310",  # 🟢 active / turn ON
+    "off": "5296369303661067030",  # 🔒 OFF / turn OFF
+    "back": "6206505206197261313",  # 🔙 back
+}
+
 ADMIN_USERS_EMOJI_IDS: dict[str, str] = {
     "search": "5231012545799666522",
     "export_txt": "5431736674147114227",

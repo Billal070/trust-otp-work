@@ -25,7 +25,9 @@ def list_supported_provider_types() -> list[str]:
     return sorted(PROVIDER_REGISTRY)
 
 
-def list_registered_providers() -> list[tuple[str, str, str]]:
+def list_registered_providers(
+    category: str | None = None,
+) -> list[tuple[str, str, str]]:
     """Ordered ``(provider_type, display_name, default_base_url)`` tuples."""
     return [
         (
@@ -35,6 +37,7 @@ def list_registered_providers() -> list[tuple[str, str, str]]:
             provider_cls.default_base_url,
         )
         for provider_type, provider_cls in PROVIDER_REGISTRY.items()
+        if category is None or provider_cls.panel_category == category
     ]
 
 

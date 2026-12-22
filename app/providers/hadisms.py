@@ -117,6 +117,7 @@ def reset_hadisms_state() -> None:
 class HadiSmsProvider(BasePanelProvider):
     display_name = "HadiSMS"
     default_base_url = DEFAULT_BASE_URL
+    panel_category = "auto_captcha"
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
