@@ -74,6 +74,8 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "weekly_bonus_enabled": "true",
     "weekly_bonus_target": str(DEFAULT_WEEKLY_BONUS_TARGET),
     "weekly_bonus_reward_bdt": DEFAULT_WEEKLY_BONUS_REWARD_BDT,
+    "dynamic_admins": "{}",
+    "owner_alert_prefs": "{}",
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -108,6 +110,8 @@ class BotSettings:
     weekly_bonus_enabled: bool = DEFAULT_WEEKLY_BONUS_ENABLED
     weekly_bonus_target: int = DEFAULT_WEEKLY_BONUS_TARGET
     weekly_bonus_reward_bdt: Decimal = Decimal(DEFAULT_WEEKLY_BONUS_REWARD_BDT)
+    dynamic_admins: dict[str, dict] = field(default_factory=dict)
+    owner_alert_prefs: dict[str, dict[str, bool]] = field(default_factory=dict)
 
     def range_otp_rate(
         self, range_name: str | None, panel_id: int | None = None
@@ -401,6 +405,54 @@ def parse_positive_int(raw: str | None, fallback: int) -> int:
     return value if value >= 1 else fallback
 
 
+def parse_dynamic_admins(raw: str | None) -> dict[str, dict]:
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Invalid dynamic_admins JSON; using none")
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    result: dict[str, dict] = {}
+    for key, value in parsed.items():
+        if not str(key).isdigit() or not isinstance(value, dict):
+            continue
+        scopes = [
+            scope
+            for scope in ("support", "numbers", "withdrawals")
+            if scope in (value.get("scopes") or [])
+        ]
+        result[str(key)] = {
+            "label": str(value.get("label") or ""),
+            "scopes": scopes,
+            "is_superadmin": bool(value.get("is_superadmin", False)),
+            "added_by": int(value.get("added_by") or 0),
+            "added_at": str(value.get("added_at") or ""),
+        }
+    return result
+
+
+def parse_owner_alert_prefs(raw: str | None) -> dict[str, dict[str, bool]]:
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {
+        str(owner_id): {
+            scope: bool((prefs or {}).get(scope, True))
+            for scope in ("support", "numbers", "withdrawals")
+        }
+        for owner_id, prefs in parsed.items()
+        if str(owner_id).isdigit() and isinstance(prefs, dict)
+    }
+
+
 def parse_bool_setting(raw: str | None, fallback: bool = False) -> bool:
     """Public boolean parser for repositories that read bot_settings."""
     return _parse_bool(raw, fallback)
@@ -511,6 +563,10 @@ def parse_settings(
             raw.get("weekly_bonus_target"), DEFAULT_WEEKLY_BONUS_TARGET
         ),
         weekly_bonus_reward_bdt=weekly_reward,
+        dynamic_admins=parse_dynamic_admins(raw.get("dynamic_admins")),
+        owner_alert_prefs=parse_owner_alert_prefs(
+            raw.get("owner_alert_prefs")
+        ),
     )
 
 

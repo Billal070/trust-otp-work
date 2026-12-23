@@ -68,11 +68,15 @@ class MultiPanelWorker:
                         panel.name,
                     )
 
+            from app.services.admin_rbac import resolve_alert_recipients
+
             await poll_all_active_panels(
                 session,
                 on_otp,
                 alert_bot=self._alert_bot,
-                admin_ids=self._admin_ids,
+                admin_ids=resolve_alert_recipients(
+                    self._app_settings, current, "numbers"
+                ),
             )
         return True
 

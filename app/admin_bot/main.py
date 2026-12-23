@@ -12,6 +12,7 @@ from aiogram.types import BotCommand
 
 from app.admin_bot.handlers import build_root_router
 from app.admin_bot.middlewares import AdminOnlyMiddleware
+from app.admin_bot.scope_guard import ScopeGuardMiddleware
 from app.config import Settings
 
 ADMIN_COMMANDS = [
@@ -26,5 +27,8 @@ def build_admin_dispatcher(app_settings: Settings) -> Dispatcher:
     admin_only = AdminOnlyMiddleware(app_settings)
     dp.message.outer_middleware(admin_only)
     dp.callback_query.outer_middleware(admin_only)
+    scope_guard = ScopeGuardMiddleware(app_settings)
+    dp.message.outer_middleware(scope_guard)
+    dp.callback_query.outer_middleware(scope_guard)
     dp.include_router(build_root_router())
     return dp

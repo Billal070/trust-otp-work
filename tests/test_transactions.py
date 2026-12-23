@@ -349,7 +349,7 @@ async def test_withdraw_amount_handler_read_then_atomic_write_on_real_session(
 
     notified: list[dict] = []
 
-    async def fake_notify(bot, admin_ids, req, fresh_user):
+    async def fake_notify(bot, admin_ids, req, fresh_user, settings=None):
         notified.append({"admin_ids": admin_ids, "request_id": req.id})
         return [(111, 1)]
 

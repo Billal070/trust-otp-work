@@ -42,6 +42,14 @@ from app.admin_bot.constants import (
     CB_FJ_TOGGLE_PREFIX,
     CB_FJ_VIEW_PREFIX,
     CB_FORCE_JOIN,
+    CB_MA_ADD,
+    CB_MA_ALERTS,
+    CB_MA_ALERT_TOGGLE_PREFIX,
+    CB_MA_REMOVE_CONFIRM_PREFIX,
+    CB_MA_REMOVE_PREFIX,
+    CB_MA_TOGGLE_PREFIX,
+    CB_MA_VIEW_PREFIX,
+    CB_MANAGE_ADMINS,
     CB_PANELS,
     CB_PANELS_AUTO,
     CB_PANELS_BD,
@@ -1048,21 +1056,29 @@ def settings_allocation_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
     )
 
 
-def settings_general_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
+def settings_general_keyboard(
+    settings: BotSettings, is_owner: bool = False
+) -> InlineKeyboardMarkup:
     maintenance_style = "danger" if settings.maintenance_mode else "success"
     maintenance_state = "ON" if settings.maintenance_mode else "OFF"
+    second_row = [
+        _button(
+            f"⏱️ Number Cooldown ({settings.number_cooldown_seconds}s)",
+            CB_SET_NUMBER_COOLDOWN,
+            "primary",
+        )
+    ]
+    if is_owner:
+        second_row.append(
+            _button("🛡️ Manage Admins", CB_MANAGE_ADMINS, "primary")
+        )
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [_button("📝 Welcome Message", CB_SET_WELCOME, "primary")],
-            [_button("🔔 Force Join", CB_FORCE_JOIN, "primary")],
             [
-                _button(
-                    f"⏱️ Number Cooldown "
-                    f"({settings.number_cooldown_seconds}s)",
-                    CB_SET_NUMBER_COOLDOWN,
-                    "primary",
-                )
+                _button("📝 Welcome Message", CB_SET_WELCOME, "primary"),
+                _button("🔔 Force Join", CB_FORCE_JOIN, "primary"),
             ],
+            second_row,
             [
                 _button(
                     f"🛠️ Maintenance Mode: {maintenance_state}",
@@ -1497,6 +1513,139 @@ def panel_key_cancel_keyboard(provider_type: str) -> InlineKeyboardMarkup:
                 )
             ]
         ]
+    )
+
+
+def manage_admins_keyboard(admins: Mapping[str, dict]) -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
+
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            styled_inline_btn(
+                "Add Admin",
+                "success",
+                callback_data=CB_MA_ADD,
+                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["balance_add"],
+            ),
+            styled_inline_btn(
+                "My Alert Settings",
+                "primary",
+                callback_data=CB_MA_ALERTS,
+                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["active"],
+            ),
+        ]
+    ]
+    buttons = [
+        _button(
+            truncate(entry.get("label") or f"ID {admin_id}", 28),
+            f"{CB_MA_VIEW_PREFIX}{admin_id}",
+            "primary",
+        )
+        for admin_id, entry in admins.items()
+    ]
+    rows.extend(
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    )
+    rows.append([back_button(CB_SETTINGS_GENERAL)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_control_keyboard(
+    admin_id: int, entry: Mapping[str, object]
+) -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
+
+    scopes = set(entry.get("scopes") or [])
+    superadmin = bool(entry.get("is_superadmin"))
+
+    def toggle(label: str, scope: str, enabled: bool):
+        return styled_inline_btn(
+            f"{label}: {'ON' if enabled else 'OFF'}",
+            "success" if enabled else "danger",
+            callback_data=f"{CB_MA_TOGGLE_PREFIX}{admin_id}:{scope}",
+            icon_custom_emoji_id=(
+                ADMIN_USERS_EMOJI_IDS["active"]
+                if enabled
+                else ADMIN_USERS_EMOJI_IDS["banned"]
+            ),
+        )
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                toggle("Support", "support", "support" in scopes),
+                toggle("Numbers & Sync", "numbers", "numbers" in scopes),
+            ],
+            [
+                toggle("Withdrawals", "withdrawals", "withdrawals" in scopes),
+                toggle("SuperAdmin", "super", superadmin),
+            ],
+            [
+                _button(
+                    "Remove Admin",
+                    f"{CB_MA_REMOVE_PREFIX}{admin_id}",
+                    "danger",
+                ),
+                _button(
+                    "Back",
+                    CB_MANAGE_ADMINS,
+                    "primary",
+                ),
+            ],
+        ]
+    )
+
+
+def remove_admin_confirm_keyboard(admin_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    "Confirm Remove",
+                    f"{CB_MA_REMOVE_CONFIRM_PREFIX}{admin_id}",
+                    "danger",
+                ),
+                _button(
+                    "Cancel",
+                    f"{CB_MA_VIEW_PREFIX}{admin_id}",
+                    "primary",
+                ),
+            ]
+        ]
+    )
+
+
+def alert_settings_keyboard(prefs: Mapping[str, bool]) -> InlineKeyboardMarkup:
+    from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS
+
+    def toggle(label: str, scope: str):
+        enabled = bool(prefs.get(scope, True))
+        return styled_inline_btn(
+            f"{label} Alerts: {'ON' if enabled else 'OFF'}",
+            "success" if enabled else "danger",
+            callback_data=f"{CB_MA_ALERT_TOGGLE_PREFIX}{scope}",
+            icon_custom_emoji_id=(
+                ADMIN_USERS_EMOJI_IDS["active"]
+                if enabled
+                else ADMIN_USERS_EMOJI_IDS["banned"]
+            ),
+        )
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                toggle("Support", "support"),
+                toggle("Numbers", "numbers"),
+            ],
+            [toggle("Withdrawal", "withdrawals")],
+            [back_button(CB_MANAGE_ADMINS)],
+        ]
+    )
+
+
+def add_admin_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button("Cancel", CB_MANAGE_ADMINS, "danger")]]
     )
 
 

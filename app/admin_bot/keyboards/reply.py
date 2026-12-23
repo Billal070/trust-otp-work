@@ -29,15 +29,22 @@ ADMIN_MENU_STYLES: dict[str, str] = {
 }
 
 
-def admin_main_menu_keyboard() -> ReplyKeyboardMarkup:
+def admin_main_menu_keyboard(
+    allowed_labels: set[str] | None = None,
+) -> ReplyKeyboardMarkup:
     # is_persistent=False enables the client's hide/show keyboard toggle.
     return ReplyKeyboardMarkup(
         keyboard=[
             [
                 styled_reply_btn(label, ADMIN_MENU_STYLES.get(label, "primary"))
                 for label in row
+                if allowed_labels is None or label in allowed_labels
             ]
             for row in ADMIN_MENU_ROWS
+            if any(
+                allowed_labels is None or label in allowed_labels
+                for label in row
+            )
         ],
         resize_keyboard=True,
         is_persistent=False,

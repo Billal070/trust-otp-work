@@ -60,6 +60,8 @@ def test_default_db_values_seed_all_required_keys() -> None:
         "weekly_bonus_enabled",
         "weekly_bonus_target",
         "weekly_bonus_reward_bdt",
+        "dynamic_admins",
+        "owner_alert_prefs",
     }
     assert DEFAULT_DB_VALUES["otp_reward_bdt"] == "2.00"
     assert DEFAULT_DB_VALUES["min_withdraw_bdt"] == "50.00"

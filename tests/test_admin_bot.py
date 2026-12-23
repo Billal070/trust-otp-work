@@ -174,6 +174,7 @@ from tests.admin_helpers import (
 )
 from tests.helpers import (
     FakeBot,
+    FakeSession,
     FakeState,
     make_callback,
     make_editable_message,
@@ -266,11 +267,18 @@ async def test_admin_middleware_blocks_unauthorized_message_and_callback(
         (make_message("/start", user_id=999)[0], "text"),
         (make_callback("adm:dashboard", user_id=999)[0], "callback"),
     ]
-    # A non-admin must be rejected before any DB session is opened.
-    def fail_factory():  # pragma: no cover - must not run
-        raise AssertionError("session factory must not be used for non-admins")
+    # Dynamic admins live in bot_settings, so a read-only session is opened
+    # before denying an unknown user.
+    class _SessionCtx:
+        async def __aenter__(self):
+            return FakeSession()
 
-    monkeypatch.setattr("app.admin_bot.middlewares.AsyncSessionLocal", fail_factory)
+        async def __aexit__(self, *exc_info):
+            return False
+
+    monkeypatch.setattr(
+        "app.admin_bot.middlewares.AsyncSessionLocal", _SessionCtx
+    )
 
     message, sent = make_message("/start", user_id=999)
     await middleware(handler, message, {})

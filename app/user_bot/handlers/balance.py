@@ -390,8 +390,11 @@ async def withdraw_amount_input(
             fresh_user,
             action_keyboard=withdraw_action_keyboard(request.id),
             fallback_bot=bot,
+            settings=settings,
         )
     else:
         # No admin bot configured: deliver through the user bot with the
         # Phase 1 notification format (no admin-panel callback buttons).
-        await notify_admins_withdraw(bot, settings.admin_ids, request, fresh_user)
+        await notify_admins_withdraw(
+            bot, settings.admin_ids, request, fresh_user, settings=settings
+        )

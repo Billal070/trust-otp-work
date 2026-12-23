@@ -127,6 +127,16 @@ CB_FJ_DELETE_PREFIX = "adm:fj:d:"  # + channel id
 CB_FJ_DELETE_CONFIRM_PREFIX = "adm:fj:dk:"  # + channel id
 CB_FJ_BACK = "adm:fj:back"
 
+# Manage Admins (Owner only)
+CB_MANAGE_ADMINS = "adm:ma"
+CB_MA_ADD = "adm:ma:add"
+CB_MA_ALERTS = "adm:ma:alerts"
+CB_MA_VIEW_PREFIX = "adm:ma:view:"  # + admin telegram id
+CB_MA_TOGGLE_PREFIX = "adm:ma:tg:"  # + id:scope|super
+CB_MA_REMOVE_PREFIX = "adm:ma:rm:"  # + id
+CB_MA_REMOVE_CONFIRM_PREFIX = "adm:ma:rmok:"  # + id
+CB_MA_ALERT_TOGGLE_PREFIX = "adm:ma:al:"  # + scope
+
 # Multi-panel management
 CB_PANELS = "adm:panels"
 CB_PANELS_BD = "adm:panels:bd"

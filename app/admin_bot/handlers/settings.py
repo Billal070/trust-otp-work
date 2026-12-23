@@ -55,6 +55,7 @@ from app.admin_bot.views import (
 )
 from app.config import Settings
 from app.db.repositories import settings_repo
+from app.services import admin_rbac
 from app.emojis import bypass_premium_emojis
 from app.services import settings_service
 from app.services.range_assignment import unassign_service_everywhere
@@ -190,10 +191,14 @@ async def cb_settings_general(
 ) -> None:
     await state.clear()
     current = await load_settings(session, app_settings)
+    is_owner = bool(
+        app_settings is not None
+        and admin_rbac.is_owner(app_settings, call.from_user.id)
+    )
     await safe_edit(
         call,
         build_settings_general_text(current),
-        settings_general_keyboard(current),
+        settings_general_keyboard(current, is_owner=is_owner),
     )
     await answer_callback(call)
 

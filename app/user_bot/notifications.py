@@ -86,6 +86,7 @@ async def notify_admins_withdraw(
     *,
     action_keyboard: InlineKeyboardMarkup | None = None,
     fallback_bot: Bot | None = None,
+    settings=None,
 ) -> list[tuple[int, int]]:
     """Send a new withdraw request to every admin.
 
@@ -95,6 +96,13 @@ async def notify_admins_withdraw(
     bot cannot deliver to any admin and ``fallback_bot`` is given, delivery is
     retried through the fallback bot.
     """
+    if settings is not None:
+        from app.config import get_settings
+        from app.services.admin_rbac import resolve_alert_recipients
+
+        admin_ids = resolve_alert_recipients(
+            get_settings(), settings, "withdrawals"
+        )
     text = build_withdraw_admin_card(request, user)
     delivered = await send_admin_message(bot, admin_ids, text, action_keyboard)
     if not delivered and fallback_bot is not None and fallback_bot is not bot:

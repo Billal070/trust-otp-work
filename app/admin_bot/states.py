@@ -39,6 +39,10 @@ class AdminWithdrawStates(StatesGroup):
     entering_method_name = State()
 
 
+class AdminRBACStates(StatesGroup):
+    waiting_admin_id = State()
+
+
 class AdminPanelStates(StatesGroup):
     setting_key = State()
 

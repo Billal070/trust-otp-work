@@ -15,6 +15,7 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_bot.constants import (
+    ADMIN_MENU_ROWS,
     BTN_BROADCAST,
     BTN_DASHBOARD,
     BTN_NUMBERS,
@@ -39,6 +40,7 @@ from app.admin_bot.keyboards.inline import home_keyboard
 from app.admin_bot.keyboards.reply import admin_main_menu_keyboard
 from app.admin_bot.views import ADMIN_HOME_TEXT, ADMIN_START_TEXT
 from app.config import Settings
+from app.services import admin_rbac
 from app.services.settings_service import BotSettings
 from app.user_bot.utils import answer_callback, safe_edit
 from app.emojis import button_text_matches
@@ -46,9 +48,73 @@ from app.emojis import button_text_matches
 router = Router(name="admin_menu")
 
 
+def _general_access(
+    app_settings: Settings, settings: BotSettings, user_id: int
+) -> bool:
+    return admin_rbac.has_scope(
+        app_settings, settings, user_id, "general"
+    )
+
+
+def _allowed_reply_labels(
+    app_settings: Settings, settings: BotSettings, user_id: int
+) -> set[str]:
+    if _general_access(app_settings, settings, user_id):
+        return {label for row in ADMIN_MENU_ROWS for label in row}
+    allowed: set[str] = set()
+    if admin_rbac.has_scope(app_settings, settings, user_id, "support"):
+        allowed.add(BTN_SUPPORT_TICKETS)
+    if admin_rbac.has_scope(app_settings, settings, user_id, "numbers"):
+        allowed.add(BTN_NUMBERS)
+    if admin_rbac.has_scope(app_settings, settings, user_id, "withdrawals"):
+        allowed.add(BTN_WITHDRAWS)
+    return allowed
+
+
+def _scoped_access_text(
+    app_settings: Settings, settings: BotSettings, user_id: int
+) -> str:
+    scopes = [
+        scope.title()
+        for scope in admin_rbac.SCOPES
+        if admin_rbac.has_scope(app_settings, settings, user_id, scope)
+    ]
+    if not scopes:
+        return (
+            "🛡️ <b>Admin Panel</b>\n\n"
+            "No sections assigned yet — contact Owner."
+        )
+    return (
+        "🛡️ <b>Admin Panel</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🔐 <b>Access:</b> {', '.join(scopes)}"
+    )
+
+
 @router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext) -> None:
+async def cmd_start(
+    message: Message,
+    state: FSMContext,
+    settings: BotSettings | None = None,
+    app_settings: Settings | None = None,
+) -> None:
     await state.clear()
+    if (
+        settings is not None
+        and app_settings is not None
+        and message.from_user is not None
+        and not _general_access(app_settings, settings, message.from_user.id)
+    ):
+        await message.answer(
+            _scoped_access_text(app_settings, settings, message.from_user.id),
+            reply_markup=admin_main_menu_keyboard(
+                _allowed_reply_labels(
+                    app_settings, settings, message.from_user.id
+                )
+            ),
+            parse_mode="HTML",
+        )
+        return
     await message.answer(
         ADMIN_START_TEXT,
         reply_markup=admin_main_menu_keyboard(),
@@ -150,9 +216,24 @@ async def menu_support_tickets(
 
 
 @router.callback_query(F.data == CB_ADMIN_HOME)
-async def cb_admin_home(call: CallbackQuery, state: FSMContext) -> None:
+async def cb_admin_home(
+    call: CallbackQuery,
+    state: FSMContext,
+    settings: BotSettings | None = None,
+    app_settings: Settings | None = None,
+) -> None:
     await state.clear()
-    await safe_edit(call, ADMIN_HOME_TEXT, home_keyboard())
+    if (
+        settings is not None
+        and app_settings is not None
+        and not _general_access(app_settings, settings, call.from_user.id)
+    ):
+        await safe_edit(
+            call,
+            _scoped_access_text(app_settings, settings, call.from_user.id),
+        )
+    else:
+        await safe_edit(call, ADMIN_HOME_TEXT, home_keyboard())
     await answer_callback(call)
 
 

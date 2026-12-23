@@ -216,7 +216,7 @@ async def test_withdraw_amount_success_deducts_creates_request_and_notifies_admi
 
     notified: dict = {}
 
-    async def fake_notify(bot, admin_ids, req, fresh_user):
+    async def fake_notify(bot, admin_ids, req, fresh_user, settings=None):
         notified.update({"bot": bot, "admin_ids": admin_ids, "request": req, "user": fresh_user})
         return [(111, 1)]
 
@@ -465,7 +465,7 @@ async def test_support_message_creates_ticket_and_notifies_admins(
     assert created["user_id"] == 555
     assert created["message_text"] == "My number is not receiving OTP"
     assert created["user_message_id"] == 77
-    assert notified["admin_ids"] == (111, 222)
+    assert notified["admin_ids"] == [111, 222]
     assert "New Support Ticket #5" in notified["text"]
     assert "My number is not receiving OTP" in notified["text"]
     button = notified["markup"].inline_keyboard[0][0]

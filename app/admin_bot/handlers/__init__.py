@@ -10,6 +10,7 @@ from __future__ import annotations
 from aiogram import Router
 
 from app.admin_bot.handlers import (
+    admins,
     audit,
     broadcast,
     dashboard,
@@ -33,6 +34,7 @@ def build_root_router() -> Router:
     root.include_router(withdraws.router)
     root.include_router(support.router)
     root.include_router(users.router)
+    root.include_router(admins.router)
     root.include_router(settings.router)
     root.include_router(panels.router)
     root.include_router(force_join.router)

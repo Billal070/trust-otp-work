@@ -13,8 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin_bot.keyboards.inline import (
     admin_ticket_keyboard as admin_panel_ticket_keyboard,
 )
+from app.config import get_settings
 from app.db.models import SupportTicket, TicketStatus, User as DBUser
 from app.db.repositories import support_repo
+from app.services.admin_rbac import resolve_alert_recipients
 from app.services.media_relay import (
     SUPPORT_MAX_FILE_BYTES,
     SUPPORT_MEDIA_TYPES,
@@ -215,8 +217,11 @@ async def support_message_input(
 
     admin_message_id: int | None = None
     admin_file_id: str | None = None
+    admin_ids = resolve_alert_recipients(
+        get_settings(), settings, "support"
+    )
     if media is not None:
-        for admin_id in settings.admin_ids:
+        for admin_id in admin_ids:
             relay = await relay_media(
                 bot,
                 target_bot,
@@ -239,7 +244,7 @@ async def support_message_input(
                 )
     else:
         delivered = await send_admin_message(
-            target_bot, settings.admin_ids, card, keyboard
+            target_bot, admin_ids, card, keyboard
         )
         if delivered:
             admin_message_id = delivered[0][1]

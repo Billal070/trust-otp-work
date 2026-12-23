@@ -46,21 +46,19 @@ class AdminOnlyMiddleware(BaseMiddleware):
         if tg_user is None or tg_user.is_bot:
             return None
 
-        if not self._app_settings.is_admin(tg_user.id):
-            logger.warning(
-                "Blocked unauthorized admin-bot access from user id=%s",
-                tg_user.id,
-            )
-            await self._deny(event)
-            return None
-
         async with AsyncSessionLocal() as session:
             current = await load_settings(session, self._app_settings)
             # Close the read transaction so handlers start from a clean
             # session; expire_on_commit=False keeps loaded values usable.
             await session.commit()
 
-            if not current.is_admin(tg_user.id):
+            from app.services.admin_rbac import is_any_admin
+
+            if not is_any_admin(self._app_settings, current, tg_user.id):
+                logger.warning(
+                    "Blocked unauthorized admin-bot access from user id=%s",
+                    tg_user.id,
+                )
                 await self._deny(event)
                 return None
 
