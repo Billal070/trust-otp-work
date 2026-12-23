@@ -43,6 +43,10 @@ class AdminRBACStates(StatesGroup):
     waiting_admin_id = State()
 
 
+class AdminBackupStates(StatesGroup):
+    waiting_file = State()
+
+
 class AdminPanelStates(StatesGroup):
     setting_key = State()
 

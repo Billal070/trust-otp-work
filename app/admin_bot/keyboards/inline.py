@@ -62,6 +62,12 @@ from app.admin_bot.constants import (
     CB_PANEL_SYNC_PREFIX,
     CB_PANEL_TEST_PREFIX,
     CB_PANEL_TOGGLE_PREFIX,
+    CB_BACKUP,
+    CB_BACKUP_AUTO_TOGGLE,
+    CB_BACKUP_CANCEL,
+    CB_BACKUP_CONFIRM,
+    CB_BACKUP_NOW,
+    CB_BACKUP_RESTORE,
     CB_BONUS_EDIT_PREFIX,
     CB_BONUS_SETTINGS,
     CB_BONUS_TOGGLE_PREFIX,
@@ -1079,6 +1085,11 @@ def settings_general_keyboard(
                 _button("🔔 Force Join", CB_FORCE_JOIN, "primary"),
             ],
             second_row,
+            *(
+                [[_button("💾 Backup & Restore", CB_BACKUP, "primary")]]
+                if is_owner
+                else []
+            ),
             [
                 _button(
                     f"🛠️ Maintenance Mode: {maintenance_state}",
@@ -1641,6 +1652,42 @@ def alert_settings_keyboard(prefs: Mapping[str, bool]) -> InlineKeyboardMarkup:
 def add_admin_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[_button("Cancel", CB_MANAGE_ADMINS, "danger")]]
+    )
+
+
+def backup_hub_keyboard(auto_enabled: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button("Backup Now", "success", CB_BACKUP_NOW),
+                _button("Restore Backup", "primary", CB_BACKUP_RESTORE),
+            ],
+            [
+                _button(
+                    f"Auto-Backup (24h): {'ON' if auto_enabled else 'OFF'}",
+                    "success" if auto_enabled else "danger",
+                    CB_BACKUP_AUTO_TOGGLE,
+                )
+            ],
+            [back_button(CB_SETTINGS_GENERAL)],
+        ]
+    )
+
+
+def restore_preview_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button("Confirm Full Restore", "danger", CB_BACKUP_CONFIRM),
+                _button("Cancel", "primary", CB_BACKUP_CANCEL),
+            ]
+        ]
+    )
+
+
+def backup_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_button("Cancel", "danger", CB_BACKUP_CANCEL)]]
     )
 
 

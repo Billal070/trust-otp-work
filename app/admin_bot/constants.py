@@ -137,6 +137,14 @@ CB_MA_REMOVE_PREFIX = "adm:ma:rm:"  # + id
 CB_MA_REMOVE_CONFIRM_PREFIX = "adm:ma:rmok:"  # + id
 CB_MA_ALERT_TOGGLE_PREFIX = "adm:ma:al:"  # + scope
 
+# Owner-only Backup & Restore
+CB_BACKUP = "adm:backup"
+CB_BACKUP_NOW = "adm:backup:now"
+CB_BACKUP_RESTORE = "adm:backup:restore"
+CB_BACKUP_AUTO_TOGGLE = "adm:backup:auto"
+CB_BACKUP_CONFIRM = "adm:backup:confirm"
+CB_BACKUP_CANCEL = "adm:backup:cancel"
+
 # Multi-panel management
 CB_PANELS = "adm:panels"
 CB_PANELS_BD = "adm:panels:bd"

@@ -37,7 +37,7 @@ def _starts(value: str | None, prefix: str) -> bool:
 def scope_for_callback(data: str | None) -> str | None:
     if not data:
         return None
-    if _starts(data, c.CB_MANAGE_ADMINS):
+    if _starts(data, c.CB_MANAGE_ADMINS) or _starts(data, c.CB_BACKUP):
         return "manage_admins"
     if (
         _starts(data, c.CB_SUPPORT_LIST)

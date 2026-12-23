@@ -30,6 +30,7 @@ from app.db.repositories import panel_repo
 from app.db.session import AsyncSessionLocal, dispose_engine
 from app.emojis import register_premium_emoji_middleware
 from app.logging_config import configure_logging
+from app.services.auto_backup import run_auto_backup_loop
 from app.services.lamix_client import LamixClient
 from app.services.number_sync import NumberSyncService
 from app.services.otp_formatting import set_user_bot_username
@@ -217,6 +218,17 @@ async def run_application(app_settings: Settings | None = None) -> None:
                 asyncio.create_task(poller.run(), name="lamix-otp-poller"),
             ]
             logger.info("No panels found; using legacy Lamix workers")
+
+        background_tasks.append(
+            asyncio.create_task(
+                run_auto_backup_loop(
+                    admin_bot or user_bot,
+                    AsyncSessionLocal,
+                    app_settings,
+                ),
+                name="auto-backup",
+            )
+        )
 
         user_polling = asyncio.create_task(
             user_dp.start_polling(

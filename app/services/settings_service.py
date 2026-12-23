@@ -76,6 +76,8 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "weekly_bonus_reward_bdt": DEFAULT_WEEKLY_BONUS_REWARD_BDT,
     "dynamic_admins": "{}",
     "owner_alert_prefs": "{}",
+    "auto_backup_enabled": "false",
+    "last_auto_backup_at": "",
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -112,6 +114,8 @@ class BotSettings:
     weekly_bonus_reward_bdt: Decimal = Decimal(DEFAULT_WEEKLY_BONUS_REWARD_BDT)
     dynamic_admins: dict[str, dict] = field(default_factory=dict)
     owner_alert_prefs: dict[str, dict[str, bool]] = field(default_factory=dict)
+    auto_backup_enabled: bool = False
+    last_auto_backup_at: str | None = None
 
     def range_otp_rate(
         self, range_name: str | None, panel_id: int | None = None
@@ -566,6 +570,12 @@ def parse_settings(
         dynamic_admins=parse_dynamic_admins(raw.get("dynamic_admins")),
         owner_alert_prefs=parse_owner_alert_prefs(
             raw.get("owner_alert_prefs")
+        ),
+        auto_backup_enabled=_parse_bool(
+            raw.get("auto_backup_enabled"), False
+        ),
+        last_auto_backup_at=(
+            raw.get("last_auto_backup_at") or None
         ),
     )
 
