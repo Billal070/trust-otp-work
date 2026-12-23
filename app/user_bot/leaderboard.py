@@ -38,6 +38,11 @@ from app.utils import esc
 
 MEDALS = ("👑", "🥈", "🥉", "4️⃣", "5️⃣")
 FOOTER_TEXT = "⚡ Top 5 users with the most OTPs this week."
+FOOTER_DAILY_TEXT = "⚡ Top 5 users with the most OTPs today."
+
+
+def _footer_text(period: str) -> str:
+    return FOOTER_DAILY_TEXT if period == "daily" else FOOTER_TEXT
 EMPTY_TEXT = "No OTPs recorded in the last 7 days yet."
 EMPTY_DAILY_TEXT = "No OTPs recorded yet today."
 
@@ -118,7 +123,7 @@ def build_weekly_leaderboard_rich(
                             PREMIUM_EMOJI_MAP.get("⭐"), "⭐"
                         ),
                         " ",
-                        RichTextItalic(text=FOOTER_TEXT),
+                        RichTextItalic(text=_footer_text(period)),
                     ]
                 )
             ]
@@ -143,7 +148,7 @@ def build_weekly_leaderboard_html(
             )
     else:
         lines.append(f"<i>{_empty_text(period)}</i>")
-    lines.extend(["", f"<i>{FOOTER_TEXT}</i>"])
+    lines.extend(["", f"<i>{_footer_text(period)}</i>"])
     return "\n".join(lines)
 
 

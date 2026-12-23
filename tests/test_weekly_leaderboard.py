@@ -121,8 +121,13 @@ async def test_daily_and_weekly_period_queries() -> None:
                 empty, premium_emojis=True, period="daily"
             )
             html = build_weekly_leaderboard_html(empty, period="daily")
+            weekly_html = build_weekly_leaderboard_html(
+                weekly, period="weekly"
+            )
     assert EMPTY_TEXT not in html
     assert "No OTPs recorded yet today." in html
+    assert "today." in html
+    assert "this week." in weekly_html
     assert rich is not None
 
 
