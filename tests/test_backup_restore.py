@@ -220,6 +220,26 @@ async def test_auto_backup_toggle_dispatch_once_per_24h(app_settings) -> None:
         )
 
 
+def test_backup_keyboard_builders_use_valid_argument_order() -> None:
+    from app.admin_bot.keyboards.inline import (
+        backup_cancel_keyboard,
+        backup_hub_keyboard,
+        restore_preview_keyboard,
+    )
+
+    markups = [
+        backup_hub_keyboard(True),
+        backup_hub_keyboard(False),
+        restore_preview_keyboard(),
+        backup_cancel_keyboard(),
+    ]
+    for markup in markups:
+        for row in markup.inline_keyboard:
+            for button in row:
+                assert button.style in {"primary", "success", "danger"}
+                assert button.callback_data
+
+
 def test_backup_button_and_scope_are_owner_only(app_settings) -> None:
     from app.admin_bot.keyboards.inline import settings_general_keyboard
     from app.admin_bot.scope_guard import scope_for_callback

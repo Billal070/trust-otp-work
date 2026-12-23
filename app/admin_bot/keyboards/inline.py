@@ -1659,14 +1659,14 @@ def backup_hub_keyboard(auto_enabled: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button("Backup Now", "success", CB_BACKUP_NOW),
-                _button("Restore Backup", "primary", CB_BACKUP_RESTORE),
+                _button("Backup Now", CB_BACKUP_NOW, "success"),
+                _button("Restore Backup", CB_BACKUP_RESTORE, "primary"),
             ],
             [
                 _button(
                     f"Auto-Backup (24h): {'ON' if auto_enabled else 'OFF'}",
-                    "success" if auto_enabled else "danger",
                     CB_BACKUP_AUTO_TOGGLE,
+                    "success" if auto_enabled else "danger",
                 )
             ],
             [back_button(CB_SETTINGS_GENERAL)],
@@ -1678,8 +1678,8 @@ def restore_preview_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button("Confirm Full Restore", "danger", CB_BACKUP_CONFIRM),
-                _button("Cancel", "primary", CB_BACKUP_CANCEL),
+                _button("Confirm Full Restore", CB_BACKUP_CONFIRM, "danger"),
+                _button("Cancel", CB_BACKUP_CANCEL, "primary"),
             ]
         ]
     )
@@ -1687,7 +1687,7 @@ def restore_preview_keyboard() -> InlineKeyboardMarkup:
 
 def backup_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[_button("Cancel", "danger", CB_BACKUP_CANCEL)]]
+        inline_keyboard=[[_button("Cancel", CB_BACKUP_CANCEL, "danger")]]
     )
 
 
