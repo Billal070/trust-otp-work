@@ -181,6 +181,49 @@ async def get_weekly_top_otp_users(
     ]
 
 
+async def get_daily_top_otp_users(
+    session: AsyncSession,
+    *,
+    limit: int = 5,
+    now: datetime | None = None,
+) -> list[WeeklyTopUser]:
+    """Top users by credited OTPs for the current BD day."""
+    from app.services.bonus import daily_window
+
+    window = daily_window(now)
+    otp_count = func.count(OTPLog.id).label("otp_count")
+    first_log = func.min(OTPLog.id).label("first_log")
+    stmt = (
+        select(
+            User.telegram_id,
+            User.full_name,
+            User.username,
+            otp_count,
+            first_log,
+        )
+        .join(User, User.telegram_id == OTPLog.user_id)
+        .where(
+            OTPLog.user_id.is_not(None),
+            OTPLog.credited_at.is_not(None),
+            OTPLog.credited_at >= window.start_utc,
+            OTPLog.credited_at < window.end_utc,
+        )
+        .group_by(User.telegram_id, User.full_name, User.username)
+        .order_by(otp_count.desc(), first_log.asc())
+        .limit(max(1, int(limit)))
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        WeeklyTopUser(
+            user_id=int(row.telegram_id),
+            full_name=row.full_name,
+            username=row.username,
+            otp_count=int(row.otp_count),
+        )
+        for row in rows
+    ]
+
+
 async def get_total_withdrawn(session: AsyncSession, telegram_id: int) -> Decimal:
     """Sum of approved withdrawals (pending requests are shown separately)."""
     value = await session.scalar(

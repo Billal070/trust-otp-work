@@ -295,7 +295,9 @@ def test_traffic_and_leaderboard_keyboards_have_refresh() -> None:
     traffic = _rows(kb.traffic_keyboard())
     assert traffic == [[("Refresh", "refresh:traffic")]]
     leaderboard = _rows(kb.leaderboard_keyboard())
-    assert leaderboard[0][0][1] == "refresh:leaderboard"
+    assert leaderboard[0][0][1] == "lb:daily"
+    assert leaderboard[0][1][1] == "lb:weekly"
+    assert leaderboard[1][0][1] == "refresh:leaderboard"
     assert leaderboard[-1][0][1] == CB_HOME
 
 

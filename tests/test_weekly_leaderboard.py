@@ -23,6 +23,7 @@ from app.db.models import OTPLog, User
 from app.db.repositories.user_repo import (
     WeeklyTopUser,
     format_leaderboard_name,
+    get_daily_top_otp_users,
     get_weekly_top_otp_users,
 )
 from app.emojis import PREMIUM_EMOJI_MAP
@@ -90,6 +91,55 @@ async def test_weekly_query_uses_rolling_window_and_strict_top5() -> None:
 
         assert [entry.user_id for entry in top] == [101, 102, 103, 104, 105]
         assert [entry.otp_count for entry in top] == [10, 8, 6, 4, 2]
+
+
+@pytest.mark.asyncio
+async def test_daily_and_weekly_period_queries() -> None:
+    now = datetime.now(timezone.utc)
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _user(101, "Today User"),
+            _user(102, "Old User"),
+            _otp(101, 1, when=now),
+            _otp(102, 2, when=now - timedelta(days=3)),
+        )
+        async with factory() as session:
+            daily = await get_daily_top_otp_users(session, limit=5, now=now)
+            weekly = await get_weekly_top_otp_users(session, days=7, limit=5)
+    assert [(entry.user_id, entry.otp_count) for entry in daily] == [(101, 1)]
+    assert {(entry.user_id, entry.otp_count) for entry in weekly} == {
+        (101, 1),
+        (102, 1),
+    }
+
+    async with sqlite_factory() as factory:
+        async with factory() as session:
+            empty = await get_daily_top_otp_users(session, limit=5, now=now)
+            assert empty == []
+            rich = build_weekly_leaderboard_rich(
+                empty, premium_emojis=True, period="daily"
+            )
+            html = build_weekly_leaderboard_html(empty, period="daily")
+    assert EMPTY_TEXT not in html
+    assert "No OTPs recorded yet today." in html
+    assert rich is not None
+
+
+def test_daily_and_weekly_keyboard_states_are_colored() -> None:
+    from app.user_bot.keyboards.inline import leaderboard_keyboard
+
+    for period in ("daily", "weekly"):
+        markup = leaderboard_keyboard(period)
+        buttons = [button for row in markup.inline_keyboard for button in row]
+        assert all(
+            button.style in {"primary", "success", "danger"}
+            for button in buttons
+        )
+        daily = next(button for button in buttons if button.text == "Daily")
+        weekly = next(button for button in buttons if button.text == "Weekly")
+        assert daily.style == ("success" if period == "daily" else "primary")
+        assert weekly.style == ("success" if period == "weekly" else "primary")
 
 
 @pytest.mark.parametrize(

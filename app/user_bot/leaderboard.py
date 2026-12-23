@@ -23,6 +23,7 @@ from app.config import get_settings
 from app.db.repositories.user_repo import (
     WeeklyTopUser,
     format_leaderboard_name,
+    get_daily_top_otp_users,
     get_weekly_top_otp_users,
 )
 from app.emojis import PREMIUM_EMOJI_MAP
@@ -38,6 +39,11 @@ from app.utils import esc
 MEDALS = ("👑", "🥈", "🥉", "4️⃣", "5️⃣")
 FOOTER_TEXT = "⚡ Top 5 users with the most OTPs this week."
 EMPTY_TEXT = "No OTPs recorded in the last 7 days yet."
+EMPTY_DAILY_TEXT = "No OTPs recorded yet today."
+
+
+def _empty_text(period: str) -> str:
+    return EMPTY_DAILY_TEXT if period == "daily" else EMPTY_TEXT
 
 
 def _medal(position: int, *, premium_emojis: bool):
@@ -72,6 +78,7 @@ def build_weekly_leaderboard_rich(
     entries: list[WeeklyTopUser] | tuple[WeeklyTopUser, ...],
     *,
     premium_emojis: bool = True,
+    period: str = "weekly",
 ) -> InputRichMessage:
     """Build the exact 3-column weekly leaderboard rich message."""
     blocks = [
@@ -98,7 +105,9 @@ def build_weekly_leaderboard_rich(
         blocks.append(InputRichBlockTable(cells=rows, is_bordered=True))
     else:
         blocks.append(
-            InputRichBlockParagraph(text=RichTextItalic(text=EMPTY_TEXT))
+            InputRichBlockParagraph(
+                text=RichTextItalic(text=_empty_text(period))
+            )
         )
     blocks.append(
         InputRichBlockBlockQuotation(
@@ -120,6 +129,8 @@ def build_weekly_leaderboard_rich(
 
 def build_weekly_leaderboard_html(
     entries: list[WeeklyTopUser] | tuple[WeeklyTopUser, ...],
+    *,
+    period: str = "weekly",
 ) -> str:
     """HTML fallback used when Telegram rejects the rich payload."""
     lines = ["🏆 <b>WEEKLY LEADERBOARD</b>", ""]
@@ -131,7 +142,7 @@ def build_weekly_leaderboard_html(
                 f"<code>{_otp_label(entry.otp_count)}</code>"
             )
     else:
-        lines.append(f"<i>{EMPTY_TEXT}</i>")
+        lines.append(f"<i>{_empty_text(period)}</i>")
     lines.extend(["", f"<i>{FOOTER_TEXT}</i>"])
     return "\n".join(lines)
 
@@ -141,23 +152,32 @@ async def send_weekly_leaderboard(
     session: AsyncSession,
     *,
     premium_emojis: bool | None = None,
+    period: str = "weekly",
 ) -> InputRichMessage:
     """Send the rich leaderboard, falling back to HTML on Telegram errors."""
     if premium_emojis is None:
         premium_emojis = get_settings().premium_emojis_enabled
-    entries = await get_weekly_top_otp_users(session, days=7, limit=5)
+    entries = await _entries_for(session, period)
     rich = build_weekly_leaderboard_rich(
-        entries, premium_emojis=premium_emojis
+        entries, premium_emojis=premium_emojis, period=period
     )
     try:
-        await message.answer_rich(rich, reply_markup=leaderboard_keyboard())
+        await message.answer_rich(
+            rich, reply_markup=leaderboard_keyboard(period)
+        )
     except TelegramBadRequest:
         await message.answer(
-            build_weekly_leaderboard_html(entries),
-            reply_markup=leaderboard_keyboard(),
+            build_weekly_leaderboard_html(entries, period=period),
+            reply_markup=leaderboard_keyboard(period),
             parse_mode="HTML",
         )
     return rich
+
+
+async def _entries_for(session: AsyncSession, period: str):
+    if period == "daily":
+        return await get_daily_top_otp_users(session, limit=5)
+    return await get_weekly_top_otp_users(session, days=7, limit=5)
 
 
 async def edit_weekly_leaderboard(
@@ -167,18 +187,19 @@ async def edit_weekly_leaderboard(
     chat_id: int,
     message_id: int,
     premium_emojis: bool | None = None,
+    period: str = "weekly",
 ) -> RichEditResult:
     """Refresh the leaderboard in place (never sends or deletes a message)."""
     if premium_emojis is None:
         premium_emojis = get_settings().premium_emojis_enabled
-    entries = await get_weekly_top_otp_users(session, days=7, limit=5)
+    entries = await _entries_for(session, period)
     return await edit_rich_or_html(
         bot,
         chat_id=chat_id,
         message_id=message_id,
         rich_message=build_weekly_leaderboard_rich(
-            entries, premium_emojis=premium_emojis
+            entries, premium_emojis=premium_emojis, period=period
         ),
-        fallback_html=build_weekly_leaderboard_html(entries),
-        reply_markup=leaderboard_keyboard(),
+        fallback_html=build_weekly_leaderboard_html(entries, period=period),
+        reply_markup=leaderboard_keyboard(period),
     )

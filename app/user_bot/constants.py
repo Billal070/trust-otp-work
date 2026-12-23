@@ -50,6 +50,8 @@ CB_RELEASE = "rel:num"
 
 CB_REFRESH_TRAFFIC = "refresh:traffic"
 CB_REFRESH_LEADERBOARD = "refresh:leaderboard"
+CB_LEADERBOARD_DAILY = "lb:daily"
+CB_LEADERBOARD_WEEKLY = "lb:weekly"
 
 CB_NAV_BALANCE = "nav:balance"
 CB_REFER = "ref:dashboard"

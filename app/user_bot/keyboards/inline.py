@@ -43,6 +43,8 @@ from app.user_bot.constants import (
     CB_COUNTRY_PREFIX,
     CB_BONUS_CLAIM_PREFIX,
     CB_HOME,
+    CB_LEADERBOARD_DAILY,
+    CB_LEADERBOARD_WEEKLY,
     CB_NAV_BALANCE,
     CB_SET_WALLET,
     CB_WALLET_CANCEL,
@@ -407,9 +409,21 @@ def withdraw_submitted_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def leaderboard_keyboard() -> InlineKeyboardMarkup:
+def leaderboard_keyboard(period: str = "weekly") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [
+                _button(
+                    "Daily",
+                    CB_LEADERBOARD_DAILY,
+                    "success" if period == "daily" else "primary",
+                ),
+                _button(
+                    "Weekly",
+                    CB_LEADERBOARD_WEEKLY,
+                    "success" if period == "weekly" else "primary",
+                ),
+            ],
             [_button("⏱️ Refresh", CB_REFRESH_LEADERBOARD, "success")],
             [back_button(CB_HOME)],
         ]
