@@ -11,6 +11,7 @@ from sqlalchemy import (
     and_,
     case,
     delete,
+    exists,
     func,
     literal_column,
     or_,
@@ -65,13 +66,22 @@ def _service_filter(service_name: str):
 
 
 def active_panel_filter():
-    """Live stock: legacy/manual rows OR an active, keyed panel."""
+    """Live stock: legacy/manual rows OR an active, keyed panel.
+
+    Uses a correlated EXISTS (not an outer join) so the predicate is safe in
+    ``SELECT ... FOR UPDATE`` queries on PostgreSQL.
+    """
     return or_(
         Number.panel_id.is_(None),
-        and_(
-            Panel.is_active.is_(True),
-            Panel.api_key_encrypted.is_not(None),
-            Panel.api_key_encrypted != "",
+        exists(
+            select(1)
+            .where(
+                Panel.id == Number.panel_id,
+                Panel.is_active.is_(True),
+                Panel.api_key_encrypted.is_not(None),
+                Panel.api_key_encrypted != "",
+            )
+            .correlate(Number)
         ),
     )
 
@@ -83,7 +93,6 @@ async def get_available_ranges(
     count_col = func.count(Number.id).label("available_count")
     stmt = (
         select(Number.range_id, Number.range_name, count_col)
-        .outerjoin(Panel, Panel.id == Number.panel_id)
         .where(
             Number.status == NumberStatus.AVAILABLE,
             _service_filter(service_name),
@@ -151,14 +160,10 @@ async def _select_available_numbers(
     repeated allocations cycle through the whole pool instead of
     ping-ponging between the same sets.
     """
-    stmt = (
-        select(Number)
-        .outerjoin(Panel, Panel.id == Number.panel_id)
-        .where(
-            Number.status == NumberStatus.AVAILABLE,
-            _service_filter(service_name),
-            active_panel_filter(),
-        )
+    stmt = select(Number).where(
+        Number.status == NumberStatus.AVAILABLE,
+        _service_filter(service_name),
+        active_panel_filter(),
     )
     if range_key.startswith("n:"):
         stmt = stmt.where(
@@ -176,7 +181,7 @@ async def _select_available_numbers(
             Number.locked_at.asc().nullsfirst(),
             Number.id.asc(),
         )
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True, of=Number)
         .limit(limit)
         .execution_options(populate_existing=True)
     )
@@ -484,7 +489,6 @@ async def get_available_ranges_overview(
     count_col = func.count(Number.id).label("available_count")
     stmt = (
         select(Number.range_name, count_col)
-        .outerjoin(Panel, Panel.id == Number.panel_id)
         .where(
             Number.status == NumberStatus.AVAILABLE,
             active_panel_filter(),

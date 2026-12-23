@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from aiogram.types import Chat, Message, User as TgUser
 
+from app.db.repositories import number_repo
 from app.services.otp_formatting import (
     format_number_with_cc,
     split_country_code,
@@ -126,6 +127,35 @@ def _toggle_message(markup):
         reply_markup=markup,
     )
     return message, edited
+
+
+@pytest.mark.asyncio
+async def test_allocation_lock_sql_is_postgres_outer_join_safe() -> None:
+    from sqlalchemy.dialects import postgresql
+
+    captured = []
+
+    class CaptureSession:
+        async def scalars(self, stmt):
+            captured.append(stmt)
+
+            class _Rows:
+                def all(self):
+                    return []
+
+            return _Rows()
+
+    await number_repo._select_available_numbers(
+        CaptureSession(),
+        service_name="Facebook",
+        range_key="r1",
+        range_name="Range 1",
+        limit=3,
+    )
+    sql = str(captured[0].compile(dialect=postgresql.dialect())).upper()
+    assert "LEFT OUTER JOIN" not in sql
+    assert "FOR UPDATE OF NUMBERS" in sql
+    assert "SKIP LOCKED" in sql
 
 
 @pytest.mark.asyncio
