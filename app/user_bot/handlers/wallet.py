@@ -25,6 +25,7 @@ from app.user_bot.states import WalletStates
 from app.user_bot.utils import answer_callback, safe_edit
 from app.user_bot.wallet import (
     build_wallet_history_text,
+    edit_wallet_dashboard,
     send_wallet_dashboard,
 )
 from app.utils import esc
@@ -142,8 +143,7 @@ async def cb_wallet_cancel(
     settings: BotSettings,
 ) -> None:
     await state.clear()
-    if call.message is not None:
-        await send_wallet_dashboard(call.message, session, user, settings)
+    await edit_wallet_dashboard(call, session, user, settings)
     await answer_callback(call)
 
 

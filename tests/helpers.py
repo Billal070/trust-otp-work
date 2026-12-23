@@ -79,7 +79,7 @@ def make_editable_message(*, chat_id: int = 555):
     edits: list[dict[str, Any]] = []
 
     class EditableMessage(Message):
-        async def edit_text(self, text: str, **kwargs: Any):
+        async def edit_text(self, text: str | None = None, **kwargs: Any):
             edits.append({"text": text, **kwargs})
             return self
 

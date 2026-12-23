@@ -143,6 +143,47 @@ _STATUS_BADGES = {
 }
 
 
+async def edit_wallet_dashboard(
+    call,
+    session: AsyncSession,
+    user: User,
+    settings: BotSettings,
+) -> None:
+    """Edit the current inline message into the Wallet Dashboard."""
+    if call.message is None:
+        return
+    wallets = await wallet_repo.get_wallets(session, user.telegram_id)
+    methods = [
+        (name, wallets.get(name))
+        for name in settings.enabled_withdraw_methods
+    ]
+    rich = build_wallet_dashboard_rich(user, methods)
+    fallback = build_wallet_dashboard_html(user, methods)
+    try:
+        await call.message.edit_text(
+            rich_message=rich, reply_markup=wallet_dashboard_keyboard()
+        )
+        return
+    except TelegramBadRequest as exc:
+        if "message is not modified" in str(exc).lower():
+            return
+    try:
+        await call.message.edit_text(
+            text=fallback,
+            parse_mode="HTML",
+            reply_markup=wallet_dashboard_keyboard(),
+        )
+    except TelegramBadRequest:
+        try:
+            await call.message.answer(
+                fallback,
+                reply_markup=wallet_dashboard_keyboard(),
+                parse_mode="HTML",
+            )
+        except Exception:  # noqa: BLE001 - final graceful fallback
+            pass
+
+
 def build_wallet_history_text(requests: list[WithdrawRequest]) -> str:
     lines = ["📊 <b>Withdraw History</b>", "━━━━━━━━━━━━━━━━━━━━", ""]
     if not requests:

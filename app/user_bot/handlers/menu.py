@@ -32,7 +32,7 @@ from app.user_bot.keyboards.reply import main_menu_keyboard
 from app.user_bot.leaderboard import send_weekly_leaderboard
 from app.user_bot.states import SupportStates
 from app.user_bot.traffic_dashboard import send_live_traffic
-from app.user_bot.wallet import send_wallet_dashboard
+from app.user_bot.wallet import edit_wallet_dashboard, send_wallet_dashboard
 from app.emojis import button_text_matches
 from app.user_bot.utils import answer_callback, safe_edit, telegram_full_name
 from app.utils import esc
@@ -246,6 +246,5 @@ async def cb_nav_balance(
     settings: BotSettings,
 ) -> None:
     await state.clear()
-    if call.message is not None:
-        await send_wallet_dashboard(call.message, session, user, settings)
+    await edit_wallet_dashboard(call, session, user, settings)
     await answer_callback(call)

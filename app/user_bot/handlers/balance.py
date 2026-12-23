@@ -43,7 +43,7 @@ from app.user_bot.keyboards.inline import (
 from app.user_bot.notifications import notify_admins_withdraw
 from app.user_bot.states import WithdrawStates
 from app.user_bot.utils import answer_callback, safe_edit
-from app.user_bot.wallet import send_wallet_dashboard
+from app.user_bot.wallet import edit_wallet_dashboard, send_wallet_dashboard
 from app.user_bot.views import (
     build_withdraw_amount_prompt,
     build_withdraw_history_text,
@@ -228,8 +228,7 @@ async def cb_withdraw_cancel(
 ) -> None:
     await state.clear()
     await answer_callback(call, "❌ Withdrawal cancelled.")
-    if call.message is not None:
-        await send_wallet_dashboard(call.message, session, user, settings)
+    await edit_wallet_dashboard(call, session, user, settings)
 
 
 @router.callback_query(F.data.in_({CB_WITHDRAW_HISTORY, CB_WITHDRAW_HISTORY_REFRESH}))
