@@ -60,13 +60,17 @@ _SYNC_LOCK = asyncio.Lock()
 async def _entries(
     session: AsyncSession, category: str | None = None
 ) -> list[tuple[str, str, str, object | None]]:
-    rows = []
-    for provider_type, display_name, default_url in list_registered_providers(
-        category
-    ):
-        panel = await panel_repo.get_by_provider_type(session, provider_type)
-        rows.append((provider_type, display_name, default_url, panel))
-    return rows
+    registered = list_registered_providers(category)
+    panels = await panel_repo.get_by_provider_types(
+        session, [entry[0] for entry in registered]
+    )
+    by_type: dict[str, object] = {}
+    for panel in panels:
+        by_type.setdefault(panel.provider_type, panel)
+    return [
+        (provider_type, display_name, default_url, by_type.get(provider_type))
+        for provider_type, display_name, default_url in registered
+    ]
 
 
 def _masked_key(panel, provider_type: str = "") -> str:

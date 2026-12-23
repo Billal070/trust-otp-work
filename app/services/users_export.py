@@ -14,7 +14,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bd_time import to_bd_time
-from app.db.models import OTPLog, User, UserWallet, WithdrawRequest
+from app.db.models import (
+    Number,
+    OTPLog,
+    Panel,
+    User,
+    UserWallet,
+    WithdrawRequest,
+)
 
 BATCH_SIZE = 500
 MAX_EXPORT_BYTES = 45 * 1024 * 1024
@@ -32,6 +39,7 @@ HEADERS = [
     "Wallets",
     "Joined (BD)",
     "Last Active (BD)",
+    "Panel",
 ]
 
 
@@ -94,7 +102,7 @@ async def write_users_export(
     sheet = workbook.create_sheet("Users")
     # write_only mode: sheet metadata MUST be set before the first append.
     sheet.freeze_panes = "A2"
-    widths = [14, 26, 18, 10, 14, 14, 16, 14, 11, 11, 38, 18, 18]
+    widths = [14, 26, 18, 10, 14, 14, 16, 14, 11, 11, 38, 18, 18, 20]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.append([_header_cell(sheet, header) for header in HEADERS])
@@ -176,6 +184,23 @@ async def write_users_export(
                 f"{_clean(method)}:{_clean(address)}"
             )
 
+        panel_rows = (
+            await session.execute(
+                select(Number.locked_by_user_id, Panel.name)
+                .outerjoin(Panel, Panel.id == Number.panel_id)
+                .where(
+                    Number.locked_by_user_id.in_(ids),
+                    Number.status == "locked",
+                )
+                .distinct()
+            )
+        ).all()
+        panel_map: dict[int, set[str]] = {}
+        for user_id, panel_name in panel_rows:
+            panel_map.setdefault(int(user_id), set()).add(
+                panel_name or "Manual/Legacy"
+            )
+
         for user in users:
             otp_count, earned, last_otp = otp_map.get(
                 user.telegram_id, (0, Decimal("0"), None)
@@ -195,6 +220,10 @@ async def write_users_export(
                 _text_cell(sheet, wallet_text),
                 _bd_stamp(user.created_at),
                 _bd_stamp(last_otp),
+                _text_cell(
+                    sheet,
+                    ", ".join(sorted(panel_map.get(user.telegram_id, {"—"}))),
+                ),
             ]
             sheet.append(row)
             row_count += 1
@@ -205,7 +234,7 @@ async def write_users_export(
             truncated = True
             break
 
-    sheet.auto_filter.ref = f"A1:M{row_count}"
+    sheet.auto_filter.ref = f"A1:N{row_count}"
     import asyncio
 
     await asyncio.to_thread(workbook.save, path)

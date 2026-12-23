@@ -166,6 +166,29 @@ async def test_auto_captcha_section_and_dummy_plugin() -> None:
         PROVIDER_REGISTRY.pop("dummy_auto", None)
 
 
+@pytest.mark.asyncio
+async def test_entries_uses_one_batch_panel_query(monkeypatch) -> None:
+    from app.providers.registry import list_registered_providers
+
+    calls: list[list[str]] = []
+
+    async def batch(session, provider_types):
+        calls.append(list(provider_types))
+        return []
+
+    async def single(session, provider_type):  # pragma: no cover - must not run
+        raise AssertionError("per-provider query must not be used")
+
+    monkeypatch.setattr(panel_repo, "get_by_provider_types", batch)
+    monkeypatch.setattr(panel_repo, "get_by_provider_type", single)
+    async with sqlite_factory() as factory:
+        async with factory() as session:
+            entries = await panels_handler._entries(session)
+    assert len(calls) == 1
+    assert calls[0] == [entry[0] for entry in list_registered_providers()]
+    assert [entry[0] for entry in entries] == calls[0]
+
+
 def test_settings_keyboard_is_two_column_grid_with_manage_panels(
     bot_settings,
 ) -> None:

@@ -167,6 +167,21 @@ def build_dashboard_text(
         f"• All-Time OTPs: <b>{stats.all_time_otps}</b>",
         f"• Total BDT Credited: <b>{format_bdt(stats.total_credited_bdt)} BDT</b>",
         "",
+        "🔌 <b>Panel Breakdown</b>",
+        *(
+            [
+                f"• {esc(item.name)} "
+                f"<i>({esc(item.provider_type)}{' · OFF' if not item.is_active else ''})</i> "
+                f"· ✅ {item.available} / 🔒 {item.allocated} "
+                f"· OTP {item.total_otps} (today {item.today_otps})"
+                for item in stats.panel_breakdown
+                if item.available
+                or item.allocated
+                or item.total_otps
+            ]
+            or ["• <i>No panel activity yet.</i>"]
+        ),
+        "",
         "💸 <b>Pending Withdraws</b>",
         f"• Count: <b>{stats.pending_withdraw_count}</b>",
         f"• Total: <b>{format_bdt(stats.pending_withdraw_total_bdt)} BDT</b>",

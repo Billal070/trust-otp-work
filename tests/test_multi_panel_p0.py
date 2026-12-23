@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.db.models import Number, NumberStatus, Panel, User
-from app.db.repositories import number_repo, panel_repo
+from app.admin_bot.views import build_dashboard_text
+from app.db.models import Number, NumberStatus, OTPLog, Panel, User
+from app.db.repositories import number_repo, panel_repo, stats_repo
 from app.services.panel_worker import MultiPanelWorker
 from app.user_bot.views import build_traffic_text
 from tests.admin_helpers import seed_rows, sqlite_factory
@@ -306,6 +307,74 @@ async def test_panel_scoped_range_settings_and_delete_are_isolated(
             )
             assert await session.get(Number, 1) is None
             assert await session.get(Number, 2) is not None
+
+
+@pytest.mark.asyncio
+async def test_dashboard_panel_breakdown_matches_stock_and_otps() -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            _panel(1, "Lamix"),
+            _panel(2, "Hadi", active=False),
+            User(
+                telegram_id=555,
+                username="u",
+                full_name="U",
+                balance_bdt=Decimal("0"),
+            ),
+            _number(1, "r1", panel_id=1),
+            _number(2, "r1", panel_id=1),
+            _number(
+                3,
+                "r2",
+                panel_id=2,
+                status=NumberStatus.LOCKED,
+                user_id=555,
+            ),
+            _number(4, "r4", panel_id=None),
+            OTPLog(
+                msisdn="8801711111111",
+                cli="Facebook",
+                content="a",
+                api_time=NOW,
+                api_status="cleared",
+                panel_id=1,
+                user_id=555,
+            ),
+            OTPLog(
+                msisdn="8801722222222",
+                cli="Facebook",
+                content="b",
+                api_time=NOW,
+                api_status="cleared",
+                panel_id=2,
+                user_id=555,
+            ),
+            OTPLog(
+                msisdn="8801733333333",
+                cli="Facebook",
+                content="c",
+                api_time=NOW,
+                api_status="cleared",
+                panel_id=None,
+                user_id=555,
+            ),
+        )
+        async with factory() as session:
+            stats = await stats_repo.get_dashboard_stats(session, now=NOW)
+            assert stats.available_numbers == 3
+            assert stats.locked_numbers == 1
+            assert stats.all_time_otps == 3
+            assert stats.today_otps == 3
+            by_name = {item.name: item for item in stats.panel_breakdown}
+            assert by_name["Lamix"].available == 2
+            assert by_name["Lamix"].today_otps == 1
+            assert by_name["Hadi"].allocated == 1
+            assert by_name["Hadi"].is_active is False
+            assert by_name["Manual/Legacy"].available == 1
+            text = build_dashboard_text(stats)
+            assert "Panel Breakdown" in text
+            assert "Lamix" in text and "Hadi" in text
 
 
 @pytest.mark.asyncio

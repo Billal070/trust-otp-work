@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -61,6 +62,22 @@ async def get_by_provider_type(
             .limit(1)
         )
     ).first()
+
+
+async def get_by_provider_types(
+    session: AsyncSession, provider_types: Sequence[str]
+) -> list[Panel]:
+    if not provider_types:
+        return []
+    return list(
+        (
+            await session.scalars(
+                select(Panel)
+                .where(Panel.provider_type.in_(list(provider_types)))
+                .order_by(Panel.id.asc())
+            )
+        ).all()
+    )
 
 
 async def set_api_key(

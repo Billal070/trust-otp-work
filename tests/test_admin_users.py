@@ -9,7 +9,14 @@ from decimal import Decimal
 import pytest
 from openpyxl import load_workbook
 
-from app.db.models import BonusClaim, OTPLog, User, UserWallet, WithdrawRequest
+from app.db.models import (
+    BonusClaim,
+    Number,
+    OTPLog,
+    User,
+    UserWallet,
+    WithdrawRequest,
+)
 from app.services import users_export
 from app.services.bonus import daily_weekly_keys
 from app.admin_bot.handlers import users as users_handler
@@ -260,6 +267,15 @@ async def test_chunked_export_format_sanitizes_and_preserves_wallets(
                 reward_bdt=Decimal("1.25"),
                 credited_at=now,
             ),
+            Number(
+                id=1,
+                panel_id=None,
+                msisdn="93786750488",
+                range_name="Legacy",
+                range_id="legacy",
+                status="locked",
+                locked_by_user_id=1001,
+            ),
             WithdrawRequest(
                 id=1,
                 user_id=1001,
@@ -283,7 +299,7 @@ async def test_chunked_export_format_sanitizes_and_preserves_wallets(
     sheet = workbook["Users"]
     assert [cell.value for cell in sheet[1]] == users_export.HEADERS
     assert sheet.freeze_panes == "A2"
-    assert sheet.auto_filter.ref == "A1:M4"
+    assert sheet.auto_filter.ref == "A1:N4"
     assert sheet.max_row == 4
 
     # Text cells keep leading zeros / long IDs out of scientific notation.
@@ -291,6 +307,8 @@ async def test_chunked_export_format_sanitizes_and_preserves_wallets(
     assert sheet["A2"].number_format == "@"
     assert sheet["K2"].value == "bKash:01712345678"
     assert sheet["K2"].number_format == "@"
+    assert sheet["N2"].value == "Manual/Legacy"
+    assert sheet["N2"].number_format == "@"
     assert sheet["B2"].value == "Bad Name/Injected"
 
     # Formula injection is neutralized, never stored as a formula.
