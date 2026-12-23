@@ -24,6 +24,7 @@ class ProviderOTP:
     sender: str
     received_at: datetime
     external_id: str
+    range_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)

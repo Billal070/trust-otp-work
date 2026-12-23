@@ -463,6 +463,9 @@ class UnixSmsProvider(BasePanelProvider):
                 sender=str(item.get("cli") or ""),
                 received_at=received,
                 external_id=str(item_id),
+                range_name=str(
+                    item.get("range_name") or item.get("range") or "UnixSMS"
+                ),
             )
             for received, item_id, item in observed
         ]

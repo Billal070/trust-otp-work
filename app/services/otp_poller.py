@@ -206,11 +206,20 @@ class OTPPoller:
 
         cli = str(record.get("cli") or "").strip()[:128]
         content = str(record.get("content") or "")
-        range_name = str(record.get("range") or "").strip()[:128] or "Unknown Range"
+        range_name = str(record.get("range") or "").strip()[:128]
         otp_code = extract_otp(content)
-        rate_bdt = current.range_otp_rate(range_name)
+        effective_range_name = (range_name or "").strip()
 
         async with self._session_factory() as session:
+            if not effective_range_name:
+                holder_range = await otp_repo.resolve_holder_range_name(
+                    session, msisdn, panel_id
+                )
+                if holder_range:
+                    effective_range_name = holder_range
+            effective_range_name = effective_range_name or "Unknown Range"
+            range_name = effective_range_name
+            rate_bdt = current.range_otp_rate(range_name)
             result = await otp_repo.process_otp(
                 session,
                 msisdn=msisdn,

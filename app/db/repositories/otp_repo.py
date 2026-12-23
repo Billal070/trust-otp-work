@@ -39,6 +39,29 @@ class RangeTraffic:
     otp_count: int
 
 
+async def resolve_holder_range_name(
+    session: AsyncSession,
+    msisdn: str,
+    panel_id: int | None = None,
+) -> str | None:
+    """Range name of the locked holder row (panel-aware, legacy fallback)."""
+    conditions = [
+        Number.msisdn == normalize_msisdn(msisdn),
+        Number.status == NumberStatus.LOCKED,
+    ]
+    if panel_id is not None:
+        conditions.append(
+            or_(Number.panel_id == panel_id, Number.panel_id.is_(None))
+        )
+    stmt = select(Number.range_name).where(*conditions)
+    if panel_id is not None:
+        stmt = stmt.order_by(
+            case((Number.panel_id == panel_id, 0), else_=1),
+            Number.id.asc(),
+        )
+    return await session.scalar(stmt)
+
+
 @dataclass(frozen=True, slots=True)
 class WorkerStats:
     user_name: str
@@ -170,15 +193,19 @@ async def process_otp(
             holder_conditions.append(
                 or_(Number.panel_id == panel_id, Number.panel_id.is_(None))
             )
-        holder_query = select(Number.locked_by_user_id).where(
-            *holder_conditions
-        )
+        holder_query = select(
+            Number.locked_by_user_id, Number.range_name
+        ).where(*holder_conditions)
         if panel_id is not None:
             holder_query = holder_query.order_by(
                 case((Number.panel_id == panel_id, 0), else_=1),
                 Number.id.asc(),
             )
-        holder_id: int | None = await session.scalar(holder_query)
+        holder_row = (await session.execute(holder_query)).first()
+        holder_id = holder_row[0] if holder_row else None
+        if not (range_name or "").strip() and holder_row is not None:
+            range_name = holder_row[1] or ""
+        range_name = (range_name or "").strip() or "Unknown Range"
 
         insert_stmt = (
             pg_insert(OTPLog)

@@ -97,6 +97,7 @@ class LamixProvider(BasePanelProvider):
                     sender=cli,
                     received_at=received_at,
                     external_id=f"{raw_time}:{phone}:{cli}:{content}",
+                    range_name=str(record.get("range") or ""),
                 )
             )
         return PollResult(otps=otps, next_cursor=iso_utc(to_time))

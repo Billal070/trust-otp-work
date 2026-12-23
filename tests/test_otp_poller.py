@@ -370,6 +370,47 @@ async def test_new_credited_otp_forwards_to_group_and_user_with_exact_credit_lin
 
 
 @pytest.mark.asyncio
+async def test_empty_range_uses_holder_range_for_custom_rate_and_cards(
+    wire_settings, monkeypatch
+) -> None:
+    settings = replace(
+        wire_settings,
+        range_otp_rates={"Italy v1": Decimal("2.25")},
+    )
+    harness = PollerHarness(
+        settings=settings,
+        records=[_record(range_name="")],
+        next_result=OTPProcessResult(
+            log_id=55,
+            is_new=True,
+            credited_now=True,
+            user_id=555,
+            reward_bdt=Decimal("2.25"),
+        ),
+    )
+    await harness.install(monkeypatch)
+
+    async def fake_holder_range(session, msisdn, panel_id=None):
+        return "Italy v1"
+
+    monkeypatch.setattr(
+        poller_module.otp_repo,
+        "resolve_holder_range_name",
+        fake_holder_range,
+    )
+    await harness.poller.poll_once(
+        now=datetime(2026, 8, 27, 9, 15, tzinfo=timezone.utc)
+    )
+    assert harness.processed[0]["range_name"] == "Italy v1"
+    assert harness.processed[0]["reward_bdt"] == Decimal("2.25")
+
+    group_msg, user_msg = harness.bot.sent
+    assert "Unknown Range" not in group_msg["text"]
+    assert "Italy v1" in user_msg["text"]
+    assert "Unknown Range" not in user_msg["text"]
+
+
+@pytest.mark.asyncio
 async def test_pending_otp_credited_when_credit_on_pending_true(
     wire_settings, monkeypatch
 ) -> None:

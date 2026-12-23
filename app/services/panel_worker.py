@@ -54,7 +54,7 @@ class MultiPanelWorker:
                     "cli": otp.sender,
                     "number": otp.phone_number,
                     "content": otp.sms_text,
-                    "range": "",
+                    "range": getattr(otp, "range_name", "") or "",
                     "status": "cleared",
                 }
                 try:
