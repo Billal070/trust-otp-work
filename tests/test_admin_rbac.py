@@ -40,6 +40,87 @@ def _settings(**overrides) -> BotSettings:
     return replace(base, **overrides)
 
 
+def test_scope_guard_references_only_existing_constants() -> None:
+    import ast
+    from pathlib import Path
+
+    from app.admin_bot import constants
+
+    path = Path(__file__).resolve().parents[1] / "app" / "admin_bot" / "scope_guard.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    missing: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "c"
+            and not hasattr(constants, node.attr)
+        ):
+            missing.append(node.attr)
+    assert missing == []
+
+
+@pytest.mark.asyncio
+async def test_every_callback_constant_is_scope_guard_safe(app_settings) -> None:
+    from app.admin_bot import constants
+    from app.admin_bot.scope_guard import ScopeGuardMiddleware, scope_for_callback
+
+    values = sorted(
+        {
+            value
+            for name, value in vars(constants).items()
+            if name.startswith("CB_") and isinstance(value, str)
+        }
+    )
+    payloads = values + [
+        f"{value}:123" for value in values
+    ] + [f"{value}_test" for value in values] + ["unknown:xyz", ""]
+
+    # Pure classifier must never raise.
+    for payload in payloads:
+        scope_for_callback(payload)
+
+    owner = app_settings.admin_ids[0]
+    roles = {
+        owner: _settings(),
+        owner + 1000: _settings(
+            dynamic_admins={
+                str(owner + 1000): {
+                    "label": "Super",
+                    "scopes": [],
+                    "is_superadmin": True,
+                    "added_by": owner,
+                    "added_at": "",
+                }
+            }
+        ),
+        owner + 2000: _settings(
+            dynamic_admins={
+                str(owner + 2000): {
+                    "label": "Support",
+                    "scopes": ["support"],
+                    "is_superadmin": False,
+                    "added_by": owner,
+                    "added_at": "",
+                }
+            }
+        ),
+    }
+    middleware = ScopeGuardMiddleware(app_settings)
+    for user_id, settings in roles.items():
+        for payload in payloads[: len(values) + 1] + ["unknown:xyz"]:
+            called = False
+
+            async def handler(event, data):
+                nonlocal called
+                called = True
+
+            msg, _ = make_editable_message(chat_id=user_id)
+            callback, _ = make_callback(payload, user_id=user_id, message=msg)
+            await middleware(handler, callback, {"settings": settings})
+            assert called in (True, False)  # reached without an exception
+
+
 def test_scope_matrix_and_owner_protection(app_settings) -> None:
     settings = _settings(
         dynamic_admins={

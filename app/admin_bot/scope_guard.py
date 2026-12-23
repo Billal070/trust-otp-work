@@ -52,7 +52,7 @@ def scope_for_callback(data: str | None) -> str | None:
         or _starts(data, c.CB_RANGE_DETAIL_PREFIX)
         or _starts(data, c.CB_SYNC_NOW)
         or _starts(data, c.CB_UPLOAD)
-        or _starts(data, c.CB_PANEL)
+        or _starts(data, "adm:panel")
         or _starts(data, c.CB_SOURCE_TOGGLE)
     ):
         return "numbers"
