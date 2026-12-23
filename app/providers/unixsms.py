@@ -26,6 +26,12 @@ from app.utils import iso_utc, normalize_msisdn, now_utc
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://agent-api.unixsms.com/v1"
+
+
+class UnixSmsBusyError(RuntimeError):
+    """Transient CDR_BUSY throttle, not a panel outage."""
+
+    transient_busy = True
 PAGE_SIZE = 100
 MAX_PAGES = 200
 MAX_CDR_PAGES = 5
@@ -427,7 +433,15 @@ class UnixSmsProvider(BasePanelProvider):
                 params["cursor"] = next_cursor_param
             status, payload = await self._get("/cdr", params=params)
             if status != 200 or payload.get("success") is not True:
-                raise RuntimeError(self._error_message(status, payload))
+                message = self._error_message(status, payload)
+                upper = message.upper()
+                if (
+                    status == 429
+                    or "CDR_BUSY" in upper
+                    or "CDR REQUESTS ARE BUSY" in upper
+                ):
+                    raise UnixSmsBusyError(message)
+                raise RuntimeError(message)
             data = payload.get("data") or {}
             items = data.get("items") or []
             collected.extend(item for item in items if isinstance(item, dict))

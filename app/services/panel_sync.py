@@ -16,6 +16,7 @@ from app.db.repositories import number_repo, panel_repo, settings_repo
 from app.utils import iso_utc, now_utc
 from app.db.transaction import atomic
 from app.providers.registry import get_provider_for_panel
+from app.services.panel_locks import get_panel_lock
 from app.services.settings_service import (
     parse_range_service_map,
     resolve_range_setting,
@@ -51,7 +52,8 @@ async def sync_panel_numbers(
     provider = None
     try:
         provider = get_provider_for_panel(panel)
-        numbers = await provider.fetch_numbers()
+        async with get_panel_lock(panel.id):
+            numbers = await provider.fetch_numbers()
         raw = await settings_repo.get_all(session)
         service_map = parse_range_service_map(
             raw.get("range_service_map")
