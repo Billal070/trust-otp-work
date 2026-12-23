@@ -27,7 +27,6 @@ from app.admin_bot.constants import (
     CB_RANGE_RATE_RESET_PREFIX,
     CB_RANGE_SERVICE_PREFIX,
     CB_RANGE_SERVICE_SET_PREFIX,
-    CB_SOURCE_TOGGLE,
     CB_SYNC_NOW,
     CB_UPLOAD,
     CB_UPLOAD_SERVICE_PREFIX,
@@ -55,16 +54,20 @@ from app.admin_bot.views import (
     build_upload_result_text,
     build_upload_services_text,
 )
-from app.config import Settings
 from app.db.repositories import number_repo, panel_repo, settings_repo
 from app.services import settings_service
+from app.services.panel_sync import (
+    LAST_SYNC_KEY,
+    record_sync_summary,
+    sync_all_active_panels,
+)
 from app.services.range_assignment import (
     assign_range_service,
     delete_range_completely,
 )
-from app.services.settings_service import BotSettings, load_settings
+from app.services.settings_service import BotSettings
 from app.user_bot.utils import answer_callback, safe_edit
-from app.utils import esc, truncate
+from app.utils import esc, now_utc, truncate
 
 logger = logging.getLogger(__name__)
 router = Router(name="admin_numbers")
@@ -89,24 +92,49 @@ def _sync_status(number_sync: Any) -> Any:
     return getattr(number_sync, "status", None) if number_sync is not None else None
 
 
-async def _panel_summary(session: AsyncSession | None) -> str | None:
+async def _panel_stock(
+    session: AsyncSession | None,
+) -> tuple[list[tuple[str, int, bool]], int]:
     if session is None:
-        return None
+        return [], 0
     panels = await panel_repo.list_panels(session)
-    if not panels:
-        return "<i>No panels configured.</i>"
     stocks = await number_repo.get_range_stock(
         session, include_inactive_panels=True
     )
     counts: dict[int | None, int] = {}
     for stock in stocks:
         counts[stock.panel_id] = counts.get(stock.panel_id, 0) + stock.total_count
-    lines = [
-        f"• {esc(panel.name)}: {counts.get(panel.id, 0)} number(s) "
-        f"{'🟢' if panel.is_active else '🔒'}"
-        for panel in panels[:6]
+    rows = [
+        (panel.name, counts.get(panel.id, 0), panel.is_active)
+        for panel in panels
     ]
-    return "\n".join(lines)
+    return rows, counts.get(None, 0)
+
+
+async def _sync_summary(session: AsyncSession | None) -> dict:
+    if session is None:
+        return {}
+    raw = await settings_repo.get_all(session)
+    try:
+        parsed = json.loads(raw.get(LAST_SYNC_KEY) or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+async def _numbers_text(
+    session: AsyncSession | None,
+    settings: BotSettings,
+    number_sync: Any,
+) -> str:
+    rows, manual = await _panel_stock(session)
+    return build_numbers_text(
+        settings,
+        _sync_status(number_sync),
+        rows,
+        manual,
+        await _sync_summary(session),
+    )
 
 
 async def show_numbers_message(
@@ -117,11 +145,7 @@ async def show_numbers_message(
     session: AsyncSession | None = None,
 ) -> None:
     await message.answer(
-        build_numbers_text(
-            settings,
-            _sync_status(number_sync),
-            await _panel_summary(session),
-        ),
+        await _numbers_text(session, settings, number_sync),
         reply_markup=numbers_keyboard(settings),
         parse_mode="HTML",
     )
@@ -138,11 +162,7 @@ async def cb_numbers(
     await state.clear()
     await safe_edit(
         call,
-        build_numbers_text(
-            settings,
-            _sync_status(number_sync),
-            await _panel_summary(session),
-        ),
+        await _numbers_text(session, settings, number_sync),
         numbers_keyboard(settings),
     )
     await answer_callback(call)
@@ -154,69 +174,63 @@ async def cb_sync_now(
     state: FSMContext,
     settings: BotSettings,
     number_sync: Any = None,
+    session: AsyncSession | None = None,
 ) -> None:
     await state.clear()
-    if number_sync is None:
-        await answer_callback(
-            call, "⚠️ Sync service is not available right now.", show_alert=True
-        )
-        return
-
-    try:
-        await number_sync.sync_once(force=True)
-    except Exception as exc:  # noqa: BLE001 - surface the exact failure to the admin
-        logger.exception("Manual Lamix sync failed unexpectedly")
+    if session is None:
+        if number_sync is None:
+            await answer_callback(
+                call, "⚠️ Sync service is not available right now.", show_alert=True
+            )
+            return
+        try:
+            await number_sync.sync_once(force=True)
+        except Exception as exc:  # noqa: BLE001 - surface exact failure
+            logger.exception("Manual Lamix sync failed unexpectedly")
+            await safe_edit(
+                call,
+                f"❌ <b>Sync error</b>\n\n"
+                f"<code>{esc(truncate(str(exc), 500))}</code>",
+                numbers_keyboard(settings),
+            )
+            await answer_callback(
+                call, f"❌ Sync error: {exc}", show_alert=True
+            )
+            return
+        status = _sync_status(number_sync)
         await safe_edit(
             call,
-            f"❌ <b>Sync error</b>\n\n<code>{esc(truncate(str(exc), 500))}</code>",
+            build_numbers_text(settings, status),
             numbers_keyboard(settings),
         )
-        await answer_callback(call, f"❌ Sync error: {exc}", show_alert=True)
+        last_result = getattr(status, "last_result", None)
+        last_error = getattr(status, "last_error", None)
+        if last_error:
+            alert = last_result or last_error
+            await answer_callback(
+                call, f"❌ Sync failed: {alert}", show_alert=True
+            )
+        elif last_result:
+            await answer_callback(call, f"✅ {last_result}")
+        else:
+            await answer_callback(call, "✅ Sync finished.")
         return
 
-    status = _sync_status(number_sync)
+    started = now_utc()
+    entries = await sync_all_active_panels(session)
+    if entries is None:
+        await answer_callback(call, "⏳ Sync already running.")
+        return
+    summary = await record_sync_summary(session, entries, started_at=started)
     await safe_edit(
         call,
-        build_numbers_text(settings, status),
+        await _numbers_text(session, settings, number_sync),
         numbers_keyboard(settings),
     )
-    last_result = getattr(status, "last_result", None)
-    last_error = getattr(status, "last_error", None)
-    if last_error:
-        alert = last_result or last_error
-        await answer_callback(call, f"❌ Sync failed: {alert}", show_alert=True)
-    elif last_result:
-        await answer_callback(call, f"✅ {last_result}")
-    else:
-        await answer_callback(call, "✅ Sync finished.")
-
-
-@router.callback_query(F.data == CB_SOURCE_TOGGLE)
-async def cb_source_toggle(
-    call: CallbackQuery,
-    state: FSMContext,
-    session: AsyncSession,
-    settings: BotSettings,
-    app_settings: Settings,
-    number_sync: Any = None,
-) -> None:
-    await state.clear()
-    current = settings.lamix_number_source
-    new_source = "generated" if current == "cdrs" else "cdrs"
-    await settings_service.update_setting(session, "lamix_number_source", new_source)
-    updated = await load_settings(session, app_settings)
-    banner = (
-        f"🔀 <b>Number source switched to</b> <code>{esc(new_source)}</code>\n"
-        "Tap <b>🔄 Sync Now</b> below to re-sync numbers immediately using "
-        "the new source.\n\n"
-    )
-    await safe_edit(
-        call,
-        banner + build_numbers_text(updated, _sync_status(number_sync)),
-        numbers_keyboard(updated),
-    )
     await answer_callback(
-        call, f"🔀 Source set to {new_source}. Tap 🔄 Sync Now to re-sync."
+        call,
+        truncate(f"{summary['status']}: {summary['result']}", 190),
+        show_alert=bool(summary["status"] != "OK"),
     )
 
 

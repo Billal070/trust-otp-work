@@ -95,6 +95,7 @@ from app.admin_bot.handlers import (
     dashboard as dashboard_handler,
     menu as menu_handler,
     numbers_sync as numbers_handler,
+    panels as panels_handler,
     settings as settings_handler,
     support as support_handler,
     users as users_handler,
@@ -414,15 +415,15 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     numbers = numbers_keyboard(bot_settings)
     labels = _labels(numbers)
     for expected in [
-        "Sync Now",
-        "Lamix Source: cdrs/generated",
+        "Sync All Panels",
         "Upload Numbers",
         "Ranges & Stock",
+        "Manage Panels",
         "Back",
     ]:
         assert expected in labels
     assert CB_SYNC_NOW in _callback_data(numbers)
-    assert CB_SOURCE_TOGGLE in _callback_data(numbers)
+    assert CB_SOURCE_TOGGLE not in _callback_data(numbers)
     assert CB_UPLOAD in _callback_data(numbers)
     assert CB_RANGES in _callback_data(numbers)
 
@@ -929,8 +930,8 @@ async def test_real_number_sync_force_bypasses_cooldown_and_uses_new_source(
 
 
 @pytest.mark.asyncio
-async def test_source_toggle_updates_db_and_prompts_resync(
-    bot_settings, app_settings
+async def test_source_toggle_updates_db_inside_lamix_control(
+    app_settings,
 ) -> None:
     async with sqlite_factory() as factory:
         await seed_settings(factory, {"lamix_number_source": "cdrs"})
@@ -940,49 +941,67 @@ async def test_source_toggle_updates_db_and_prompts_resync(
                 CB_SOURCE_TOGGLE, user_id=111, message=msg
             )
             state = FakeState()
-            await numbers_handler.cb_source_toggle(
-                callback,
-                state=state,
-                session=session,
-                settings=bot_settings,
-                app_settings=app_settings,
-                number_sync=FakeNumberSync(
-                    status=SyncStatus(
-                        last_attempt_at=NOW,
-                        last_success_at=NOW,
-                        last_result="Synced 5 numbers",
-                    )
-                ),
+            await panels_handler.cb_lamix_source(
+                callback, state=state, session=session
             )
             assert (await settings_repo.get_all(session))[
                 "lamix_number_source"
             ] == "generated"
-            assert "Number source switched to" in edits[-1]["text"]
-            assert "<code>generated</code>" in edits[-1]["text"]
-            assert "Sync Now" in answered[-1]["text"]
-            assert CB_SYNC_NOW in _callback_data(edits[-1]["reply_markup"])
-            assert "Synced 5 numbers" in edits[-1]["text"]
+            assert "Lamix source set to" in edits[-1]["text"]
+            assert "Source:</b> <code>generated</code>" in edits[-1]["text"]
+            assert "Source: generated" in answered[-1]["text"]
             assert state.cleared == 1
 
-            updated = await settings_service.load_settings(session, app_settings)
-            assert updated.lamix_number_source == "generated"
             msg2, edits2 = make_editable_message(chat_id=111)
             callback2, answered2 = make_callback(
                 CB_SOURCE_TOGGLE, user_id=111, message=msg2
             )
-            await numbers_handler.cb_source_toggle(
-                callback2,
-                state=FakeState(),
-                session=session,
-                settings=updated,
-                app_settings=app_settings,
-                number_sync=None,
+            await panels_handler.cb_lamix_source(
+                callback2, state=FakeState(), session=session
             )
             assert (await settings_repo.get_all(session))[
                 "lamix_number_source"
             ] == "cdrs"
-            assert "<code>cdrs</code>" in edits2[-1]["text"]
-            assert "cdrs" in answered2[-1]["text"]
+            assert "Source:</b> <code>cdrs</code>" in edits2[-1]["text"]
+            assert "Source: cdrs" in answered2[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_sync_all_panels_records_multi_panel_summary(
+    bot_settings, monkeypatch
+) -> None:
+    from app.services.panel_sync import PanelSyncEntry
+
+    async def fake_sync_all(session):
+        return [
+            PanelSyncEntry(1, "Lamix", 200, 20, None),
+            PanelSyncEntry(2, "PS Call", 30, 3, None),
+        ]
+
+    monkeypatch.setattr(
+        numbers_handler, "sync_all_active_panels", fake_sync_all
+    )
+    async with sqlite_factory() as factory:
+        async with factory() as session:
+            msg, edits = make_editable_message(chat_id=111)
+            callback, answered = make_callback(
+                CB_SYNC_NOW, user_id=111, message=msg
+            )
+            await numbers_handler.cb_sync_now(
+                callback,
+                state=FakeState(),
+                settings=bot_settings,
+                number_sync=None,
+                session=session,
+            )
+            text = edits[-1]["text"]
+            assert "Status: <b>OK</b>" in text
+            assert (
+                "Synced 230 numbers across 2 active panels "
+                "(Lamix: 200, PS Call: 30)" in text
+            )
+            assert "Lamix numbers" not in text
+            assert "OK:" in answered[-1]["text"]
 
 
 @pytest.mark.asyncio
@@ -1134,6 +1153,7 @@ async def test_upload_choose_service_handles_all_and_invalid_indexes(
     assert state.state == NumberUploadStates.waiting_range
     assert state.data["upload_service"] is None
     assert "Unassigned (Hidden)" in edits[-1]["text"]
+    assert "Manual/Legacy stock" in edits[-1]["text"]
 
     msg2, _ = make_editable_message(chat_id=111)
     callback2, answered2 = make_callback(

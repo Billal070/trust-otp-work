@@ -25,6 +25,7 @@ from app.admin_bot.constants import (
     CB_PANELS,
     CB_PANELS_AUTO,
     CB_PANELS_BD,
+    CB_SOURCE_TOGGLE,
 )
 from app.admin_bot.keyboards.inline import (
     auto_captcha_panels_keyboard,
@@ -38,7 +39,7 @@ from app.admin_bot.states import AdminPanelStates
 from app.bd_time import format_bd_datetime
 from app.config import get_settings
 from app.db.models import utcnow
-from app.db.repositories import panel_repo
+from app.db.repositories import panel_repo, settings_repo
 from app.db.transaction import atomic
 from app.emojis import premium_emoji_html
 from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
@@ -48,6 +49,7 @@ from app.providers.registry import (
     list_registered_providers,
 )
 from app.security.crypto import decrypt_secret, encrypt_secret
+from app.services import settings_service
 from app.services.panel_sync import sync_panel_numbers
 from app.user_bot.utils import answer_callback, safe_edit
 from app.utils import esc, truncate
@@ -162,6 +164,7 @@ def _control_text(
     default_url: str,
     panel,
     notice: str | None = None,
+    lamix_source: str = "cdrs",
 ) -> str:
     has_key = panel is not None and bool((panel.api_key_encrypted or "").strip())
     if has_key:
@@ -209,6 +212,8 @@ def _control_text(
             f"🔄 <b>Sync Filter:</b> "
             f"{'Available' if current_filter == 'available' else 'All'}",
         )
+    if provider_type == "lamix":
+        lines.insert(-1, f"🔀 <b>Source:</b> <code>{esc(lamix_source)}</code>")
     if notice:
         lines.extend(["", notice])
     return "\n".join(lines)
@@ -252,13 +257,23 @@ async def _show_control(
         await answer_callback(call, "⚠️ Unknown provider.", show_alert=True)
         return
     _, display_name, default_url, panel = match
+    raw = await settings_repo.get_all(session)
+    lamix_source = (raw.get("lamix_number_source") or "cdrs").strip()
     await safe_edit(
         call,
         _control_text(
-            provider_type, display_name, default_url, panel, notice
+            provider_type,
+            display_name,
+            default_url,
+            panel,
+            notice,
+            lamix_source,
         ),
         provider_control_keyboard(
-            panel, provider_type, _allocation_filter(panel)
+            panel,
+            provider_type,
+            _allocation_filter(panel),
+            lamix_source,
         ),
     )
 
@@ -394,12 +409,22 @@ async def key_input(
             except Exception:  # noqa: BLE001
                 logger.debug("Provider close failed", exc_info=True)
 
+    raw = await settings_repo.get_all(session)
+    lamix_source = (raw.get("lamix_number_source") or "cdrs").strip()
     await message.answer(
         _control_text(
-            provider_type, display_name, default_url, panel, notice
+            provider_type,
+            display_name,
+            default_url,
+            panel,
+            notice,
+            lamix_source,
         ),
         reply_markup=provider_control_keyboard(
-            panel, provider_type, _allocation_filter(panel)
+            panel,
+            provider_type,
+            _allocation_filter(panel),
+            lamix_source,
         ),
     )
 
@@ -464,6 +489,26 @@ async def cb_toggle_filter(
         f"✅ Sync filter set to {fresh['allocation_filter'].title()}.",
     )
     await answer_callback(call)
+
+
+@router.callback_query(F.data == CB_SOURCE_TOGGLE)
+async def cb_lamix_source(
+    call: CallbackQuery, state: FSMContext, session: AsyncSession
+) -> None:
+    await state.clear()
+    raw = await settings_repo.get_all(session)
+    current = (raw.get("lamix_number_source") or "cdrs").strip()
+    new_source = "generated" if current == "cdrs" else "cdrs"
+    await settings_service.update_setting(
+        session, "lamix_number_source", new_source
+    )
+    await _show_control(
+        call,
+        session,
+        "lamix",
+        f"🔀 Lamix source set to <b>{esc(new_source)}</b>.",
+    )
+    await answer_callback(call, f"Source: {new_source}")
 
 
 @router.callback_query(F.data.startswith(CB_PANEL_TOGGLE_PREFIX))

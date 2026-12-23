@@ -200,14 +200,18 @@ def numbers_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                _button("🔄 Sync Now", CB_SYNC_NOW, "success"),
-                _button("🔀 Lamix Source: cdrs/generated", CB_SOURCE_TOGGLE, "primary"),
+                _button("🔄 Sync All Panels", CB_SYNC_NOW, "success"),
+                _button("📋 Ranges & Stock", CB_RANGES, "primary"),
             ],
             [
                 _button("📤 Upload Numbers", CB_UPLOAD, "success"),
-                _button("📋 Ranges & Stock", CB_RANGES, "primary"),
+                styled_inline_btn(
+                    "Manage Panels",
+                    "primary",
+                    callback_data=CB_PANELS,
+                    icon_custom_emoji_id="5231200819986047254",
+                ),
             ],
-            [_button("🔌 Manage Panels", CB_PANELS, "primary")],
             [back_button(CB_ADMIN_HOME)],
         ]
     )
@@ -991,14 +995,6 @@ def settings_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
                 _button("🛠️ Bot & General", CB_SETTINGS_GENERAL, "primary"),
                 _button("🗂️ Raw / Debug", CB_RAW_SETTINGS, "primary"),
             ],
-            [
-                styled_inline_btn(
-                    "Manage Panels",
-                    "primary",
-                    callback_data=CB_PANELS,
-                    icon_custom_emoji_id="5231200819986047254",
-                )
-            ],
             [back_button(CB_ADMIN_HOME)],
         ]
     )
@@ -1319,7 +1315,7 @@ def manage_panels_keyboard() -> InlineKeyboardMarkup:
                     icon_custom_emoji_id=PANEL_UI_EMOJI_IDS["sync"],
                 )
             ],
-            [back_button(CB_SETTINGS)],
+            [back_button(CB_NUMBERS)],
         ]
     )
 
@@ -1355,7 +1351,10 @@ def auto_captcha_panels_keyboard(entries: Sequence) -> InlineKeyboardMarkup:
 
 
 def provider_control_keyboard(
-    panel, provider_type: str, allocation_filter: str = "available"
+    panel,
+    provider_type: str,
+    allocation_filter: str = "available",
+    lamix_source: str = "cdrs",
 ) -> InlineKeyboardMarkup:
     from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
 
@@ -1443,6 +1442,17 @@ def provider_control_keyboard(
                         )
                     ]
                     if provider_type == "unixsms"
+                    else []
+                ),
+                *(
+                    [
+                        _button(
+                            f"Source: {lamix_source}",
+                            CB_SOURCE_TOGGLE,
+                            "primary",
+                        )
+                    ]
+                    if provider_type == "lamix"
                     else []
                 ),
             ],

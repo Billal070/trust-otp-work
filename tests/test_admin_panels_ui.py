@@ -204,14 +204,7 @@ def test_settings_keyboard_is_two_column_grid_with_manage_panels(
         for row in markup.inline_keyboard
         for button in row
     ]
-    assert "adm:panels" in callbacks
-    manage = next(
-        button
-        for row in markup.inline_keyboard
-        for button in row
-        if button.callback_data == "adm:panels"
-    )
-    assert manage.icon_custom_emoji_id == "5231200819986047254"
+    assert "adm:panels" not in callbacks
     back = markup.inline_keyboard[-1][0]
     assert back.text == "Back"
     assert back.icon_custom_emoji_id == "6206505206197261313"
@@ -234,6 +227,7 @@ async def test_manage_panels_flow_and_control_card_masks_key() -> None:
             assert rows[0][1].text == "Auto Captcha Panels"
             assert rows[1][0].text == "Sync All"
             assert rows[-1][0].icon_custom_emoji_id == "6206505206197261313"
+            assert rows[-1][0].callback_data == "adm:numbers"
             assert rows[0][0].icon_custom_emoji_id == "5447410659077661506"
             assert rows[0][1].icon_custom_emoji_id == "5895242866057286055"
             assert rows[1][0].icon_custom_emoji_id == "5895577117592128901"
@@ -280,6 +274,8 @@ async def test_manage_panels_flow_and_control_card_masks_key() -> None:
             ]
             for expected in ["Edit API Key", "Remove Key", "Turn OFF", "Test Connection", "Sync Numbers", "Back"]:
                 assert expected in card_labels
+            assert "Source:</b> <code>cdrs</code>" in card
+            assert "Source: cdrs" in card_labels
             assert "Edit URL" not in card_labels
             assert "Delete Panel" not in card_labels
             assert all(
@@ -297,6 +293,7 @@ async def test_manage_panels_flow_and_control_card_masks_key() -> None:
             )
             unset_text = unset_edits[-1]["text"]
             assert "Not Set" in unset_text
+            assert "Source:" not in unset_text
             unset_labels = [
                 b.text for row in unset_edits[-1]["reply_markup"].inline_keyboard for b in row
             ]

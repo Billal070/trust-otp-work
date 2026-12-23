@@ -198,30 +198,52 @@ def build_dashboard_text(
 def build_numbers_text(
     settings: BotSettings,
     sync: SyncStatus | None = None,
-    panel_summary: str | None = None,
+    panel_rows: list[tuple[str, int, bool]] | None = None,
+    manual_count: int = 0,
+    multi_summary: dict | None = None,
 ) -> str:
+    from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
+
+    active_icon = premium_emoji_html(PANEL_UI_EMOJI_IDS["active"], "🟢")
+    off_icon = premium_emoji_html(PANEL_UI_EMOJI_IDS["off"], "🔒")
     lines = [
         "📱 <b>Numbers &amp; Sync</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        f"🔀 <b>Lamix Source:</b> "
-        f"<code>{esc(settings.lamix_number_source)}</code>",
+        "",
+        "🔌 <b>Panels</b>",
     ]
-    if panel_summary:
-        lines.extend(["", "🔌 <b>Panels</b>", panel_summary])
-    lines.extend(["", "🔄 <b>Last Sync</b>"])
-    if sync is None or sync.last_attempt_at is None:
-        lines.append("• <i>No sync attempt recorded in this process yet.</i>")
+    if panel_rows:
+        for name, count, active in panel_rows:
+            status = "ON" if active else "OFF (hidden)"
+            icon = active_icon if active else off_icon
+            lines.append(f"• {icon} {esc(name)}: {count} number(s) — {status}")
     else:
+        lines.append("• <i>No panels configured.</i>")
+    if manual_count > 0:
+        lines.append(f"• Manual/Legacy: {manual_count} number(s)")
+
+    lines.extend(["", "🔄 <b>Last Sync</b>"])
+    if multi_summary:
+        status = esc(str(multi_summary.get("status") or "UNKNOWN"))
+        lines.extend(
+            [
+                f"• Status: <b>{status}</b>",
+                f"• Last attempt: "
+                f"<code>{esc(str(multi_summary.get('attempt_at') or '—'))}</code>",
+                f"• Result: {esc(str(multi_summary.get('result') or '—'))}",
+                f"• Last success: "
+                f"<code>{esc(str(multi_summary.get('last_success') or '—'))}</code>",
+            ]
+        )
+    elif sync is not None and sync.last_attempt_at is not None:
+        # Legacy fallback only when no multi-panel summary exists.
         lines.extend(_sync_status_lines(sync))
-        if sync.last_success_at is not None:
-            lines.append(
-                f"• Last success: {esc(_short_time(sync.last_success_at))}"
-            )
+    else:
+        lines.append("• <i>No sync attempt recorded yet.</i>")
     lines.extend(
         [
             "",
-            "<i>Tap 🔄 Sync Now to fetch ranges and numbers immediately "
-            "(bypasses the cooldown).</i>",
+            "<i>Tap 🔄 Sync All Panels to fetch every active panel now.</i>",
         ]
     )
     return "\n".join(lines)
@@ -234,7 +256,9 @@ def build_upload_services_text(settings: BotSettings) -> str:
         "Pick a service, or upload unassigned numbers that stay hidden from "
         "users until the range is assigned. Uploaded numbers are stored as "
         "<b>available</b>; existing numbers (including used ones) are left "
-        "untouched."
+        "untouched.\n\n"
+        "<i>Uploaded numbers are saved as Manual/Legacy stock, independent "
+        "of panel ON/OFF toggles.</i>"
     )
 
 
@@ -249,7 +273,8 @@ def build_upload_range_prompt(service_name: str | None) -> str:
         "<b>Step 2 of 3 · Range name</b>\n\n"
         f"📱 <b>Target:</b> {esc(target)}\n\n"
         "✍️ Send the <b>range name</b> for these numbers (e.g. "
-        "<code>UK Mobile</code>)."
+        "<code>UK Mobile</code>).\n\n"
+        "<i>Manual/Legacy stock is independent of panel ON/OFF toggles.</i>"
     )
 
 
