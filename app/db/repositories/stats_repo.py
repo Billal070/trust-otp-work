@@ -186,7 +186,7 @@ async def get_dashboard_stats(
         breakdown.append(
             PanelBreakdown(
                 panel_id=None,
-                name="Manual/Legacy",
+                name="Files",
                 provider_type="manual",
                 is_active=True,
                 available=int(manual_stock[0] or 0),

@@ -347,7 +347,7 @@ async def get_range_stock(
             inactive_count=int(row.inactive_count or 0),
             total_count=int(row.total_count or 0),
             panel_id=row.panel_id,
-            panel_name=row.panel_name or "Manual/Legacy",
+            panel_name=row.panel_name or "Files",
         )
         for row in rows
     ]
@@ -430,6 +430,7 @@ async def upload_numbers(
     numbers: Sequence[str],
     range_name: str,
     service_name: str | None,
+    panel_id: int | None = None,
 ) -> tuple[int, int]:
     """Bulk insert admin-uploaded numbers as ``available``.
 
@@ -461,6 +462,7 @@ async def upload_numbers(
                             "range_name": clean_range_name,
                             "range_id": None,
                             "service_name": clean_service,
+                            "panel_id": panel_id,
                             "status": NumberStatus.AVAILABLE,
                         }
                         for msisdn in batch

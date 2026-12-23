@@ -62,7 +62,7 @@ from app.admin_bot.constants import (
     CB_SYNC_NOW,
     CB_TOGGLE_CREDIT,
     CB_TOGGLE_MAINTENANCE,
-    CB_UPLOAD,
+    CB_FILES,
     CB_UPLOAD_ALL,
     CB_UPLOAD_SERVICE_PREFIX,
     CB_USER_ADD_PREFIX,
@@ -424,7 +424,7 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
     labels = _labels(numbers)
     for expected in [
         "Sync All Panels",
-        "Upload Numbers",
+        "Manage Files",
         "Ranges & Stock",
         "Manage Panels",
         "Back",
@@ -432,7 +432,7 @@ def test_admin_inline_keyboards_have_back_buttons_and_safe_callbacks(
         assert expected in labels
     assert CB_SYNC_NOW in _callback_data(numbers)
     assert CB_SOURCE_TOGGLE not in _callback_data(numbers)
-    assert CB_UPLOAD in _callback_data(numbers)
+    assert CB_FILES in _callback_data(numbers)
     assert CB_RANGES in _callback_data(numbers)
 
     upload = upload_services_keyboard(bot_settings.enabled_services)
@@ -1161,7 +1161,7 @@ async def test_upload_choose_service_handles_all_and_invalid_indexes(
     assert state.state == NumberUploadStates.waiting_range
     assert state.data["upload_service"] is None
     assert "Unassigned (Hidden)" in edits[-1]["text"]
-    assert "Manual/Legacy stock" in edits[-1]["text"]
+    assert "Files stock" in edits[-1]["text"]
 
     msg2, _ = make_editable_message(chat_id=111)
     callback2, answered2 = make_callback(

@@ -307,7 +307,7 @@ async def test_chunked_export_format_sanitizes_and_preserves_wallets(
     assert sheet["A2"].number_format == "@"
     assert sheet["K2"].value == "bKash:01712345678"
     assert sheet["K2"].number_format == "@"
-    assert sheet["N2"].value == "Manual/Legacy"
+    assert sheet["N2"].value == "Files"
     assert sheet["N2"].number_format == "@"
     assert sheet["B2"].value == "Bad Name/Injected"
 

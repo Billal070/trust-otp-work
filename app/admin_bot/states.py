@@ -47,6 +47,13 @@ class AdminBackupStates(StatesGroup):
     waiting_file = State()
 
 
+class FileUploadStates(StatesGroup):
+    choosing_panel = State()
+    choosing_service = State()
+    entering_range = State()
+    waiting_numbers = State()
+
+
 class AdminPanelStates(StatesGroup):
     setting_key = State()
 

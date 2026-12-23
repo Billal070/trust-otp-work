@@ -53,6 +53,7 @@ def scope_for_callback(data: str | None) -> str | None:
         or _starts(data, c.CB_SYNC_NOW)
         or _starts(data, c.CB_UPLOAD)
         or _starts(data, "adm:panel")
+        or _starts(data, c.CB_FILES)
         or _starts(data, c.CB_SOURCE_TOGGLE)
     ):
         return "numbers"

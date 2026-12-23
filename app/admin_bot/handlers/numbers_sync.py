@@ -134,6 +134,7 @@ async def _numbers_text(
         rows,
         manual,
         await _sync_summary(session),
+        len(settings.uploaded_files),
     )
 
 

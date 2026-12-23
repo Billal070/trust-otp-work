@@ -371,7 +371,7 @@ async def test_dashboard_panel_breakdown_matches_stock_and_otps() -> None:
             assert by_name["Lamix"].today_otps == 1
             assert by_name["Hadi"].allocated == 1
             assert by_name["Hadi"].is_active is False
-            assert by_name["Manual/Legacy"].available == 1
+            assert by_name["Files"].available == 1
             text = build_dashboard_text(stats)
             assert "Panel Breakdown" in text
             assert "Lamix" in text and "Hadi" in text

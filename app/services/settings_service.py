@@ -78,6 +78,7 @@ DEFAULT_DB_VALUES: dict[str, str] = {
     "owner_alert_prefs": "{}",
     "auto_backup_enabled": "false",
     "last_auto_backup_at": "",
+    "uploaded_files": "{}",
 }
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -116,6 +117,7 @@ class BotSettings:
     owner_alert_prefs: dict[str, dict[str, bool]] = field(default_factory=dict)
     auto_backup_enabled: bool = False
     last_auto_backup_at: str | None = None
+    uploaded_files: dict[str, dict] = field(default_factory=dict)
 
     def range_otp_rate(
         self, range_name: str | None, panel_id: int | None = None
@@ -409,6 +411,28 @@ def parse_positive_int(raw: str | None, fallback: int) -> int:
     return value if value >= 1 else fallback
 
 
+def parse_uploaded_files(raw: str | None) -> dict[str, dict]:
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    result: dict[str, dict] = {}
+    for file_id, value in parsed.items():
+        if not isinstance(value, dict):
+            continue
+        result[str(file_id)] = {
+            **value,
+            "msisdns": [
+                str(item) for item in (value.get("msisdns") or []) if item
+            ],
+        }
+    return result
+
+
 def parse_dynamic_admins(raw: str | None) -> dict[str, dict]:
     if raw is None or not raw.strip():
         return {}
@@ -577,6 +601,7 @@ def parse_settings(
         last_auto_backup_at=(
             raw.get("last_auto_backup_at") or None
         ),
+        uploaded_files=parse_uploaded_files(raw.get("uploaded_files")),
     )
 
 

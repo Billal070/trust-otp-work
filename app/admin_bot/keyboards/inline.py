@@ -40,6 +40,18 @@ from app.admin_bot.constants import (
     CB_FJ_EDIT_TITLE_PREFIX,
     CB_FJ_EDIT_URL_PREFIX,
     CB_FJ_TOGGLE_PREFIX,
+    CB_FILES,
+    CB_FILES_CLEAR_CONFIRM,
+    CB_FILES_CLEAR_LEGACY,
+    CB_FILES_DELETE_CONFIRM_PREFIX,
+    CB_FILES_DELETE_PREFIX,
+    CB_FILES_EXPORT_PREFIX,
+    CB_FILES_PANEL_PREFIX,
+    CB_FILES_SERVICE_PREFIX,
+    CB_FILES_SERVICE_SET_PREFIX,
+    CB_FILES_UPLOAD,
+    CB_FILES_UPLOAD_SVC_PREFIX,
+    CB_FILES_VIEW_PREFIX,
     CB_FJ_VIEW_PREFIX,
     CB_FORCE_JOIN,
     CB_MA_ADD,
@@ -218,7 +230,7 @@ def numbers_keyboard(settings: BotSettings) -> InlineKeyboardMarkup:
                 _button("📋 Ranges & Stock", CB_RANGES, "primary"),
             ],
             [
-                _button("📤 Upload Numbers", CB_UPLOAD, "success"),
+                _button("🗂️ Manage Files", CB_FILES, "success"),
                 styled_inline_btn(
                     "Manage Panels",
                     "primary",
@@ -1652,6 +1664,153 @@ def alert_settings_keyboard(prefs: Mapping[str, bool]) -> InlineKeyboardMarkup:
 def add_admin_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[_button("Cancel", CB_MANAGE_ADMINS, "danger")]]
+    )
+
+
+def files_hub_keyboard(file_buttons, has_legacy: bool) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [_button("Upload New File", CB_FILES_UPLOAD, "success")]
+    ]
+    if has_legacy:
+        rows[0].append(
+            _button("Clear Legacy Stock", CB_FILES_CLEAR_LEGACY, "danger")
+        )
+    buttons = [
+        _button(label, f"{CB_FILES_VIEW_PREFIX}{file_id}", "primary")
+        for file_id, label in file_buttons
+    ]
+    rows.extend(
+        buttons[index : index + 2] for index in range(0, len(buttons), 2)
+    )
+    rows.append([back_button(CB_NUMBERS)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def file_card_keyboard(file_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    "Change Service / Hide",
+                    f"{CB_FILES_SERVICE_PREFIX}{file_id}",
+                    "primary",
+                ),
+                _button(
+                    "Export Remaining (.txt)",
+                    f"{CB_FILES_EXPORT_PREFIX}{file_id}",
+                    "success",
+                ),
+            ],
+            [
+                _button(
+                    "Delete File",
+                    f"{CB_FILES_DELETE_PREFIX}{file_id}",
+                    "danger",
+                ),
+                _button("Back", CB_FILES, "primary"),
+            ],
+        ]
+    )
+
+
+def file_service_keyboard(
+    file_id: str, services: Sequence[str]
+) -> InlineKeyboardMarkup:
+    buttons = [
+        _button(
+            name,
+            f"{CB_FILES_SERVICE_SET_PREFIX}{file_id}:{index}",
+            "primary",
+        )
+        for index, name in enumerate(services)
+    ]
+    rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
+    rows.append(
+        [
+            _button(
+                "Unassigned (Hidden)",
+                f"{CB_FILES_SERVICE_SET_PREFIX}{file_id}:none",
+                "danger",
+            )
+        ]
+    )
+    rows.append(
+        [_button("Cancel", f"{CB_FILES_VIEW_PREFIX}{file_id}", "danger")]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def file_panel_keyboard(panels: Sequence) -> InlineKeyboardMarkup:
+    buttons = [
+        _button(
+            panel.name,
+            f"{CB_FILES_PANEL_PREFIX}{panel.id}",
+            "primary",
+        )
+        for panel in panels
+    ]
+    rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
+    rows.append(
+        [
+            _button(
+                "Any Panel (Unbound)",
+                f"{CB_FILES_PANEL_PREFIX}none",
+                "primary",
+            )
+        ]
+    )
+    rows.append([_button("Cancel", CB_FILES, "danger")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def file_upload_service_keyboard(services: Sequence[str]) -> InlineKeyboardMarkup:
+    buttons = [
+        _button(
+            name,
+            f"{CB_FILES_UPLOAD_SVC_PREFIX}{index}",
+            "primary",
+        )
+        for index, name in enumerate(services)
+    ]
+    rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
+    rows.append(
+        [
+            _button(
+                "Unassigned (Hidden)",
+                f"{CB_FILES_UPLOAD_SVC_PREFIX}none",
+                "danger",
+            )
+        ]
+    )
+    rows.append([_button("Cancel", CB_FILES, "danger")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def file_delete_confirm_keyboard(file_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button(
+                    "Confirm Delete",
+                    f"{CB_FILES_DELETE_CONFIRM_PREFIX}{file_id}",
+                    "danger",
+                ),
+                _button(
+                    "Cancel", f"{CB_FILES_VIEW_PREFIX}{file_id}", "primary"
+                ),
+            ]
+        ]
+    )
+
+
+def legacy_clear_confirm_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _button("Confirm Clear", CB_FILES_CLEAR_CONFIRM, "danger"),
+                _button("Cancel", CB_FILES, "primary"),
+            ]
+        ]
     )
 
 

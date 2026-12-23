@@ -203,6 +203,7 @@ def build_numbers_text(
     panel_rows: list[tuple[str, int, bool]] | None = None,
     manual_count: int = 0,
     multi_summary: dict | None = None,
+    file_count: int = 0,
 ) -> str:
     from app.premium_emoji_data import PANEL_UI_EMOJI_IDS
 
@@ -221,8 +222,10 @@ def build_numbers_text(
             lines.append(f"• {icon} {esc(name)}: {count} number(s) — {status}")
     else:
         lines.append("• <i>No panels configured.</i>")
-    if manual_count > 0:
-        lines.append(f"• Manual/Legacy: {manual_count} number(s)")
+    if manual_count > 0 or file_count > 0:
+        lines.append(
+            f"• Files: {manual_count} ({file_count} file(s))"
+        )
 
     lines.extend(["", "🔄 <b>Last Sync</b>"])
     if multi_summary:
@@ -259,7 +262,7 @@ def build_upload_services_text(settings: BotSettings) -> str:
         "users until the range is assigned. Uploaded numbers are stored as "
         "<b>available</b>; existing numbers (including used ones) are left "
         "untouched.\n\n"
-        "<i>Uploaded numbers are saved as Manual/Legacy stock, independent "
+        "<i>Uploaded numbers are saved as Files stock, independent "
         "of panel ON/OFF toggles.</i>"
     )
 
@@ -276,7 +279,7 @@ def build_upload_range_prompt(service_name: str | None) -> str:
         f"📱 <b>Target:</b> {esc(target)}\n\n"
         "✍️ Send the <b>range name</b> for these numbers (e.g. "
         "<code>UK Mobile</code>).\n\n"
-        "<i>Manual/Legacy stock is independent of panel ON/OFF toggles.</i>"
+        "<i>Files stock is independent of panel ON/OFF toggles.</i>"
     )
 
 
@@ -365,7 +368,7 @@ def build_ranges_text(
         rate = resolve_range_setting(
             rates or {}, stock.panel_id, stock.range_name
         ) or Decimal("0.00")
-        panel_name = getattr(stock, "panel_name", None) or "Manual/Legacy"
+        panel_name = getattr(stock, "panel_name", None) or "Files"
         lines.append(
             f"🌍 <b>{esc(truncate(stock.range_name, 40))}</b> "
             f"<i>[{esc(panel_name)}]</i>{label_line}"

@@ -198,7 +198,7 @@ async def write_users_export(
         panel_map: dict[int, set[str]] = {}
         for user_id, panel_name in panel_rows:
             panel_map.setdefault(int(user_id), set()).add(
-                panel_name or "Manual/Legacy"
+                panel_name or "Files"
             )
 
         for user in users:
