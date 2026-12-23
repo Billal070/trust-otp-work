@@ -13,6 +13,10 @@ from app.admin_bot.constants import (
     CB_MA_TOGGLE_PREFIX,
 )
 from app.admin_bot.handlers import admins as admins_handler
+from app.admin_bot.views import (
+    build_settings_general_text,
+    format_welcome_preview,
+)
 from app.admin_bot.keyboards.inline import (
     admin_control_keyboard,
     alert_settings_keyboard,
@@ -262,6 +266,55 @@ async def test_blocked_recipient_does_not_stop_others(app_settings) -> None:
     )
     assert 999 not in delivered
     assert delivered == list(app_settings.admin_ids)
+
+
+def test_bot_general_preview_is_clean_and_manage_admins_emojis(
+    app_settings,
+) -> None:
+    from app.emojis import PREMIUM_EMOJI_MAP
+
+    raw = (
+        'Hello <tg-emoji emoji-id="123">👋</tg-emoji> <b>world</b>'
+        + " X" * 100
+    )
+    preview = format_welcome_preview(raw)
+    assert "<tg-emoji" not in preview
+    assert "</tg-em" not in preview
+    assert "👋" in preview and "world" in preview
+    assert "\n" not in preview
+    assert preview.endswith("…")
+    assert len(preview) <= 90
+
+    general = build_settings_general_text(_settings())
+    assert "Lamix Number Source" not in general
+    assert "Welcome Message" in general
+
+    settings = _settings(
+        dynamic_admins={
+            "888": {
+                "label": "Super",
+                "scopes": [],
+                "is_superadmin": True,
+                "added_by": 111,
+                "added_at": "",
+            }
+        }
+    )
+    assert "5217822164362739968" in admins_handler._overview_text(
+        app_settings, settings
+    )
+    assert "5217822164362739968" in admins_handler._control_text(
+        "888", settings.dynamic_admins["888"]
+    )
+
+    manage = manage_admins_keyboard(settings.dynamic_admins)
+    alert_button = next(
+        button
+        for row in manage.inline_keyboard
+        for button in row
+        if button.text == "My Alert Settings"
+    )
+    assert alert_button.icon_custom_emoji_id == PREMIUM_EMOJI_MAP["🔔"]
 
 
 def test_bot_general_grid_owner_only_manage_admins() -> None:

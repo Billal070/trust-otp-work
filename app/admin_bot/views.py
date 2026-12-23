@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -943,6 +945,25 @@ def build_settings_allocation_text(settings: BotSettings) -> str:
     )
 
 
+_TG_EMOJI_BLOCK_RE = re.compile(
+    r"<tg-emoji\b[^>]*>(.*?)</tg-emoji>", re.IGNORECASE | re.DOTALL
+)
+_ANY_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def format_welcome_preview(raw: str, max_len: int = 90) -> str:
+    """Strip premium/HTML wrappers first, then cleanly truncate and escape."""
+    text = _TG_EMOJI_BLOCK_RE.sub(lambda match: match.group(1), raw or "")
+    text = _ANY_TAG_RE.sub("", text)
+    text = html.unescape(text)
+    text = " ".join(text.split())
+    if not text:
+        return "Default"
+    if len(text) > max_len:
+        text = text[: max_len - 1].rstrip() + "…"
+    return esc(text)
+
+
 def build_settings_general_text(settings: BotSettings) -> str:
     maintenance_state = "ON" if settings.maintenance_mode else "OFF"
     return (
@@ -951,10 +972,9 @@ def build_settings_general_text(settings: BotSettings) -> str:
         f"🛠️ <b>Maintenance Mode:</b> {maintenance_state}\n"
         f"⏱️ <b>Number Cooldown:</b> "
         f"{settings.number_cooldown_seconds}s"
-        f"{' (disabled)' if settings.number_cooldown_seconds == 0 else ''}\n"
-        f"🔀 <b>Lamix Number Source:</b> <code>{esc(settings.lamix_number_source)}</code>\n\n"
+        f"{' (disabled)' if settings.number_cooldown_seconds == 0 else ''}\n\n"
         "📝 <b>Welcome Message:</b>\n"
-        f"<i>{esc(truncate(settings.welcome_message, 300))}</i>"
+        f"<i>{format_welcome_preview(settings.welcome_message)}</i>"
     )
 
 

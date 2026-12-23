@@ -1070,7 +1070,7 @@ def settings_general_keyboard(
     ]
     if is_owner:
         second_row.append(
-            _button("🛡️ Manage Admins", CB_MANAGE_ADMINS, "primary")
+            _button("👑 Manage Admins", CB_MANAGE_ADMINS, "primary")
         )
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -1527,17 +1527,12 @@ def manage_admins_keyboard(admins: Mapping[str, dict]) -> InlineKeyboardMarkup:
                 callback_data=CB_MA_ADD,
                 icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["balance_add"],
             ),
-            styled_inline_btn(
-                "My Alert Settings",
-                "primary",
-                callback_data=CB_MA_ALERTS,
-                icon_custom_emoji_id=ADMIN_USERS_EMOJI_IDS["active"],
-            ),
+            _button("🔔 My Alert Settings", CB_MA_ALERTS, "primary"),
         ]
     ]
     buttons = [
         _button(
-            truncate(entry.get("label") or f"ID {admin_id}", 28),
+            truncate(f"👤 {entry.get('label') or f'ID {admin_id}'}", 28),
             f"{CB_MA_VIEW_PREFIX}{admin_id}",
             "primary",
         )
@@ -1582,7 +1577,7 @@ def admin_control_keyboard(
             ],
             [
                 _button(
-                    "Remove Admin",
+                    "🗑️ Remove Admin",
                     f"{CB_MA_REMOVE_PREFIX}{admin_id}",
                     "danger",
                 ),

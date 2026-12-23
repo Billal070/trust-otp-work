@@ -28,6 +28,8 @@ from app.admin_bot.keyboards.inline import (
 )
 from app.admin_bot.states import AdminRBACStates
 from app.config import Settings
+from app.emojis import PREMIUM_EMOJI_MAP, premium_emoji_html
+from app.premium_emoji_data import ADMIN_USERS_EMOJI_IDS, BONUS_EMOJI_IDS
 from app.services import admin_rbac
 from app.services.settings_service import BotSettings
 from app.user_bot.utils import answer_callback, safe_edit
@@ -39,13 +41,15 @@ router = Router(name="admin_manage_admins")
 
 def _overview_text(app_settings: Settings, settings: BotSettings) -> str:
     owners = ", ".join(str(owner) for owner in app_settings.admin_ids)
+    crown = premium_emoji_html(BONUS_EMOJI_IDS["weekly"], "👑")
+    user_icon = premium_emoji_html(ADMIN_USERS_EMOJI_IDS["user"], "👤")
     lines = [
-        "🛡️ <b>Manage Admins</b>",
+        f"{crown} <b>Manage Admins</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        f"👑 <b>Owners:</b> <code>{owners}</code>",
+        f"{crown} <b>Owners:</b> <code>{owners}</code>",
         "   <i>Owner (Protected)</i>",
         "",
-        "👥 <b>Added Admins</b>",
+        f"{user_icon} <b>Added Admins</b>",
     ]
     if not settings.dynamic_admins:
         lines.append("<i>None yet.</i>")
@@ -57,7 +61,10 @@ def _overview_text(app_settings: Settings, settings: BotSettings) -> str:
             or "No sections"
         )
         label = esc(entry.get("label") or "")
-        lines.append(f"• {label or 'Admin'} · <code>{admin_id}</code> · {access}")
+        lines.append(
+            f"• {user_icon} {label or 'Admin'} · "
+            f"<code>{admin_id}</code> · {access}"
+        )
     return "\n".join(lines)
 
 
@@ -66,11 +73,15 @@ def _control_text(admin_id: str, entry: dict) -> str:
     if entry.get("is_superadmin"):
         access.append("SuperAdmin")
     access.extend(entry.get("scopes") or [])
+    crown = premium_emoji_html(BONUS_EMOJI_IDS["weekly"], "👑")
+    user_icon = premium_emoji_html(ADMIN_USERS_EMOJI_IDS["user"], "👤")
+    role_icon = crown if entry.get("is_superadmin") else user_icon
     return (
-        f"🛡️ <b>{esc(entry.get('label') or 'Admin')}</b>\n"
+        f"{user_icon} <b>{esc(entry.get('label') or 'Admin')}</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"🆔 <code>{admin_id}</code>\n"
-        f"🔐 <b>Access:</b> {', '.join(access) if access else 'No sections'}\n\n"
+        f"{role_icon} <b>Access:</b> "
+        f"{', '.join(access) if access else 'No sections'}\n\n"
         "Tap a scope to toggle it instantly."
     )
 
@@ -304,9 +315,10 @@ async def cb_alert_settings(
         "numbers": True,
         "withdrawals": True,
     }
+    bell = premium_emoji_html(PREMIUM_EMOJI_MAP.get("🔔"), "🔔")
     await safe_edit(
         call,
-        "🔔 <b>My Alert Settings</b>\n\n"
+        f"{bell} <b>My Alert Settings</b>\n\n"
         "Turn a section OFF to mute its Owner alerts. If no admin is "
         "assigned to that section, alerts still fall back to all Owners.",
         alert_settings_keyboard(prefs),
