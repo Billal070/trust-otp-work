@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import logging
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.config import Settings
-from app.db.models import Number, OTPLog, Panel
+from app.db.models import Number, NumberStatus, OTPLog, Panel
 from app.db.repositories import settings_repo
 from app.db.transaction import atomic
 from app.security.crypto import encrypt_secret
@@ -48,15 +49,30 @@ async def ensure_default_panel(
         logger.info("Seeded default Lamix panel id=%s", panel.id)
 
     # Zero-downtime backfill: existing stock and OTP rows belong to Lamix.
+    # Guard the numbers update against uq_numbers_panel_msisdn: a legacy NULL
+    # row may share its msisdn with a row already owned by this panel, and
+    # inactive rows were deliberately detached on panel deletion (P0-4).
+    existing = aliased(Number)
     async with atomic(session):
         await session.execute(
             update(Number)
-            .where(Number.panel_id.is_(None))
+            .where(
+                Number.panel_id.is_(None),
+                Number.status != NumberStatus.INACTIVE,
+                ~exists(
+                    select(existing.id).where(
+                        existing.panel_id == panel.id,
+                        existing.msisdn == Number.msisdn,
+                    )
+                ),
+            )
             .values(panel_id=panel.id)
+            .execution_options(synchronize_session=False)
         )
         await session.execute(
             update(OTPLog)
             .where(OTPLog.panel_id.is_(None))
             .values(panel_id=panel.id)
+            .execution_options(synchronize_session=False)
         )
     return panel

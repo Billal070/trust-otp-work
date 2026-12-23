@@ -123,6 +123,65 @@ async def test_default_panel_seed_and_backfill(app_settings) -> None:
             assert len((await session.scalars(select(Panel))).all()) == 1
 
 
+@pytest.mark.asyncio
+async def test_default_panel_backfill_is_conflict_safe(
+    app_settings,
+) -> None:
+    async with sqlite_factory() as factory:
+        await seed_rows(
+            factory,
+            Panel(
+                id=1,
+                name="Lamix",
+                provider_type="lamix",
+                base_url="https://panel.test",
+                api_key_encrypted="encrypted",
+                is_active=True,
+            ),
+            Number(
+                id=1,
+                panel_id=1,
+                msisdn="213553800298",
+                range_name="Owned",
+                range_id="owned",
+                status="available",
+            ),
+            Number(
+                id=2,
+                panel_id=None,
+                msisdn="213553800298",
+                range_name="Collision",
+                range_id="collision",
+                status="available",
+            ),
+            Number(
+                id=3,
+                panel_id=None,
+                msisdn="213553800299",
+                range_name="Legacy",
+                range_id="legacy",
+                status="available",
+            ),
+            Number(
+                id=4,
+                panel_id=None,
+                msisdn="213553800300",
+                range_name="Detached",
+                range_id="detached",
+                status="inactive",
+            ),
+        )
+        async with factory() as session:
+            panel = await ensure_default_panel(session, app_settings)
+            assert panel.id == 1
+            assert (await session.get(Number, 1)).panel_id == 1
+            # Collision and detached inactive rows stay untouched.
+            assert (await session.get(Number, 2)).panel_id is None
+            assert (await session.get(Number, 4)).panel_id is None
+            # Safe non-colliding legacy row is backfilled.
+            assert (await session.get(Number, 3)).panel_id == 1
+
+
 class _FailingProvider(_DummyProvider):
     async def poll_otps(self, cursor: str | None) -> PollResult:
         raise RuntimeError("network down")
