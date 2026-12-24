@@ -883,11 +883,16 @@ async def _save_range_label(
     panel_id: int | None = None,
 ) -> dict[str, str]:
     labels = await _load_labels(session)
-    key = f"panel:{panel_id}:{range_name}" if panel_id is not None else range_name
+        panel_key = f"panel:{panel_id}:{range_name}" if panel_id is not None else None
     if value is None:
-        labels.pop(key, None)
+        labels.pop(range_name, None)
+        if panel_key:
+            labels.pop(panel_key, None)
     else:
-        labels[key] = value
+        labels[range_name] = value
+        if panel_key:
+            labels[panel_key] = value
+
     await settings_service.update_setting(
         session,
         "range_display_labels",
