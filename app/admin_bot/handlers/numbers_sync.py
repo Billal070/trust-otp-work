@@ -883,7 +883,7 @@ async def _save_range_label(
     panel_id: int | None = None,
 ) -> dict[str, str]:
     labels = await _load_labels(session)
-        panel_key = f"panel:{panel_id}:{range_name}" if panel_id is not None else None
+    panel_key = f"panel:{panel_id}:{range_name}" if panel_id is not None else None
     if value is None:
         labels.pop(range_name, None)
         if panel_key:
@@ -898,6 +898,7 @@ async def _save_range_label(
         json.dumps(labels, ensure_ascii=False),
     )
     return labels
+
 
 
 @router.callback_query(F.data.startswith(CB_RANGE_LABEL_PREFIX))
