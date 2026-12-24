@@ -892,7 +892,6 @@ async def _save_range_label(
         labels[range_name] = value
         if panel_key:
             labels[panel_key] = value
-
     await settings_service.update_setting(
         session,
         "range_display_labels",
